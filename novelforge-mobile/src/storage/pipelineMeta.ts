@@ -1,7 +1,21 @@
-import type { RuleDocKey } from '../types/database';
+import type { RuleDocKey, StepModelSlot } from '../types/database';
 import type { PipelineCheckpointData, PipelineStepKey } from '../types/pipeline';
 
 export const DEFAULT_PROJECT_ID = '00000000-0000-4000-8000-000000000000';
+
+/**
+ * 1-tap 100% DeepSeek Optimal Routing Matrix:
+ * - deepseek-reasoner (thinking: on) for heavy multi-source reasoning steps (B1 Outline, B2 Outline Audit, B4 Logic Audit)
+ * - deepseek-chat (thinking: off) for natural Vietnamese prose & fast structured JSON steps (B3 Draft, B5 Style Audit, B7 Lock-In)
+ */
+export const DEEPSEEK_OPTIMAL_MATRIX: Record<string, StepModelSlot> = {
+  step1_outline: { provider: 'deepseek', model: 'deepseek-reasoner', thinking: 'on' },
+  step2_outline_audit: { provider: 'deepseek', model: 'deepseek-reasoner', thinking: 'on' },
+  step3_draft: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'off' },
+  step4_logic_audit: { provider: 'deepseek', model: 'deepseek-reasoner', thinking: 'on' },
+  step5_style_audit: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'off' },
+  step7_lockin: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'off' },
+};
 
 export const ALL_RULE_DOC_OPTIONS: Array<{ key: RuleDocKey; label: string }> = [
   { key: '00a', label: '00a · Luật cứng thế giới' },

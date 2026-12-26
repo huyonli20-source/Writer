@@ -55,6 +55,7 @@ import {
   commitAtomicLockinDelta,
   commitExternalStepOutput,
   createPipelineRun,
+  executeParallelAuditSteps,
   extractJsonFromOutput,
 } from '../src/engines/pipelineEngine';
 import {
@@ -63,11 +64,13 @@ import {
   extractSemantic00dMarkdown,
   parse00cMarkdownToRules,
   parse00dMarkdownToRules,
+  splitIntoGranularBranches,
 } from '../src/engines/ruleDocParser';
 import { exportV2ArcMarkdown, parseV2ArcMarkdown } from '../src/engines/markdownArcParser';
 import { parseHotProfile01Markdown } from '../src/engines/codex01Parser';
 import { compileMaintenancePrompt, resolveMaintenanceSlot } from '../src/engines/maintenanceEngine';
 import { buildDefaultSkillRuleDocs } from '../src/storage/defaultAppSkills';
+import { DEEPSEEK_OPTIMAL_MATRIX } from '../src/storage/pipelineMeta';
 import type { StorageAdapter } from '../src/storage/StorageAdapter';
 import type { LockinDelta, LogicErrorCard, OutlineSpec, StyleErrorCard } from '../src/types/pipeline';
 
@@ -1611,5 +1614,516 @@ describe('Deep technical audit regression guards', () => {
     }
   });
 });
+
+describe('Real-workflow parser, Relationship Matrix, granular 00b/00d, and parallel Step 4+5 upgrades', () => {
+  it('parses real nested-bullet 01. HỒ SƠ NÓNG into individual active & dormant characters, RPG state, relationships, guardrails, and clean F-xxx titles', () => {
+    const md = `# 01. HỒ SƠ NÓNG — TRUYỆN MẪU
+
+## I. RÀO CHẮN BÍ MẬT HIỆN HÀNH
+- **AI Hệ Thống:** Duy nhất MC biết; cấm lộ không gian ẩn.
+
+### Ranh giới nhận thức MC / Sự kiện chưa lộ hậu quả
+- **Hồ Cổ:** MC chưa biết nguyên nhân dị biến.
+
+## II. TRẠNG THÁI HIỆN TẠI CỦA KAI (Hết Chương 50)
+- **Định danh & Ngoại hình (tham chiếu):** Nhân loại, 22 tuổi, Kiếm Sĩ Sơ cấp.
+- **Khẩu khí & Xưng hô:** Thẳng thắn, thực tế.
+- **Vị trí & Thể trạng:** Đang nghỉ tại tiểu viện phía Tây.
+
+### Bảng Chỉ Số & Kỹ Năng
+Kai
+Tuổi: 22
+Chức Nghiệp: Ảnh Kiếm Sĩ (Sơ cấp — Nhị Giai)
+Lực Lượng: 21
+Thể Chất: 20
+Nhanh Nhẹn: 23
+Tinh Thần: 12
+Đặc Tính: Ám Nhận
+Sở Trường: Chân • Kiếm Sĩ
+Công Pháp: Bàn Thạch Hô Hấp Pháp, Tinh Hải Minh Tưởng Pháp
+Kỹ Năng:
+- Cơ Sở Kiếm Thuật cấp 4 (38/100)
+- Ảnh Tập cấp 2 (40/100)
+- **Nền tĩnh:** (+20% trần mọi cảnh giới — Sơ cấp trần 48).
+- **AI Lilith hiện tại:** Mốc 0 (≤0,5m).
+
+### Trang Bị, Tài Sản & Hậu Phương
+- **Mang theo:** Ma Đạo Kiếm – Khinh Ảnh, Vòng Tay Không Gian (~5 kim 97 ngân), Thần Hi dây chuyền (còn 2/3 lần).
+- **Tại tiểu viện:** Trường Cung, bộ dụng cụ luyện kim.
+- **Tài sản & Nguồn thu:** Sạch nợ, 9 Điểm Cống Hiến.
+
+## III. HỒ SƠ NHÂN VẬT & QUAN HỆ ĐANG HOẠT ĐỘNG
+
+### 1. Dàn nữ chính đang đồng hành
+- **Lyra (Chính cung):**
+  - **Định danh & Ngoại hình (tham chiếu):** Nhân loại, 18 tuổi, Mục Sư.
+  - **Khẩu khí & Xưng hô:** Ấm áp, chín chắn.
+  - **Cơ chế Công pháp & Kỹ năng từ A–Z:**
+    - **Thánh Quang Tiễn:** Xuyên phá mục tiêu và gây lóa mắt.
+  - **Ranh giới nhận thức & Trạng thái:** CHƯA BIẾT AI Hệ Thống và chưa từng gặp Sera. Đã trở về tiểu viện phía Tây; thể trạng bình an.
+- **Mina:**
+  - **Định danh & Ngoại hình (tham chiếu):** Dạ Ảnh Miêu, Linh Trù Sư.
+  - **Ranh giới nhận thức & Trạng thái:** Đang luyện kỹ năng trong bếp; CHƯA BIẾT nội tình gia tộc đối thủ.
+
+### 3. Bảng Quan Hệ Đang Hoạt Động
+| Cặp | Mức độ | Ranh giới hiện tại |
+| --- | --- | --- |
+| Kai ↔ Lyra & Mina | Người yêu | Sống chung tại tiểu viện. |
+| Lyra ↔ Sera | Chưa gặp | Chưa từng gặp mặt. |
+
+### 4. Tầng Tạm Khuất Tuyến
+- **Sera Vance:**
+  - **Định danh & Ngoại hình:** Nhân loại, Sơ cấp Tam Giai.
+  - **Khẩu khí & Ranh giới:** Lạnh lùng, dứt khoát; giữ kín thân phận Công chúa; CHƯA BIẾT AI Hệ Thống.
+  - **Trạng thái & Mốc hẹn:** Đã rời thành về Vương đô, hẹn tái ngộ.
+
+## V. SỔ THEO DÕI PHỤC BÚT NÓNG
+- **F-002 \\[ĐANG XỬ LÝ\\]:** Vụ thảo dược lạ (điều tra thương hội); ngọc bội nứt chờ sửa.
+`;
+
+    const parsed = parseHotProfile01Markdown(md);
+    const byCode = new Map(parsed.items.map((i) => [i.code, i]));
+
+    // Active MC + RPG profile
+    const kai = byCode.get('CHAR_KAI');
+    assert.ok(kai);
+    assert.equal(kai.name, 'Kai');
+    assert.ok(parsed.rpgProfile);
+    assert.equal(parsed.rpgProfile.entity_code, 'CHAR_KAI');
+    assert.equal(parsed.rpgProfile.chapter_num, 50);
+    assert.equal(parsed.rpgProfile.stats?.agi, 23);
+    assert.equal(parsed.rpgProfile.stat_caps?.current_cap, 48);
+    assert.equal(parsed.rpgProfile.skills?.length, 2);
+    assert.equal(parsed.rpgProfile.currency?.gold, 5);
+    assert.equal(parsed.rpgProfile.currency?.silver, 97);
+    assert.equal(parsed.rpgProfile.currency?.contribution, 9);
+    assert.ok(parsed.rpgProfile.inventory?.some((i) => i.location === 'dorm' && i.name.includes('Trường Cung')));
+
+    // Nested-bullet active characters (NOT grouped under "Dàn nữ chính")
+    assert.ok(!byCode.has('CHAR_DAN_NU_CHINH_DANG_DONG_H'));
+    const lyra = byCode.get('CHAR_LYRA');
+    assert.ok(lyra);
+    assert.equal(lyra.status, 'active');
+    assert.ok(lyra.current_state.includes('tiểu viện phía Tây'));
+    assert.ok(!lyra.current_state.includes('Xuyên phá mục tiêu')); // Nested skill line stayed in public_layer
+    assert.ok(lyra.public_layer?.includes('Thánh Quang Tiễn'));
+    assert.ok(lyra.secret_layer?.includes('CHƯA BIẾT AI Hệ Thống'));
+
+    const mina = byCode.get('CHAR_MINA');
+    assert.ok(mina);
+    assert.ok(mina.current_state.includes('trong bếp'));
+    assert.ok(mina.secret_layer?.includes('CHƯA BIẾT'));
+
+    // Nested-bullet dormant character + short alias + giữ kín -> secret_layer
+    const sera = byCode.get('CHAR_SERA_VANCE');
+    assert.ok(sera);
+    assert.equal(sera.status, 'dormant');
+    assert.ok(sera.aliases?.includes('Sera'));
+    assert.ok(sera.voice_speech?.includes('Lạnh lùng'));
+    assert.ok(!sera.voice_speech?.includes('giữ kín'));
+    assert.ok(sera.secret_layer?.includes('giữ kín thân phận Công chúa'));
+    assert.ok(sera.current_state.includes('Vương đô'));
+
+    // Relationship matrix + Mục I subheading guardrails + clean F-002 name
+    assert.equal(parsed.relationships.length, 2);
+    assert.ok(byCode.get('REL_MATRIX')?.category === 'relationship');
+    assert.equal(parsed.guardrails.length, 2);
+    const f002 = byCode.get('F-002');
+    assert.ok(f002);
+    assert.equal(f002.name, 'Vụ thảo dược lạ');
+  });
+
+  it('splits large 00b. TẦNG A bullet sections into granular branches and cuts loaded size by >=60%', () => {
+    const filler = 'Chi tiết điều kiện biên và giới hạn tiêu hao năng lượng. '.repeat(20);
+    const doc00b = `# 00b. SỔ LUẬT NỀN
+
+## IV. TẦNG A — CANON CỨNG
+- **Hệ thống Linh Hoàn:** Gồm Thể Lực Hoàn, Ma Lực Hoàn, Tam Vị Linh Hoàn; bảo quản trong Bảo Tiên Ma Hạp. ${filler}
+- **Quá trình tu luyện (Hô Hấp Pháp & Minh Tưởng Pháp):** Thức Hải chỉ chứa Tinh Thần Lực và Ô Ma Pháp. ${filler}
+- **Vòng Tay Không Gian & Truyền Tống Trận:** Cấm chứa sinh vật sống và cấm lồng 2 trang bị không gian. ${filler}
+- **Cơ Chế Trận Pháp & Phân Cấp:** Gồm **mạch trận**, **Trận Kỳ**, **Trận Bàn** (trần ≤5 Phù Văn/linh kiện). ${filler}
+- **Hệ thống 3 Hệ Độc:** Độc tự nhiên, Độc Luyện Kim (giải bằng **Giải Độc Dược Thủy**), Độc Hệ 3. ${filler}
+`;
+
+    const branches = splitIntoGranularBranches(doc00b);
+    const tangABranches = branches.filter((b) => b.heading.includes('TẦNG A'));
+    assert.equal(tangABranches.length, 5);
+
+    const extracted = extractRelevant00bBranches(
+      doc00b,
+      'Nhân vật dựng Trận Kỳ và Trận Bàn nối mạch trận để khóa lối đi.',
+    );
+    assert.equal(extracted.matchedHeadings.length, 1);
+    assert.ok(extracted.matchedHeadings[0].includes('Cơ Chế Trận Pháp'));
+    assert.ok(extracted.text.includes('trần ≤5 Phù Văn/linh kiện'));
+    assert.ok(extracted.reductionPct >= 60);
+  });
+
+  it('compiles 00d. bold comma-lists with inline arrows while guarding whitelists and conditional qualifiers', () => {
+    const doc00d = `# 00d. BẢNG TỪ CẤM
+## 0. TOP LỖI ĐỎ
+- **Từ lạc hệ hay lọt:** "quét" dùng cho mắt thường (→ quan sát); "gã" với phe ta; tắt ngấm (→ tắt); mới toanh (→ mới).
+## 2. Từ tiên hiệp & hệ năng lượng
+- **Từ tu tiên cứng:** Linh Khí, Tụ Khí, Trúc Cơ, Kim Đan.
+- **Từ kiếm hiệp:** cao thủ (→ cường giả), đa tạ (ưu tiên cảm ơn với người ngang hàng; chỉ giữ đa tạ với bề trên).
+- **Cụm năng lượng lạc hệ:** đấu khí, huyết khí, kiếm khí. (Được dùng hắc khí, Đan Điền, Kinh Mạch.)
+## 5. Thuật ngữ trận pháp sai
+- **Thuật ngữ trận pháp sai:** cấm đường rãnh khắc / đường rãnh sáng (→ mạch trận / mạch dẫn năng lượng); cấm nguồn nuôi (→ duy trì).
+## 6. Lỗi lặp nhãn tĩnh
+- **Tái miêu tả:** Ngoại hình chỉ tả 1 lần.
+`;
+
+    const rules = parse00dMarkdownToRules(doc00d);
+    assert.ok(rules.length >= 12);
+    // Whitelist & conditional single-word safety
+    assert.ok(!rules.some((r) => /hắc khí|đan điền|kinh mạch|quét|gã/i.test(r.pattern)));
+
+    const draft =
+      'Hắn dẫn hắc khí về Đan Điền, chạm vào đường rãnh sáng trên đá rồi gật đầu đa tạ một cao thủ dùng Linh Khí.';
+    const lint = runTier1Lint(draft, [
+      { id: 'r00d', project_id: 'p1', doc_key: '00d', title: '00d', content_md: doc00d, structured_json: rules, updated_at: '' },
+    ]);
+    const matchedTerms = lint.matches.map((m) => m.matchedText);
+    assert.ok(matchedTerms.includes('đường rãnh sáng'));
+    assert.ok(matchedTerms.includes('cao thủ'));
+    assert.ok(matchedTerms.includes('Linh Khí'));
+    assert.ok(matchedTerms.includes('đa tạ'));
+    assert.ok(!matchedTerms.includes('hắc khí'));
+    assert.ok(!matchedTerms.includes('Đan Điền'));
+
+    // Step 6 hard fix replaces unambiguous terms but leaves conditional "đa tạ" intact
+    const patched = applyHardFixesWithTracking(draft, lint.matches, []);
+    assert.ok(patched.patchedText.includes('mạch trận'));
+    assert.ok(patched.patchedText.includes('cường giả'));
+    assert.ok(patched.patchedText.includes('đa tạ'));
+  });
+
+  it('injects Relationship Matrix & compact RPG state in Step 1/4, slices relationships surgically in Step 3, and skips REL_MATRIX in alias scan', () => {
+    const seed = cloneSeed();
+    const relEntry = {
+      id: 'rel-1',
+      project_id: seed.projects[0].id,
+      code: 'REL_MATRIX',
+      category: 'relationship' as const,
+      name: 'Bảng Quan Hệ Đang Hoạt Động',
+      aliases: ['Bảng Quan Hệ'],
+      status: 'active' as const,
+      one_line_index: '2 cặp quan hệ',
+      public_layer: '- Ryan ↔ Mia [Người yêu]: Sống chung.\n- Alden ↔ Garrick [Đồng đội]: Chỉ huy.',
+      secret_layer: '',
+      voice_speech: '',
+      current_state: '2 cặp quan hệ',
+      metadata: {
+        type: 'relationship_matrix',
+        relationships: [
+          { pair: 'Ryan ↔ Mia', level: 'Người yêu', boundary: 'Sống chung.' },
+          { pair: 'Alden ↔ Garrick', level: 'Đồng đội', boundary: 'Chỉ huy.' },
+        ],
+      },
+      updated_at: '',
+    };
+    const codexWithRel = [...seed.codex_entries, relEntry];
+
+    const step1 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: codexWithRel,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      stepKey: 'step1_outline',
+      fogOfWarEnabled: true,
+    });
+    assert.ok(step1.layer3SurgicalDynamicPayload.includes('BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG'));
+    assert.ok(step1.layer3SurgicalDynamicPayload.includes('Alden ↔ Garrick'));
+    assert.ok(step1.layer3SurgicalDynamicPayload.includes('BẢNG CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(!step1.layer3SurgicalDynamicPayload.includes('REL_MATRIX |'));
+
+    const step3 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: codexWithRel,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      stepKey: 'step3_draft',
+      fogOfWarEnabled: true,
+      selectedCodexCodes: ['CHAR_RYAN', 'CHAR_MIA'],
+      mode: 'full_chapter',
+    });
+    assert.ok(step3.layer3SurgicalDynamicPayload.includes('Ryan ↔ Mia'));
+    assert.ok(!step3.layer3SurgicalDynamicPayload.includes('Alden ↔ Garrick'));
+
+    // scanAliasesInOutline must ignore REL_MATRIX even if beat mentions "Bảng Quan Hệ"
+    const missed = scanAliasesInOutline(
+      {
+        chapter_goal: 'Xem Bảng Quan Hệ',
+        guardrails: [],
+        chapter_laws: [],
+        scenes: [
+          {
+            scene_no: 1,
+            tone_key: 'tone_1',
+            pov_code: 'CHAR_RYAN',
+            codex_codes: ['CHAR_RYAN'],
+            law_codes: [],
+            beats: [{ speed: 'Vừa', text: 'Kiểm tra Bảng Quan Hệ.' }],
+            scene_end_hook: '',
+          },
+        ],
+      },
+      codexWithRel,
+    );
+    assert.ok(!missed.includes('REL_MATRIX'));
+  });
+
+  it('executes Step 4 and Step 5 in parallel via executeParallelAuditSteps and preserves partial success on single-step failure', async () => {
+    const seed = cloneSeed();
+    const savedRuns: Array<ReturnType<typeof createPipelineRun>> = [];
+    const adapter = {
+      savePipelineRun: async (r: ReturnType<typeof createPipelineRun>) => {
+        savedRuns.push(structuredClone(r));
+      },
+    } as unknown as StorageAdapter;
+
+    const baseRun = createPipelineRun(seed.projects[0].id, seed.chapters[0].chapter_num, 'full_chapter');
+    baseRun.checkpoint_data.step_outputs.step3_draft = 'Ryan nhìn xuống tầng 40 và rút kiếm.';
+
+    const baseCtx = {
+      adapter,
+      project: seed.projects[0],
+      settings: {
+        routingMode: 'global',
+        aiProvider: 'deepseek',
+        geminiModel: 'gemini-helium',
+        deepseekModel: 'deepseek-chat',
+        thinkingLevel: 'off',
+        executionMode: 'client',
+        pipelineMode: 'full_chapter',
+        checkpoint1PauseEnabled: false,
+        fogOfWarEnabled: true,
+        explicitGeminiCacheEnabled: false,
+        explicitCacheTtlMinutes: 30,
+        stepModelMatrix: {},
+      } as never,
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+    };
+
+    const origFetch = globalThis.fetch;
+    let activeCalls = 0;
+    let maxConcurrency = 0;
+
+    // 1) Both Step 4 and Step 5 succeed concurrently
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      activeCalls += 1;
+      maxConcurrency = Math.max(maxConcurrency, activeCalls);
+      const body = JSON.parse(String(init?.body || '{}'));
+      await new Promise((r) => setTimeout(r, 25));
+      activeCalls -= 1;
+
+      const text =
+        body.stepKey === 'step4_logic_audit'
+          ? JSON.stringify([
+              {
+                id: '#L1',
+                severity: 'C1',
+                quote: 'rút kiếm',
+                reason: 'Kiểm tra logic',
+                action: 'REPLACE',
+                replacement: 'rút Khinh Ảnh',
+              },
+            ])
+          : JSON.stringify([
+              {
+                id: '#S1',
+                category: 'style',
+                quote: 'nhìn xuống tầng 40',
+                reason: 'Gợi ý gọn hơn',
+                replacement: 'phóng mắt xuống tầng 40',
+              },
+            ]);
+      return new Response(
+        JSON.stringify({
+          text,
+          usage: { inputTokens: 100, cachedTokens: 50, outputTokens: 30, cacheMode: 'implicit' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const res = await executeParallelAuditSteps(baseRun, baseCtx);
+      assert.equal(maxConcurrency, 2);
+      assert.equal(res.run.current_step, 'step6_patch');
+      assert.equal(res.run.checkpoint_data.step_statuses.step4_logic_audit, 'completed');
+      assert.equal(res.run.checkpoint_data.step_statuses.step5_style_audit, 'completed');
+      assert.equal(res.run.checkpoint_data.logic_cards?.length, 1);
+      assert.equal(res.run.checkpoint_data.style_cards?.length, 1);
+      assert.ok(res.step4Log && res.step5Log);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 2) Step 4 succeeds while Step 5 fails -> Step 4 result MUST still be persisted!
+    savedRuns.length = 0;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (body.stepKey === 'step5_style_audit') {
+        return new Response(JSON.stringify({ error: 'Mock Step 5 rate limit' }), { status: 429 });
+      }
+      return new Response(
+        JSON.stringify({
+          text: JSON.stringify([{ id: '#L2', severity: 'C2', quote: 'Ryan', reason: 'Test', action: 'NOTE', replacement: '' }]),
+          usage: { inputTokens: 80, cachedTokens: 40, outputTokens: 20, cacheMode: 'implicit' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      await assert.rejects(() => executeParallelAuditSteps(baseRun, baseCtx), /Bước 5/);
+      const persisted = savedRuns[savedRuns.length - 1];
+      assert.equal(persisted.status, 'failed');
+      assert.equal(persisted.current_step, 'step5_style_audit');
+      assert.equal(persisted.checkpoint_data.step_statuses.step4_logic_audit, 'completed');
+      assert.equal(persisted.checkpoint_data.step_statuses.step5_style_audit, 'failed');
+      assert.equal(persisted.checkpoint_data.logic_cards?.length, 1);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('surgically slices large 03. Sub-Arcs by active chapter cluster & [W...] tags while keeping Layer 1 cache-invariant and dropping 00c. from Step 1', () => {
+    const seed = cloneSeed();
+    const pad = 'Chi tiết bối cảnh và diễn biến cốt lõi của cụm nhịp trong tiểu mạch. '.repeat(10);
+    const largeArcMd = `# 03. ĐẠI CƯƠNG TƯƠNG LAI — CHẶNG 4
+(Chặng đang chạy — đã xong Ch.132–139, kế tiếp Ch.140+)
+
+## I. SỔ PHỤC BÚT & MA TRẬN RANH GIỚI THÔNG TIN
+- F-004: Tranh đấu Hắc Nha
+- F-005: AI Lilith mở Mốc 1
+
+## II. BIẾN ĐỘNG NHÂN VẬT HOẠT ĐỘNG CHẶNG
+- Ryan: Đầu chặng Sơ Nhị -> Giữa 4B lên Sơ Tam.
+- Vivian: Nắm toàn quyền Thương hội Violet.
+
+## III. ĐẠI CƯƠNG CHI TIẾT (BẢNG CỤM NHỊP) & CHỐT CHUYỂN TIẾP
+
+### Tiểu Mạch 4A (Cụm 1–5)
+| Cụm Nhịp + Số chương + Kiểu + Tông + POV | Chuỗi A -> B -> C | = Kết quả & Móc câu | Neo & Cấm lộ |
+| --- | --- | --- | --- |
+| [ĐÃ XONG - Ch.132–133] Cụm 1 [Ch.132–133] | A: Đón Vivian rời thẩm tra. ${pad} | Kết quả: Vivian nắm trọn Violet. | [W1] [F-004] |
+| [ĐÃ XONG - Ch.135–136] Cụm 3 [Ch.135–136] | A: Quân viễn chinh tiến vào hầm ngục. ${pad} | Kết quả: Bị nhốt phòng đá. | [W1] [W2] |
+| [ĐÃ XONG - Ch.138–139] Cụm 5 [Ch.138–139] | A: Đánh Trùm Khôi Lỗi tầng 40 bằng trận pháp cổ. ${pad} | Kết quả: Hạ Trùm tầng 40, thu đồ phổ Phù Văn. | [W1] [W3] [W5] |
+
+### Tiểu Mạch 4B (Cụm 6–10)
+| Cụm Nhịp + Số chương + Kiểu + Tông + POV | Chuỗi A -> B -> C | = Kết quả & Móc câu | Neo & Cấm lộ |
+| --- | --- | --- | --- |
+| Cụm 6 [2 ch. · Ch.140–141] · Tông: Ch.140 T1 | A: Đầu Đông, Ryan luyện Tinh Hải Minh Tưởng Pháp đẩy Tinh Thần 11 -> 20 mở Lilith Mốc 1; chế Bảo Tiên Ma Hạp. ${pad} | Kết quả: Mở khóa Lilith Mốc 1; chế Bảo Tiên Ma Hạp. Hook 1: Lilith khoe đa luồng nhẹ. | [W2] [W3] [W5] |
+| Cụm 7 [3 ch. · Ch.142–144] · Tông: T2 | A: Dựng xưởng 3 khâu đánh sập Hắc Nha và đột phá Sơ Tam. ${pad} | Kết quả: Đánh sập Hắc Nha. Hook: Đêm tuyết Vivian hẹn riêng. | [W3] [W5] |
+| Cụm 9 [2 ch. · Ch.147–148] · Tông: T2 | A: Thăng Mạo hiểm giả Cấp B nhận Hoàng Kim Huy Chương và Giáp Ma Đạo. ${pad} | Kết quả: Chạm đỉnh chiến lực địa phương. | [W4] [W5] |
+| Cụm 10 [1 ch. · Ch.149] · Tông: T1 | A: Rời cổng thành Ravenfall tiến về Vương đô Lothian. ${pad} | Kết quả: Khép chặng sang 05.1a. | [W4] [F-002] |
+
+### Chốt Chuyển Tiếp Sang 05.1a
+- Thực lực cuối chặng: Ryan Sơ Tam hậu kỳ, Cấp B, rời Ravenfall.
+
+## IV. TÓM TẮT BẢN ĐỒ & KHO LUẬT ĐỘC QUYỀN CHẶNG
+
+### Tóm Tắt Bản Đồ Cập Nhật
+- Thành Ravenfall — Trọng trấn Hầm Ngục — Bước vào mùa Đông.
+
+### Mẫu Hậu Phương & Dòng Tiền Xuyên Bản Đồ
+- Walter trấn thủ xưởng Ravenfall sau khi rời sang 05.1a.
+
+### Kho Luật Độc Quyền Chặng 4
+- **[W1] Trùm tầng 40:** Trùm Khôi Lỗi lực 1,6–4 tấn, cấm Ryan đỡ trực diện.
+- **[W2] Thời hạn Tam Vị Linh Hoàn:** Hộp thường giữ 3–4h, Bảo Tiên Ma Hạp giữ 3–7 ngày.
+- **[W3] Bảo Tiên Ma Hạp & Mẫu Ấn:** 4 Phù Văn Bậc 0 đóng ngắt luân phiên.
+- **[W4] Hạng B & Giáp Ma Đạo:** Hoàng Kim Huy Chương Cấp B có Hộ Chủ Quang Thuẫn.
+- **[W5] Khóa AI Lilith:** Tinh Thần chạm 20 mở Mốc 1 (tầm quét 2–3m).
+`;
+
+    const largeArc = {
+      ...seed.arc_outlines[0],
+      raw_md: largeArcMd,
+    };
+    const ch140 = { ...seed.chapters[0], chapter_num: 140, title: 'Đột phá Mốc 1' };
+    const ch142 = { ...seed.chapters[0], chapter_num: 142, title: 'Dựng công xưởng' };
+
+    const split140 = splitArcStaticAndProgress(largeArc, ch140);
+    const split142 = splitArcStaticAndProgress(largeArc, ch142);
+
+    // Layer 1 static core MUST be 100% identical across Ch.140 and Ch.142 (zero cache bust!)
+    assert.equal(split140.staticMd, split142.staticMd);
+    assert.ok(split140.arcReductionPct >= 30);
+    // Layer 1 keeps Mục I/II/Map, strips Mục III table & Chốt Chuyển Tiếp & Mẫu Hậu Phương
+    assert.ok(split140.staticMd.includes('F-005: AI Lilith mở Mốc 1'));
+    assert.ok(split140.staticMd.includes('Thành Ravenfall'));
+    assert.ok(!split140.staticMd.includes('Hoàng Kim Huy Chương Cấp B'));
+    assert.ok(!split140.staticMd.includes('Chốt Chuyển Tiếp Sang 05.1a'));
+
+    // Layer 3 slice for Ch.140 includes Cụm 6 + tagged [W2][W3][W5], excludes [W1][W4] & far-future Cụm 9/10 spoilers
+    assert.ok(split140.activeClusterSlice.includes('Cụm 6 [2 ch. · Ch.140–141]'));
+    assert.ok(split140.activeClusterSlice.includes('[W2]'));
+    assert.ok(split140.activeClusterSlice.includes('[W3]'));
+    assert.ok(split140.activeClusterSlice.includes('[W5]'));
+    assert.ok(!split140.activeClusterSlice.includes('[W1] Trùm tầng 40'));
+    assert.ok(!split140.activeClusterSlice.includes('[W4] Hạng B'));
+    assert.ok(!split140.activeClusterSlice.includes('rời cổng thành Ravenfall'));
+
+    // Step 1 compiled prompt drops 00c. while Step 5 retains 00c.
+    const step1 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: largeArc,
+      chapter: ch140,
+      allChapters: seed.chapters,
+      stepKey: 'step1_outline',
+      fogOfWarEnabled: true,
+    });
+    assert.ok(!step1.layer3SurgicalDynamicPayload.includes('00c. THUẬT NGỮ CHUẨN'));
+    assert.ok(step1.layer3SurgicalDynamicPayload.includes('03_ACTIVE_SLICE'));
+
+    const step5 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: largeArc,
+      chapter: ch140,
+      allChapters: seed.chapters,
+      stepKey: 'step5_style_audit',
+      fogOfWarEnabled: true,
+    });
+    assert.ok(step5.layer1FrozenCachePrefix.includes('[00C'));
+  });
+
+  it('defines DEEPSEEK_OPTIMAL_MATRIX with deepseek-reasoner for B1/B2/B4 and deepseek-chat for B3/B5/B7', () => {
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.model, 'deepseek-reasoner');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.thinking, 'on');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step2_outline_audit.model, 'deepseek-reasoner');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step4_logic_audit.model, 'deepseek-reasoner');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step3_draft.model, 'deepseek-chat');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step3_draft.thinking, 'off');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step5_style_audit.model, 'deepseek-chat');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step7_lockin.model, 'deepseek-chat');
+  });
+});
+
+
 
 

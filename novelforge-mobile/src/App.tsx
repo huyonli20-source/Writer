@@ -8,6 +8,7 @@ import {
   PIN_REQUIRED_EVENT,
 } from './engines/aiClient';
 import type { DriveDocMarkdownResult } from './engines/driveSyncClient';
+import type { ParsedCodex01Item, ParsedHotProfile01 } from './engines/codex01Parser';
 import { compileStructuredRulesForDoc } from './engines/ruleDocParser';
 import { createUuid } from './utils/uuid';
 import {
@@ -1089,6 +1090,10 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         }
         showToast(`Hoàn tất ${stepKey} (${res.stepLog.duration_ms}ms).`);
       } catch (err) {
+        if (adapterRef.current && project) {
+          const freshRuns = await adapterRef.current.getPipelineRuns(project.id);
+          setPipelineRuns(freshRuns);
+        }
         const msg = err instanceof Error ? err.message : 'Step execution paused.';
         showToast(msg);
       } finally {
@@ -1122,9 +1127,12 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     setIsPipelineRunning(true);
 
     try {
-      const { executePipelineStep, getNextStepKey, ORDERED_STEP_KEYS } = await import(
-        './engines/pipelineEngine'
-      );
+      const {
+        executeParallelAuditSteps,
+        executePipelineStep,
+        getNextStepKey,
+        ORDERED_STEP_KEYS,
+      } = await import('./engines/pipelineEngine');
       let currentRun: PipelineRunRecord = initialRun;
       let workingChapter: ChapterRecord = activeChapter;
       let stepToRun: PipelineStepKey | null =
@@ -1132,6 +1140,32 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         currentRun.current_step;
 
       while (stepToRun && !controller.signal.aborted) {
+        if (
+          stepToRun === 'step4_logic_audit' &&
+          currentRun.checkpoint_data.step_statuses.step5_style_audit !== 'completed'
+        ) {
+          const parallelRes = await executeParallelAuditSteps(
+            currentRun,
+            {
+              adapter: adapterRef.current,
+              project,
+              settings,
+              ruleDocs,
+              codexEntries,
+              knowledgeMatrix,
+              rpgState: activeRpgState,
+              activeArc,
+              chapter: workingChapter,
+              allChapters: chapters,
+            },
+            controller.signal,
+          );
+          currentRun = parallelRes.run;
+          upsertRun(currentRun);
+          stepToRun = 'step6_patch';
+          continue;
+        }
+
         const res = await executePipelineStep(
           currentRun,
           stepToRun,
@@ -1175,6 +1209,10 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         showToast('Đã chạy hoàn tất quy trình 7 bước.');
       }
     } catch (err) {
+      if (adapterRef.current && project) {
+        const freshRuns = await adapterRef.current.getPipelineRuns(project.id);
+        setPipelineRuns(freshRuns);
+      }
       const msg = err instanceof Error ? err.message : 'Đã tạm dừng tại checkpoint.';
       showToast(msg);
     } finally {
@@ -1517,27 +1555,29 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
   const handleImportCodex01Items = useCallback(
     async (
-      items: Array<{
-        code: string;
-        name: string;
-        category?: CodexEntry['category'];
-        status?: CodexEntry['status'];
-        one_line_index?: string;
-        public_layer?: string;
-        secret_layer?: string;
-        voice_speech?: string;
-        current_state: string;
-        aliases?: string[];
-      }>,
+      items: ParsedCodex01Item[],
       sourceName: string,
-      parsedProfile?: {
-        guardrails: Array<{ secret_code: string; fact_summary: string; hard_guardrail: boolean }>;
-        noRepeatChecklist: string;
-        bridgeExcerpt: string;
-        latestChapterSummary: string;
-      },
+      parsedProfile?: ParsedHotProfile01,
+      options?: { createBackup?: boolean },
     ) => {
       if (!project || !adapterRef.current) return 0;
+
+      if (options?.createBackup) {
+        const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+        const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+          projectId: project.id,
+          triggerReason: `pre_import_01_ch${activeChapter?.chapter_num ?? project.current_chapter}`,
+          chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
+          codexEntries,
+          knowledgeMatrix,
+          rpgStates,
+          activeArcOutline: activeArc,
+          chapter: activeChapter,
+          ruleDocs,
+        });
+        setBackupSnapshots((prev) => [snap, ...prev]);
+      }
+
       const nextCodex = [...codexEntries];
       const now = new Date().toISOString();
       let count = 0;
@@ -1559,24 +1599,29 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             aliases: it.aliases?.length
               ? Array.from(new Set([...prev.aliases, ...it.aliases]))
               : prev.aliases,
+            metadata: it.metadata
+              ? { ...prev.metadata, ...it.metadata, source: sourceName }
+              : { ...prev.metadata, source: sourceName },
             updated_at: now,
           };
           await adapterRef.current.saveCodexEntry(updated);
           nextCodex[idx] = updated;
         } else {
-          const category =
+          const category: CodexEntry['category'] =
             it.category ??
-            (it.code.startsWith('LOC_')
-              ? 'location'
-              : it.code.startsWith('ITEM_')
-                ? 'item'
-                : it.code.startsWith('LAW_') || it.code.startsWith('W')
-                  ? 'mechanic_law'
-                  : it.code.startsWith('F-')
-                    ? 'foreshadowing'
-                    : it.code.startsWith('FAC_')
-                      ? 'faction'
-                      : 'character');
+            (it.code === 'REL_MATRIX' || it.code.startsWith('REL_')
+              ? 'relationship'
+              : it.code.startsWith('LOC_')
+                ? 'location'
+                : it.code.startsWith('ITEM_')
+                  ? 'item'
+                  : it.code.startsWith('LAW_') || it.code.startsWith('W')
+                    ? 'mechanic_law'
+                    : it.code.startsWith('F-')
+                      ? 'foreshadowing'
+                      : it.code.startsWith('FAC_')
+                        ? 'faction'
+                        : 'character');
           const created: CodexEntry = {
             id: createUuid(),
             project_id: project.id,
@@ -1585,12 +1630,12 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             name: it.name || it.code,
             aliases: it.aliases ?? [it.name || it.code],
             status: it.status ?? 'active',
-            one_line_index: (it.one_line_index || it.current_state || it.name).slice(0, 110),
+            one_line_index: (it.one_line_index || it.current_state || it.name).slice(0, 115),
             public_layer: it.public_layer || it.current_state || '',
             secret_layer: it.secret_layer || '',
             voice_speech: it.voice_speech || '',
             current_state: it.current_state || '',
-            metadata: { source: sourceName },
+            metadata: { ...(it.metadata ?? {}), source: sourceName },
             updated_at: now,
           };
           await adapterRef.current.saveCodexEntry(created);
@@ -1599,6 +1644,71 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         count += 1;
       }
       if (count > 0) setCodexEntries(nextCodex);
+
+      // Import Mục II RPG stats, skills, currency, and inventory into rpg_state
+      if (parsedProfile?.rpgProfile) {
+        const rp = parsedProfile.rpgProfile;
+        const targetChapter = rp.chapter_num ?? activeChapter?.chapter_num ?? project.current_chapter;
+        const existingRpg =
+          rpgStates.find((r) => r.is_current && r.entity_code === rp.entity_code) ??
+          rpgStates.find((r) => r.is_current) ??
+          rpgStates[0] ??
+          null;
+
+        const nextRpg: RpgStateRecord = existingRpg
+          ? {
+              ...existingRpg,
+              entity_code: rp.entity_code || existingRpg.entity_code,
+              chapter_num: targetChapter,
+              is_current: true,
+              age: rp.age ?? existingRpg.age,
+              realm: rp.realm ?? existingRpg.realm,
+              stats: rp.stats
+                ? {
+                    ...rp.stats,
+                    hidden_decimals: existingRpg.stats.hidden_decimals ?? {},
+                  }
+                : existingRpg.stats,
+              stat_caps: rp.stat_caps ?? existingRpg.stat_caps,
+              lilith_tier: rp.lilith_tier ?? existingRpg.lilith_tier,
+              skills: rp.skills && rp.skills.length > 0 ? rp.skills : existingRpg.skills,
+              techniques: rp.techniques && rp.techniques.length > 0 ? rp.techniques : existingRpg.techniques,
+              traits: rp.traits && rp.traits.length > 0 ? rp.traits : existingRpg.traits,
+              currency: rp.currency ?? existingRpg.currency,
+              inventory: rp.inventory && rp.inventory.length > 0 ? rp.inventory : existingRpg.inventory,
+            }
+          : {
+              id: createUuid(),
+              project_id: project.id,
+              entity_code: rp.entity_code || 'CHAR_MC',
+              chapter_num: targetChapter,
+              is_current: true,
+              age: rp.age ?? 20,
+              realm: rp.realm ?? '',
+              stats: {
+                str: rp.stats?.str ?? 10,
+                con: rp.stats?.con ?? 10,
+                agi: rp.stats?.agi ?? 10,
+                spi: rp.stats?.spi ?? 10,
+                hidden_decimals: {},
+              },
+              stat_caps: rp.stat_caps ?? { cap_bonus_pct: 0, current_cap: 40 },
+              lilith_tier: rp.lilith_tier ?? 0,
+              skills: rp.skills ?? [],
+              techniques: rp.techniques ?? [],
+              traits: rp.traits ?? [],
+              currency: rp.currency ?? { gold: 0, silver: 0, copper: 0, contribution: 0 },
+              inventory: rp.inventory ?? [],
+              created_at: now,
+            };
+
+        await adapterRef.current.saveRpgState(nextRpg);
+        setRpgStates((prev) => {
+          const exists = prev.some((r) => r.id === nextRpg.id);
+          return exists ? prev.map((r) => (r.id === nextRpg.id ? nextRpg : r)) : [nextRpg, ...prev];
+        });
+        count += 1;
+      }
 
       // Import Mục I guardrails into knowledge_matrix
       if (parsedProfile?.guardrails?.length) {
@@ -1649,7 +1759,17 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       showToast(`Đã nạp ${count} mục từ "${sourceName}" vào Hồ sơ.`);
       return count;
     },
-    [project, codexEntries, knowledgeMatrix, chapters, activeChapter, showToast],
+    [
+      project,
+      codexEntries,
+      knowledgeMatrix,
+      rpgStates,
+      activeArc,
+      ruleDocs,
+      chapters,
+      activeChapter,
+      showToast,
+    ],
   );
 
   const handleSyncLocalToCloud = useCallback(async (url: string, anonKey: string) => {
@@ -1811,6 +1931,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 onCreateManualBackup={handleCreateManualBackup}
                 onRestoreBackup={handleRestoreBackup}
                 onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
+                onImportCodex01Items={handleImportCodex01Items}
               />
             )}
 

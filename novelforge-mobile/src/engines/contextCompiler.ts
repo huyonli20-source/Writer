@@ -19,7 +19,11 @@ import type {
   PipelineStepKey,
 } from '../types/pipeline';
 import { runTier1Lint } from './tier1Linter';
-import { extractRelevant00bBranches, extractSemantic00dMarkdown } from './ruleDocParser';
+import {
+  extractRelevant00bBranches,
+  extractSemantic00dMarkdown,
+  splitMarkdownByHeadings,
+} from './ruleDocParser';
 
 export interface CompileContextInput {
   project: ProjectRecord;
@@ -150,20 +154,135 @@ const VOLATILE_INLINE_STATUS_RX =
 const VOLATILE_HEADER_PROGRESS_RX =
   /(?:—\s*)?đã xong\s+Ch\.\d+[^—)\n]*(?:,\s*kế tiếp\s+Ch\.\d+\+?)?\s*(?:—\s*)?/gi;
 
+interface ArcClusterRowRaw {
+  rawLine: string;
+  col0: string;
+  col1: string;
+  col2: string;
+  col3: string;
+}
+
+function clusterMatchesChapterNum(rowText: string, chapterNum: number): boolean {
+  const unescaped = rowText.replace(/\\([[\]()\-_+~&>#.:!])/g, '$1');
+  // Match ranges like "Ch.140–141", "Ch.140-141", "Chương 140–142"
+  for (const m of unescaped.matchAll(/Ch(?:ương)?\.?\s*(\d+)\s*[–\-~]\s*(\d+)/gi)) {
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    if (chapterNum >= Math.min(start, end) && chapterNum <= Math.max(start, end)) {
+      return true;
+    }
+  }
+  // Match single numbers like "Ch.137" or "Chương 140"
+  for (const m of unescaped.matchAll(/Ch(?:ương)?\.?\s*(\d+)\b/gi)) {
+    if (Number(m[1]) === chapterNum) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractArcBeatTableRows(sec3Body: string): ArcClusterRowRaw[] {
+  const rows: ArcClusterRowRaw[] = [];
+  for (const rawLine of sec3Body.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith('|') || !line.includes('|')) continue;
+    if (/^\|?[\s:-]+\|[\s|:-]*$/.test(line)) continue;
+    const cells = line
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((c) => c.trim());
+    if (cells.length < 2) continue;
+    const h0 = cells[0].toLowerCase();
+    if (/^(?:cụm\s*nhịp|cụm|chương|stt)\b/.test(h0) && cells.join(' ').toLowerCase().includes('chuỗi')) {
+      continue;
+    }
+    if (/^(?:cụm|chương|stt)$/i.test(h0)) continue;
+    rows.push({
+      rawLine: line,
+      col0: cells[0] ?? '',
+      col1: cells[1] ?? '',
+      col2: cells[2] ?? '',
+      col3: cells[3] ?? '',
+    });
+  }
+  return rows;
+}
+
+function extractExclusiveLawBlocks(sec4Body: string): {
+  mapOnlyLines: string[];
+  lawsByCode: Map<string, string>;
+  allLawLines: string[];
+} {
+  const mapOnlyLines: string[] = [];
+  const lawsByCode = new Map<string, string>();
+  const allLawLines: string[] = [];
+
+  let activeLawCode: string | null = null;
+  let activeLawBuf: string[] = [];
+
+  const flushLaw = () => {
+    if (!activeLawCode || activeLawBuf.length === 0) return;
+    const full = activeLawBuf.join('\n').trim();
+    lawsByCode.set(activeLawCode, full);
+    allLawLines.push(full);
+    activeLawCode = null;
+    activeLawBuf = [];
+  };
+
+  for (const rawLine of sec4Body.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    const unescaped = trimmed.replace(/\\([[\]()\-_+~&>#.:!])/g, '$1');
+    const lawStart = unescaped.match(
+      /^[-*•●]\s*\*{0,2}\s*\[(W\d+|LAW_[A-Z0-9_]+)\]\s*\*{0,2}/i,
+    );
+    if (lawStart) {
+      flushLaw();
+      activeLawCode = lawStart[1].toUpperCase();
+      activeLawBuf = [trimmed];
+      continue;
+    }
+    if (activeLawCode) {
+      if (!trimmed || /^#{1,4}\s+/.test(trimmed)) {
+        flushLaw();
+        if (trimmed) mapOnlyLines.push(rawLine);
+      } else {
+        activeLawBuf.push(rawLine);
+      }
+    } else if (!/kho luật độc quyền/i.test(unescaped)) {
+      mapOnlyLines.push(rawLine);
+    }
+  }
+  flushLaw();
+
+  return { mapOnlyLines, lawsByCode, allLawLines };
+}
+
 /**
- * Splits a Sub-Arc Markdown document into immutable 03_STATIC (Layer 1 Cache Hit)
- * and mutable 03_PROGRESS (Layer 3 dynamic tail) so chapter lock-ins never bust Group A prefix cache.
+ * Splits a Sub-Arc Markdown document into:
+ * - immutable `staticMd` (Layer 1 Cache Hit across Steps 1, 2, 4 AND across chapters)
+ * - mutable `progressLines` (Layer 3 dynamic tail)
+ * - optional `activeClusterSlice` (for large 03. arcs >=4 clusters & >4000 chars:
+ *   extracts ONLY the active chapter's cluster + prev/next hook window + tagged [W...] laws
+ *   to cut DeepSeek attention noise by ~60-70% and prevent future-cluster spoiler bleed!).
  */
 export function splitArcStaticAndProgress(
   activeArc: ArcOutlineRecord | null,
   chapter?: Pick<ChapterRecord, 'chapter_num' | 'title' | 'status'> | null,
-): { staticMd: string; progressLines: string[] } {
+): {
+  staticMd: string;
+  progressLines: string[];
+  activeClusterSlice: string;
+  arcReductionPct: number;
+} {
   if (!activeArc) {
     return {
       staticMd: '',
       progressLines: chapter
         ? [`Đang viết: Ch.${chapter.chapter_num}${chapter.title ? ` (${chapter.title})` : ''} · ${chapter.status}`]
         : [],
+      activeClusterSlice: '',
+      arcReductionPct: 0,
     };
   }
 
@@ -207,7 +326,7 @@ export function splitArcStaticAndProgress(
     }
   }
 
-  const staticMd = staticLines
+  const fullStaticMd = staticLines
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -219,9 +338,144 @@ export function splitArcStaticAndProgress(
     );
   }
 
+  // Surgical Arc Slicing for large multi-cluster Sub-Arcs (> 4000 chars & >= 4 clusters)
+  // Keeps Layer 1 strictly immutable (Mục I + Mục II + Mục IV Map) while Layer 3 gets ONLY
+  // the current chapter's cluster, prev recap, next hook boundary, and tagged [W...] laws!
+  if (chapter && fullStaticMd.length > 4000) {
+    const classifyTopRoman = (heading: string, level: number): 1 | 2 | 3 | 4 | 0 => {
+      if (level > 2) return 0;
+      const lh = heading.toLowerCase();
+      if (/^(?:mục\s*)?(?:i\b(?![ivx])|1\b)|sổ phục bút|phục bút.*ma trận/i.test(lh)) return 1;
+      if (/^(?:mục\s*)?(?:ii\b(?!i)|2\b)|biến động nhân vật/i.test(lh)) return 2;
+      if (/^(?:mục\s*)?(?:iii\b|3\b)|đại cương chi tiết|bảng cụm nhịp|cụm diễn biến/i.test(lh)) return 3;
+      if (/^(?:mục\s*)?(?:iv\b|4\b)|tóm tắt bản đồ|kho luật độc quyền/i.test(lh)) return 4;
+      return 0;
+    };
+
+    const rawSections = splitMarkdownByHeadings(activeArc.raw_md);
+    const staticSections = splitMarkdownByHeadings(fullStaticMd);
+
+    // Collect raw Mục III cluster rows (including all level >= 3 sub-headings under Mục III)
+    const rawSec3Parts: string[] = [];
+    let rawRoman: 0 | 1 | 2 | 3 | 4 = 0;
+    for (const s of rawSections) {
+      const detected = classifyTopRoman(s.heading, s.level);
+      if (detected) rawRoman = detected;
+      if (rawRoman === 3) rawSec3Parts.push(s.fullText);
+    }
+    const clusterRows = extractArcBeatTableRows(rawSec3Parts.join('\n\n'));
+
+    if (clusterRows.length >= 4) {
+      let targetIdx = clusterRows.findIndex((r) =>
+        clusterMatchesChapterNum(r.col0, chapter.chapter_num),
+      );
+      if (targetIdx < 0) {
+        targetIdx = clusterRows.findIndex((r) =>
+          clusterMatchesChapterNum(r.rawLine, chapter.chapter_num),
+        );
+      }
+      if (targetIdx < 0) {
+        targetIdx = clusterRows.findIndex((r) => !/\[ĐÃ XONG/i.test(r.rawLine));
+      }
+      if (targetIdx < 0) {
+        targetIdx = clusterRows.length - 1;
+      }
+
+      const activeRow = clusterRows[targetIdx];
+      const prevRow = targetIdx > 0 ? clusterRows[targetIdx - 1] : null;
+      const nextRow = targetIdx + 1 < clusterRows.length ? clusterRows[targetIdx + 1] : null;
+
+      // Partition staticSections sequentially by Mục I/II (immutable core) vs Mục III (sliced) vs Mục IV (map vs [W...])
+      const coreParts: string[] = [];
+      const sec4Parts: string[] = [];
+      let staticRoman: 0 | 1 | 2 | 3 | 4 = 0;
+      for (const sec of staticSections) {
+        const detected = classifyTopRoman(sec.heading, sec.level);
+        if (detected) staticRoman = detected;
+        const lh = sec.heading.toLowerCase();
+        if (staticRoman === 3) continue;
+        if (staticRoman === 4) {
+          if (!/mẫu hậu phương/i.test(lh)) {
+            sec4Parts.push(sec.body);
+          }
+          continue;
+        }
+        coreParts.push(sec.fullText.trim());
+      }
+
+      const { mapOnlyLines, lawsByCode, allLawLines } = extractExclusiveLawBlocks(
+        sec4Parts.join('\n\n'),
+      );
+      const cleanMapText = mapOnlyLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      if (cleanMapText) {
+        coreParts.push(`## IV. TÓM TẮT BẢN ĐỒ CHẶNG\n${cleanMapText}`);
+      }
+      const slicedStaticCore = coreParts.filter(Boolean).join('\n\n').trim();
+
+      // Match ONLY [W...] laws tagged inside the active cluster row (fallback to all if untagged)
+      const taggedLawCodes = Array.from(
+        new Set(
+          Array.from(
+            activeRow.rawLine
+              .replace(/\\([[\]])/g, '$1')
+              .matchAll(/\[(W\d+|LAW_[A-Z0-9_]+)\]/gi),
+          ).map((m) => m[1].toUpperCase()),
+        ),
+      );
+      const matchedLaws =
+        taggedLawCodes.length > 0
+          ? taggedLawCodes.map((code) => lawsByCode.get(code)).filter((x): x is string => Boolean(x))
+          : allLawLines;
+
+      const sliceLines: string[] = [
+        `--- 03_ACTIVE_SLICE (CẮT LÁT CHỐNG NHIỄU · Ch.${chapter.chapter_num} · Cụm ${targetIdx + 1}/${clusterRows.length} · ${matchedLaws.length}/${allLawLines.length} luật [W...]) ---`,
+      ];
+      if (prevRow) {
+        sliceLines.push(
+          `[CỤM LIỀN TRƯỚC — CHỈ ĐỂ NỐI MẠCH, KHÔNG VIẾT LẠI]: ${prevRow.col0} | ${prevRow.col2.slice(0, 240)}`,
+        );
+      }
+      sliceLines.push(
+        `[CỤM HIỆN TẠI — TRỌNG TÂM CHƯƠNG ${chapter.chapter_num}]:`,
+        `| Cụm & Tông | Chuỗi A->B->C | Kết quả & Hook | Neo & Cấm lộ |`,
+        `| --- | --- | --- | --- |`,
+        activeRow.rawLine,
+      );
+      if (nextRow) {
+        sliceLines.push(
+          `[CỤM KẾ TIẾP — CHỈ ĐỂ CÂN HOOK CUỐI CHƯƠNG, CẤM LỘ SỚM]: ${nextRow.col0} | ${nextRow.col2.slice(0, 180)}`,
+        );
+      }
+      if (matchedLaws.length > 0) {
+        sliceLines.push(
+          `\n[KHO LUẬT ĐỘC QUYỀN CHẶNG ĐƯỢC KÍCH HOẠT (${taggedLawCodes.join(', ') || 'ALL'}) — TRÍCH NGUYÊN VĂN VÀO chapter_laws]:`,
+          ...matchedLaws,
+        );
+      }
+
+      const activeClusterSlice = sliceLines.join('\n').trim();
+      const combinedLen = slicedStaticCore.length + activeClusterSlice.length;
+      const arcReductionPct = Math.max(
+        0,
+        Math.round((1 - combinedLen / Math.max(1, fullStaticMd.length)) * 100),
+      );
+
+      if (slicedStaticCore.length > 0) {
+        return {
+          staticMd: slicedStaticCore,
+          progressLines: trimmedProgress,
+          activeClusterSlice,
+          arcReductionPct,
+        };
+      }
+    }
+  }
+
   return {
-    staticMd,
+    staticMd: fullStaticMd,
     progressLines: trimmedProgress,
+    activeClusterSlice: '',
+    arcReductionPct: 0,
   };
 }
 
@@ -406,7 +660,7 @@ function getCacheGroupInfo(stepKey: PipelineStepKey): {
       return {
         group: 'A',
         label: 'Group A · Planning & Logic',
-        firewall: ['00d.', 'Tông 1–4', 'Unused Codex', '02. Archive'],
+        firewall: ['00c.', '00d.', 'Tông 1–4', 'Unused Codex', '02. Archive'],
       };
     case 'step3_draft':
       return {
@@ -468,7 +722,52 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   const activeTone: ToneKey =
     activeOutlineScene?.tone_key || chapter.outline_json?.tone || 'tone_1';
 
-  const hotCodex = codexEntries.filter((c) => c.status !== 'archived');
+  const hotCodex = codexEntries.filter(
+    (c) => c.status !== 'archived' && c.category !== 'relationship' && c.code !== 'REL_MATRIX',
+  );
+  const relationshipLines = codexEntries
+    .filter(
+      (c) => c.status !== 'archived' && (c.category === 'relationship' || c.code === 'REL_MATRIX'),
+    )
+    .flatMap((rel) => {
+      const metaRows = rel.metadata?.relationships;
+      if (Array.isArray(metaRows) && metaRows.length > 0) {
+        return metaRows
+          .filter((r): r is { pair: string; level?: string; boundary?: string } =>
+            Boolean(r && typeof r === 'object' && typeof (r as { pair?: unknown }).pair === 'string'),
+          )
+          .map(
+            (r) =>
+              `- ${r.pair}${r.level ? ` [${r.level}]` : ''}${r.boundary ? `: ${r.boundary}` : ''}`,
+          );
+      }
+      return rel.public_layer
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((l) => (l.startsWith('-') ? l : `- ${l}`));
+    });
+
+  const compactRpgLine = (() => {
+    if (!rpgState) return '';
+    const skillStr = (rpgState.skills ?? [])
+      .slice(0, 8)
+      .map((s) => `${s.name} C${s.level}${s.max ? ' [MAX]' : ` (${s.progress}%)`}`)
+      .join(', ');
+    const invStr = (rpgState.inventory ?? [])
+      .slice(0, 8)
+      .map((i) => `${i.name}${i.qty && i.qty !== '1' ? ` (${i.qty})` : ''}`)
+      .join(', ');
+    const parts = [
+      `[${rpgState.entity_code} · Ch.${rpgState.chapter_num}] ${rpgState.realm || 'Chưa rõ cảnh giới'} · Tuổi ${rpgState.age}`,
+      `Chỉ số STR/CON/AGI/SPI: ${rpgState.stats.str}/${rpgState.stats.con}/${rpgState.stats.agi}/${rpgState.stats.spi} (Trần ${rpgState.stat_caps.current_cap}, +${rpgState.stat_caps.cap_bonus_pct}%) · Lilith Mốc ${rpgState.lilith_tier}`,
+      `Tài sản: ${rpgState.currency.gold} kim ${rpgState.currency.silver} ngân ${rpgState.currency.copper} đồng · ${rpgState.currency.contribution} Điểm Cống Hiến`,
+      ...(skillStr ? [`Kỹ năng: ${skillStr}`] : []),
+      ...(invStr ? [`Trang bị & Vật phẩm chính: ${invStr}`] : []),
+    ];
+    return parts.join('\n');
+  })();
+
   const prevChapters = allChapters
     .filter((c) => c.chapter_num < chapter.chapter_num)
     .sort((a, b) => b.chapter_num - a.chapter_num);
@@ -496,7 +795,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   const fogOfWarReport = runFogOfWarPreProcessor({
     povCode,
     presentEntities,
-    codexEntries,
+    codexEntries: hotCodex,
     knowledgeMatrix,
     chapterNum: chapter.chapter_num,
     fogOfWarEnabled,
@@ -511,7 +810,10 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   // =========================================================================
   if (groupInfo.group === 'A') {
     const doc00a = getDocText(ruleDocs, '00a');
-    const { staticMd, progressLines } = splitArcStaticAndProgress(activeArc, chapter);
+    const { staticMd, progressLines, activeClusterSlice } = splitArcStaticAndProgress(
+      activeArc,
+      chapter,
+    );
     const arcStaticBlock = activeArc && staticMd
       ? `[ACTIVE SUB-ARC · 03_STATIC · ${activeArc.arc_code} ${activeArc.title}]\n${staticMd}`
       : '';
@@ -529,15 +831,19 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     if (progressLines.length > 0) {
       l3.push('--- 03_PROGRESS (ĐỘNG — TÁCH KHỎI LAYER 1 ĐỂ GIỮ CACHE HIT) ---', ...progressLines, '');
     }
+    if (activeClusterSlice) {
+      l3.push(activeClusterSlice, '');
+    }
     if (stepKey === 'step1_outline') {
       const doc00b = findDoc(ruleDocs, '00b');
-      const doc00c = findDoc(ruleDocs, '00c');
       const chapterContextFor00b = [
         chapter.title,
         chapter.outline_json?.premise || '',
         ...(chapter.outline_json?.scene_cards?.map((s) => `${s.title} ${s.beat}`) ?? []),
         ...progressLines,
-        ...(activeArc?.parsed_sections.sec3_beat_clusters ?? []),
+        ...(activeClusterSlice
+          ? [activeClusterSlice]
+          : (activeArc?.parsed_sections.sec3_beat_clusters ?? [])),
         ...hotCodex.map((c) => `${c.name} ${c.one_line_index}`),
       ].join('\n');
       const extracted00b = doc00b
@@ -549,13 +855,19 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         '\n--- COMPACT CODEX INDEX (code | name | 1-line) ---',
         ...hotCodex.map((c) => `${c.code} | ${c.name} | ${c.one_line_index}`),
       );
+      if (relationshipLines.length > 0) {
+        l3.push(
+          '\n--- BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG (Cặp KHÔNG có tên mặc định CHƯA TỪNG GẶP) ---',
+          ...relationshipLines,
+        );
+      }
+      if (compactRpgLine) {
+        l3.push(`\n--- BẢNG CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
+      }
       if (extracted00b?.text) {
         l3.push(
           `\n--- 00b. NHÁNH LUẬT KÍCH HOẠT TỰ ĐỘNG (${extracted00b.matchedHeadings.length}/${extracted00b.totalBranches} nhánh · giảm ${extracted00b.reductionPct}% tải) ---\n${extracted00b.text}`,
         );
-      }
-      if (doc00c?.content_md.trim()) {
-        l3.push(`\n--- 00c. THUẬT NGỮ CHUẨN (CHUẨN HÓA NGAY TỪ TIÊU ĐỀ & NHỊP CẢNH) ---\n${doc00c.content_md.trim()}`);
       }
       if (lastTwoChapters.length > 0) {
         l3.push(
@@ -611,6 +923,15 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
           (c) => `[${c.code}] ${c.name} | Public: ${c.public_layer} | State: ${c.current_state}`,
         ),
       );
+      if (relationshipLines.length > 0) {
+        l3.push(
+          '\n--- BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG (Cặp KHÔNG có tên mặc định CHƯA TỪNG GẶP) ---',
+          ...relationshipLines,
+        );
+      }
+      if (compactRpgLine) {
+        l3.push(`\n--- BẢNG CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
+      }
       if (lawCards.length > 0 || extracted00b?.text) {
         l3.push('\n--- LAWS ([W] & 00b. TRIGGERED BRANCHES) ---');
         for (const l of lawCards) {
@@ -647,6 +968,15 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
           (c) => `[${c.code}] ${c.name} | State: ${c.current_state} | Public: ${c.public_layer}`,
         ),
       );
+      if (relationshipLines.length > 0) {
+        l3.push(
+          '\n--- BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG (Cặp KHÔNG có tên mặc định CHƯA TỪNG GẶP) ---',
+          ...relationshipLines,
+        );
+      }
+      if (compactRpgLine) {
+        l3.push(`\n--- BẢNG CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
+      }
       if (prevChapter1) {
         l3.push(
           `\n--- PREV CH.${prevChapter1.chapter_num} SUMMARY & DELTA ---`,
@@ -702,6 +1032,31 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         `  Hiện tại: ${blk.currentState || '—'}`,
         ...(blk.secretIncluded && blk.secretLayerText ? [`  Bí mật: ${blk.secretLayerText}`] : []),
       );
+    }
+
+    // Surgical Scene Relationship Slice: ONLY inject relationship rows matching present characters
+    if (relationshipLines.length > 0 && fogOfWarReport.entityBlocks.length > 0) {
+      const presentNameTokens = Array.from(
+        new Set(
+          fogOfWarReport.entityBlocks.flatMap((blk) => {
+            const entry = hotCodex.find((c) => c.code === blk.entityCode);
+            const names = [blk.entityName, ...(entry?.aliases ?? [])];
+            return names
+              .map((n) => n.trim().toLowerCase())
+              .filter((n) => n.length >= 2);
+          }),
+        ),
+      );
+      const sceneRelLines = relationshipLines.filter((line) => {
+        const pairPart = line.split(/[[:]/)[0]?.toLowerCase() || line.toLowerCase();
+        return presentNameTokens.some((tok) => pairPart.includes(tok));
+      });
+      if (sceneRelLines.length > 0) {
+        l3.push(
+          '\n--- QUAN HỆ LIÊN QUAN TRONG CẢNH (Cặp không có tên mặc định CHƯA TỪNG GẶP) ---',
+          ...sceneRelLines,
+        );
+      }
     }
 
     const neoLuat = hotCodex.filter(

@@ -103,7 +103,9 @@ export function scanAliasesInOutline(
   const detectedMissed: string[] = [];
 
   for (const entry of codexEntries) {
-    if (entry.status === 'archived' || alreadySelected.has(entry.code)) continue;
+    if (entry.status === 'archived' || entry.category === 'relationship' || alreadySelected.has(entry.code)) {
+      continue;
+    }
     const terms = [entry.name, ...(entry.aliases ?? [])]
       .map((t) => (typeof t === 'string' ? t.trim() : ''))
       .filter((t) => t.length >= 2);

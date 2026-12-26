@@ -32,7 +32,8 @@ export type CodexCategory =
   | 'item'
   | 'mechanic_law'
   | 'foreshadowing'
-  | 'faction';
+  | 'faction'
+  | 'relationship';
 
 export type CodexStatus = 'active' | 'dormant' | 'archived';
 

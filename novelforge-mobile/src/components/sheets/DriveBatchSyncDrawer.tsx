@@ -290,10 +290,14 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium truncate">{doc.name}</span>
                     <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0">
-                      {items.length} hồ sơ{parsed.guardrails.length > 0 ? ` · ${parsed.guardrails.length} rào chắn` : ''}{parsed.bridgeExcerpt ? ' · có Đoạn nối' : ''}
+                      {items.length} hồ sơ
+                      {parsed.relationships.length > 0 ? ` · ${parsed.relationships.length} quan hệ` : ''}
+                      {parsed.rpgProfile ? ' · Chỉ số RPG' : ''}
+                      {parsed.guardrails.length > 0 ? ` · ${parsed.guardrails.length} rào chắn` : ''}
+                      {parsed.bridgeExcerpt ? ' · Đoạn nối' : ''}
                     </span>
                   </div>
-                  {(items.length > 0 || parsed.guardrails.length > 0 || parsed.bridgeExcerpt) && (
+                  {(items.length > 0 || parsed.guardrails.length > 0 || parsed.bridgeExcerpt || Boolean(parsed.rpgProfile)) && (
                     <>
                       <div className="max-h-28 overflow-y-auto space-y-1 text-[11px] font-mono text-neutral-600 dark:text-[#A6ADB9]">
                         {items.slice(0, 8).map((it) => (

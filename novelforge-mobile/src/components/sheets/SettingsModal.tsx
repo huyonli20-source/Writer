@@ -34,7 +34,12 @@ import {
   signOutGoogleDrive,
   type GoogleDriveAuthState,
 } from '../../engines/driveSyncClient';
-import { ALL_RULE_DOC_OPTIONS, DEFAULT_PROJECT_ID, PIPELINE_STEPS_META } from '../../storage/pipelineMeta';
+import {
+  ALL_RULE_DOC_OPTIONS,
+  DEEPSEEK_OPTIMAL_MATRIX,
+  DEFAULT_PROJECT_ID,
+  PIPELINE_STEPS_META,
+} from '../../storage/pipelineMeta';
 import { createUuid } from '../../utils/uuid';
 import type {
   AIProvider,
@@ -325,6 +330,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                     ))}
                   </div>
+                </div>
+
+                {/* 1-Tap 100% DeepSeek Optimal Preset */}
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>Preset: Tối ưu 100% DeepSeek</span>
+                    </div>
+                    <p className="text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
+                      <span className="font-mono">reasoner</span> cho B1, B2, B4 (tư duy/logic) ·{' '}
+                      <span className="font-mono">chat</span> cho B3, B5, B7 (văn mượt &amp; JSON)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next: StudioSettings = {
+                        ...draft,
+                        routingMode: 'per_stage',
+                        aiProvider: 'deepseek',
+                        deepseekModel: 'deepseek-chat',
+                        thinkingLevel: 'off',
+                        stepModelMatrix: {
+                          ...draft.stepModelMatrix,
+                          ...DEEPSEEK_OPTIMAL_MATRIX,
+                        },
+                      };
+                      setDraft(next);
+                      await onSaveSettings(next);
+                      setSavedNotice(
+                        'Đã áp dụng Preset 100% DeepSeek (Reasoner: B1/B2/B4 · Chat: B3/B5/B7).',
+                      );
+                      setTimeout(() => setSavedNotice(null), 2600);
+                    }}
+                    className="min-h-[36px] px-3 rounded-xl bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-500 transition-colors cursor-pointer shrink-0"
+                  >
+                    Áp dụng 1 chạm
+                  </button>
                 </div>
 
                 {/* Global Default Controls */}
