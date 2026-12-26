@@ -1059,7 +1059,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={opt.key}
                         type="button"
                         onClick={() => setSelectedDocKey(opt.key)}
-                        className={`min-h-[34px] px-2.5 rounded-lg font-mono text-[11px] border cursor-pointer ${
+                        className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-medium border cursor-pointer ${
                           selectedDocKey === opt.key
                             ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
                             : hasDoc
@@ -1067,7 +1067,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               : 'border-neutral-200 dark:border-[#232836] text-neutral-400 dark:text-[#6E7685]'
                         }`}
                       >
-                        {opt.key}
+                        {opt.label}
                       </button>
                     );
                   })}

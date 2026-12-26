@@ -821,6 +821,12 @@ describe('Google Drive Sync proxy (drive-sync.ts)', () => {
     assert.deepEqual(classifyDriveFileName('05.1a Sub-arc Bắc Hải'), { docType: 'arc_outline', suggestedKey: '05.1a' });
     assert.deepEqual(classifyDriveFileName('100. Tổng cương'), { docType: 'arc_outline', suggestedKey: '100.' });
     assert.deepEqual(classifyDriveFileName('01. Codex Nhân Vật'), { docType: 'codex_01', suggestedKey: '01.' });
+    assert.deepEqual(classifyDriveFileName('skill_outline.md'), { docType: 'rule_doc', suggestedKey: 'skill_outline' });
+    assert.deepEqual(classifyDriveFileName('Bước 2 - Soi dàn ý.md'), { docType: 'rule_doc', suggestedKey: 'skill_outline_audit' });
+    assert.deepEqual(classifyDriveFileName('Skill Draft Viết Nháp'), { docType: 'rule_doc', suggestedKey: 'skill_draft' });
+    assert.deepEqual(classifyDriveFileName('Bước 4 Soi Logic'), { docType: 'rule_doc', suggestedKey: 'skill_logic' });
+    assert.deepEqual(classifyDriveFileName('skill_style'), { docType: 'rule_doc', suggestedKey: 'skill_style' });
+    assert.deepEqual(classifyDriveFileName('Bước 7 Khóa sổ.md'), { docType: 'rule_doc', suggestedKey: 'skill_lockin' });
     assert.deepEqual(classifyDriveFileName('Ghi chú cá nhân.txt'), { docType: 'other', suggestedKey: null });
   });
 });

@@ -1358,16 +1358,29 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       for (const doc of docs) {
         if (doc.docType === 'rule_doc' && doc.suggestedKey) {
           const idx = nextRules.findIndex((r) => r.doc_key === doc.suggestedKey);
+          const now = new Date().toISOString();
           if (idx >= 0) {
             const updated: RuleDocRecord = {
               ...nextRules[idx],
               content_md: doc.markdown,
-              updated_at: new Date().toISOString(),
+              updated_at: now,
             };
             await adapterRef.current.saveRuleDoc(updated);
             nextRules[idx] = updated;
-            updatedRules += 1;
+          } else {
+            const created: RuleDocRecord = {
+              id: createUuid(),
+              project_id: project.id,
+              doc_key: doc.suggestedKey as RuleDocRecord['doc_key'],
+              title: doc.name,
+              content_md: doc.markdown,
+              structured_json: null,
+              updated_at: now,
+            };
+            await adapterRef.current.saveRuleDoc(created);
+            nextRules.push(created);
           }
+          updatedRules += 1;
         } else if (doc.docType === 'arc_outline') {
           const { parseV2ArcMarkdown } = await import('./engines/markdownArcParser');
           const key = doc.suggestedKey || '03.';
