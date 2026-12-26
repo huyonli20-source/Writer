@@ -1,0 +1,953 @@
+import type { StorageAdapter } from '../storage/StorageAdapter';
+import { createEmptyCheckpointData, PIPELINE_STEPS_META } from '../storage/pipelineMeta';
+import type {
+  ArcOutlineRecord,
+  BackupSnapshotRecord,
+  ChapterRecord,
+  CodexCategory,
+  CodexEntry,
+  CodexHistoryRecord,
+  HumanEditDiffRecord,
+  KnowledgeMatrixEntry,
+  ProjectRecord,
+  RpgStateRecord,
+  RuleDocRecord,
+  StepModelSlot,
+  StudioSettings,
+} from '../types/database';
+import type {
+  LockinDelta,
+  LogicErrorCard,
+  OutlineSpec,
+  PipelineRunMode,
+  PipelineRunRecord,
+  PipelineStepKey,
+  PipelineStepLog,
+  StyleErrorCard,
+} from '../types/pipeline';
+import { invokeAIProxy } from './aiClient';
+import { createAtomicBackupSnapshot } from './backupVault';
+import { createUuid } from '../utils/uuid';
+import {
+  applyHardFixesWithTracking,
+  buildSoftFixCards,
+  scanAliasesInOutline,
+} from './codePatcher';
+import { compileThreeLayerContext } from './contextCompiler';
+import { exportV2ArcMarkdown } from './markdownArcParser';
+import {
+  computeBridgeExcerpt,
+  computeRetentionRate,
+  countWords,
+  runTier1Lint,
+} from './tier1Linter';
+
+export interface PipelineExecutionContext {
+  adapter: StorageAdapter;
+  project: ProjectRecord;
+  settings: StudioSettings;
+  ruleDocs: RuleDocRecord[];
+  codexEntries: CodexEntry[];
+  knowledgeMatrix: KnowledgeMatrixEntry[];
+  rpgState: RpgStateRecord | null;
+  activeArc: ArcOutlineRecord | null;
+  chapter: ChapterRecord;
+  allChapters: ChapterRecord[];
+  sceneNo?: number;
+}
+
+export const ORDERED_STEP_KEYS: PipelineStepKey[] = PIPELINE_STEPS_META.map((s) => s.key);
+
+export function getNextStepKey(current: PipelineStepKey): PipelineStepKey | null {
+  const idx = ORDERED_STEP_KEYS.indexOf(current);
+  if (idx < 0 || idx >= ORDERED_STEP_KEYS.length - 1) return null;
+  return ORDERED_STEP_KEYS[idx + 1];
+}
+
+export function createPipelineRun(
+  projectId: string,
+  chapterNum: number,
+  mode: PipelineRunMode,
+): PipelineRunRecord {
+  return {
+    id: createUuid(),
+    project_id: projectId,
+    chapter_num: chapterNum,
+    mode,
+    status: 'paused_checkpoint',
+    current_step: 'step1_outline',
+    checkpoint_data: createEmptyCheckpointData(),
+    step_logs: [],
+    updated_at: new Date().toISOString(),
+  };
+}
+
+/**
+ * Section 5.1 — Global Default Mode vs Per-Stage Override Mode + DeepSeek Thinking ('off' | 'on')
+ */
+export function getStepSlot(settings: StudioSettings, stepKey: PipelineStepKey): StepModelSlot {
+  const rawSlot: StepModelSlot =
+    settings.routingMode === 'per_stage' && settings.stepModelMatrix?.[stepKey]
+      ? settings.stepModelMatrix[stepKey]
+      : {
+          provider: settings.aiProvider,
+          model:
+            settings.aiProvider === 'deepseek' ? settings.deepseekModel : settings.geminiModel,
+          thinking: settings.thinkingLevel,
+        };
+
+  if (rawSlot.provider === 'deepseek') {
+    const isThinkingOn = rawSlot.thinking === 'on' || rawSlot.thinking === 'high';
+    return {
+      provider: 'deepseek',
+      model: isThinkingOn ? 'deepseek-reasoner' : 'deepseek-chat',
+      thinking: isThinkingOn ? 'on' : 'off',
+    };
+  }
+  return rawSlot;
+}
+
+/**
+ * Resilient JSON extractor supporting fenced ```json blocks or raw JSON substrings.
+ */
+export function extractJsonFromOutput<T>(raw: string): T | null {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+
+  try {
+    return JSON.parse(candidate) as T;
+  } catch {
+    // Fallback: locate outermost {...} or [...]
+    const firstObj = candidate.indexOf('{');
+    const firstArr = candidate.indexOf('[');
+    const startIdx =
+      firstObj >= 0 && firstArr >= 0
+        ? Math.min(firstObj, firstArr)
+        : Math.max(firstObj, firstArr);
+    if (startIdx < 0) return null;
+    const isArr = candidate[startIdx] === '[';
+    const endIdx = candidate.lastIndexOf(isArr ? ']' : '}');
+    if (endIdx <= startIdx) return null;
+    try {
+      return JSON.parse(candidate.slice(startIdx, endIdx + 1)) as T;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function buildFallbackOutlineFromChapter(chapter: ChapterRecord): OutlineSpec {
+  const tone = chapter.outline_json?.tone ?? 'tone_1';
+  const pov = chapter.outline_json?.pov_code ?? 'CHAR_RYAN';
+  return {
+    chapter_goal: chapter.outline_json?.premise || chapter.title,
+    guardrails: [],
+    chapter_laws: [],
+    scenes: (chapter.outline_json?.scene_cards ?? []).map((sc, i) => ({
+      scene_no: sc.scene_no || i + 1,
+      tone_key: tone,
+      pov_code: pov,
+      codex_codes: sc.codex_codes ?? [],
+      law_codes: [],
+      beats: [{ speed: i === 0 ? 'Trọng tâm' : 'Vừa', text: sc.beat }],
+      scene_end_hook: chapter.outline_json?.cliffhanger_goal || '',
+    })),
+  };
+}
+
+function applyParsedArtifactsToCheckpoint(
+  run: PipelineRunRecord,
+  stepKey: PipelineStepKey,
+  outputText: string,
+  ctx: PipelineExecutionContext,
+): {
+  checkpoint: PipelineRunRecord['checkpoint_data'];
+  updatedChapter?: ChapterRecord;
+  pauseAtCheckpoint?: 'checkpoint1_outline' | 'checkpoint2_lockin' | null;
+} {
+  const cp = structuredClone(run.checkpoint_data);
+  cp.step_outputs[stepKey] = outputText;
+  cp.step_statuses[stepKey] = 'completed';
+  if (cp.step_errors) cp.step_errors[stepKey] = undefined;
+
+  let updatedChapter: ChapterRecord | undefined;
+  let pauseAtCheckpoint: 'checkpoint1_outline' | 'checkpoint2_lockin' | null = null;
+
+  if (stepKey === 'step1_outline' || stepKey === 'step2_outline_audit') {
+    const parsed = extractJsonFromOutput<OutlineSpec>(outputText);
+    if (parsed && Array.isArray(parsed.scenes)) {
+      cp.outline_spec = parsed;
+      const codes = new Set<string>();
+      for (const sc of parsed.scenes) {
+        sc.codex_codes?.forEach((c) => codes.add(c));
+        sc.law_codes?.forEach((c) => codes.add(c));
+      }
+      if (codes.size > 0) {
+        cp.selected_codex_codes = Array.from(codes);
+      }
+    }
+    if (stepKey === 'step2_outline_audit' && ctx.settings.checkpoint1PauseEnabled) {
+      pauseAtCheckpoint = 'checkpoint1_outline';
+    }
+  } else if (stepKey === 'step4_logic_audit') {
+    const parsed = extractJsonFromOutput<LogicErrorCard[]>(outputText);
+    if (Array.isArray(parsed)) {
+      cp.logic_cards = parsed;
+    }
+  } else if (stepKey === 'step5_style_audit') {
+    const parsed = extractJsonFromOutput<StyleErrorCard[]>(outputText);
+    if (Array.isArray(parsed)) {
+      cp.style_cards = parsed;
+    }
+  } else if (stepKey === 'step7_lockin') {
+    const parsed = extractJsonFromOutput<LockinDelta>(outputText);
+    const humanText = ctx.chapter.human_final_draft || ctx.chapter.ai_clean_draft || '';
+    const codeBridge = computeBridgeExcerpt(humanText);
+
+    const normalizedDelta: LockinDelta = {
+      summary_short: parsed?.summary_short || ctx.chapter.summary_short || '',
+      no_repeat_checklist: parsed?.no_repeat_checklist || ctx.chapter.no_repeat_checklist || '',
+      // Code ALWAYS overrides bridge_excerpt with exact last 200-250 words snapped to paragraph boundary
+      bridge_excerpt: codeBridge,
+      rpg_delta: parsed?.rpg_delta ?? {},
+      codex_updates: Array.isArray(parsed?.codex_updates) ? parsed.codex_updates : [],
+      knowledge_updates: Array.isArray(parsed?.knowledge_updates) ? parsed.knowledge_updates : [],
+      foreshadowing_updates: Array.isArray(parsed?.foreshadowing_updates)
+        ? parsed.foreshadowing_updates
+        : [],
+      arc_03_marks: Array.isArray(parsed?.arc_03_marks) ? parsed.arc_03_marks : [],
+      milestone_alerts: Array.isArray(parsed?.milestone_alerts) ? parsed.milestone_alerts : [],
+    };
+    cp.lockin_delta = normalizedDelta;
+    // Mandatory Checkpoint 2 visual preview before Atomic Commit!
+    pauseAtCheckpoint = 'checkpoint2_lockin';
+  }
+
+  cp.awaiting_checkpoint = pauseAtCheckpoint;
+  return { checkpoint: cp, updatedChapter, pauseAtCheckpoint };
+}
+
+export interface RunStepResult {
+  run: PipelineRunRecord;
+  outputText: string;
+  stepLog: PipelineStepLog;
+  updatedChapter?: ChapterRecord;
+}
+
+export async function executePipelineStep(
+  run: PipelineRunRecord,
+  stepKey: PipelineStepKey,
+  ctx: PipelineExecutionContext,
+  signal?: AbortSignal,
+): Promise<RunStepResult> {
+  const stepMeta = PIPELINE_STEPS_META.find((m) => m.key === stepKey);
+  const stepIndex = stepMeta?.index ?? 1;
+
+  // Step 2 Pure-Code Alias-Regex Scan pre-check
+  let aliasDetectedCodes = run.checkpoint_data.alias_detected_codes ?? [];
+  let selectedCodes = run.checkpoint_data.selected_codex_codes ?? [];
+  if (stepKey === 'step2_outline_audit') {
+    const outlineToScan =
+      run.checkpoint_data.outline_spec ?? buildFallbackOutlineFromChapter(ctx.chapter);
+    aliasDetectedCodes = scanAliasesInOutline(outlineToScan, ctx.codexEntries);
+    selectedCodes = Array.from(new Set([...selectedCodes, ...aliasDetectedCodes]));
+  }
+
+  const runningRun: PipelineRunRecord = {
+    ...run,
+    status: 'running',
+    current_step: stepKey,
+    checkpoint_data: {
+      ...run.checkpoint_data,
+      alias_detected_codes: aliasDetectedCodes,
+      selected_codex_codes: selectedCodes,
+      active_scene_no: ctx.sceneNo ?? run.checkpoint_data.active_scene_no ?? 1,
+      awaiting_checkpoint: null,
+      step_statuses: {
+        ...run.checkpoint_data.step_statuses,
+        [stepKey]: 'running',
+      },
+      step_errors: {
+        ...run.checkpoint_data.step_errors,
+        [stepKey]: undefined,
+      },
+    },
+    updated_at: new Date().toISOString(),
+  };
+  await ctx.adapter.savePipelineRun(runningRun);
+
+  try {
+    let outputText = '';
+    let stepLog: PipelineStepLog;
+    let updatedChapter: ChapterRecord | undefined;
+
+    // -----------------------------------------------------------------------
+    // STEP 6: 100% Pure-Code Deterministic + Interactive Patcher (0 Tokens)
+    // -----------------------------------------------------------------------
+    if (stepKey === 'step6_patch') {
+      const t0 = performance.now();
+      const sourceText =
+        runningRun.checkpoint_data.step_outputs.step3_draft ||
+        ctx.chapter.human_final_draft ||
+        ctx.chapter.ai_clean_draft;
+
+      const lintReport = runTier1Lint(sourceText, ctx.ruleDocs);
+      const logicCards = runningRun.checkpoint_data.logic_cards ?? [];
+      const styleCards = runningRun.checkpoint_data.style_cards ?? [];
+
+      const hardResult = applyHardFixesWithTracking(sourceText, lintReport.matches, logicCards);
+      const softCards = buildSoftFixCards(logicCards, styleCards);
+      outputText = hardResult.patchedText;
+
+      // Save patched text to chapters.ai_clean_draft (and update human_final_draft if empty)
+      updatedChapter = {
+        ...ctx.chapter,
+        ai_clean_draft: hardResult.patchedText,
+        human_final_draft: ctx.chapter.human_final_draft || hardResult.patchedText,
+        word_count: countWords(ctx.chapter.human_final_draft || hardResult.patchedText),
+        status: 'reviewing',
+      };
+      await ctx.adapter.saveChapter(updatedChapter);
+
+      stepLog = {
+        step: 'step6_patch',
+        provider: 'pure_code',
+        model: `codePatcher (${hardResult.appliedSpans.length} hard · ${softCards.length} soft)`,
+        thinking: 'off',
+        input_tokens: 0,
+        cached_tokens: 0,
+        cache_hit_pct: 100,
+        cache_mode: 'pure_code',
+        output_tokens: 0,
+        est_cost_usd: 0,
+        duration_ms: Math.max(1, Math.round(performance.now() - t0)),
+        completed_at: new Date().toISOString(),
+      };
+
+      const completedRun: PipelineRunRecord = {
+        ...runningRun,
+        status: 'paused_checkpoint',
+        current_step: 'step7_lockin',
+        checkpoint_data: {
+          ...runningRun.checkpoint_data,
+          step_outputs: { ...runningRun.checkpoint_data.step_outputs, step6_patch: outputText },
+          step_statuses: { ...runningRun.checkpoint_data.step_statuses, step6_patch: 'completed' },
+          applied_hard_patches: hardResult.appliedSpans,
+          soft_fix_cards: softCards,
+        },
+        step_logs: [...runningRun.step_logs.filter((l) => l.step !== 'step6_patch'), stepLog],
+        updated_at: new Date().toISOString(),
+      };
+      await ctx.adapter.savePipelineRun(completedRun);
+      return { run: completedRun, outputText, stepLog, updatedChapter };
+    }
+
+    // -----------------------------------------------------------------------
+    // STEP 3 (Scene-by-Scene Seamless Stitch Mode when running whole step)
+    // -----------------------------------------------------------------------
+    const outlineSpec =
+      runningRun.checkpoint_data.outline_spec ?? buildFallbackOutlineFromChapter(ctx.chapter);
+
+    if (
+      stepKey === 'step3_draft' &&
+      runningRun.mode === 'scene_by_scene' &&
+      ctx.sceneNo === undefined &&
+      outlineSpec.scenes.length > 1
+    ) {
+      const slot = getStepSlot(ctx.settings, stepKey);
+      const sceneDrafts: Record<number, string> = { ...(runningRun.checkpoint_data.scene_drafts ?? {}) };
+      let totalIn = 0;
+      let totalCached = 0;
+      let totalOut = 0;
+      let totalCost = 0;
+      let totalMs = 0;
+      let lastCacheMode: PipelineStepLog['cache_mode'] = 'none';
+
+      for (const sc of outlineSpec.scenes) {
+        const compiled = compileThreeLayerContext({
+          project: ctx.project,
+          ruleDocs: ctx.ruleDocs,
+          codexEntries: ctx.codexEntries,
+          knowledgeMatrix: ctx.knowledgeMatrix,
+          rpgState: ctx.rpgState,
+          activeArc: ctx.activeArc,
+          chapter: ctx.chapter,
+          allChapters: ctx.allChapters,
+          stepKey: 'step3_draft',
+          fogOfWarEnabled: ctx.settings.fogOfWarEnabled,
+          priorStepOutputs: runningRun.checkpoint_data.step_outputs,
+          outlineSpec,
+          sceneDrafts,
+          selectedCodexCodes: selectedCodes,
+          mode: 'scene_by_scene',
+          sceneNo: sc.scene_no,
+        });
+
+        const res = await invokeAIProxy({
+          provider: slot.provider,
+          model: slot.model,
+          thinkingLevel: slot.thinking,
+          executionMode: ctx.settings.executionMode,
+          layer1FrozenPrefix: compiled.layer1FrozenCachePrefix,
+          layer2RoleTone: compiled.layer2RoleOrTone,
+          layer3DynamicPayload: compiled.layer3SurgicalDynamicPayload,
+          prefixCacheKey: compiled.prefixCacheKey,
+          explicitCacheEnabled:
+            slot.provider === 'gemini' &&
+            ctx.settings.explicitGeminiCacheEnabled &&
+            compiled.geminiExplicitCacheEligible,
+          cacheTtlMinutes: ctx.settings.explicitCacheTtlMinutes,
+          runId: runningRun.id,
+          stepNumber: stepIndex,
+          stepKey,
+          signal,
+        });
+
+        sceneDrafts[sc.scene_no] = res.text.trim();
+        totalIn += res.log.input_tokens;
+        totalCached += res.log.cached_tokens;
+        totalOut += res.log.output_tokens;
+        totalCost += res.log.est_cost_usd;
+        totalMs += res.log.duration_ms;
+        lastCacheMode = res.log.cache_mode;
+      }
+
+      outputText = outlineSpec.scenes
+        .map((sc) => sceneDrafts[sc.scene_no] || '')
+        .filter(Boolean)
+        .join('\n\n***\n\n');
+
+      stepLog = {
+        step: 'step3_draft',
+        provider: slot.provider,
+        model: `${slot.model} (${outlineSpec.scenes.length} scenes)`,
+        thinking: slot.thinking,
+        input_tokens: totalIn,
+        cached_tokens: totalCached,
+        cache_hit_pct: totalIn > 0 ? Math.round((totalCached / totalIn) * 100) : 0,
+        cache_mode: lastCacheMode,
+        output_tokens: totalOut,
+        est_cost_usd: Number(totalCost.toFixed(6)),
+        duration_ms: totalMs,
+        completed_at: new Date().toISOString(),
+      };
+
+      const completedRun: PipelineRunRecord = {
+        ...runningRun,
+        status: 'paused_checkpoint',
+        current_step: 'step4_logic_audit',
+        checkpoint_data: {
+          ...runningRun.checkpoint_data,
+          scene_drafts: sceneDrafts,
+          step_outputs: { ...runningRun.checkpoint_data.step_outputs, step3_draft: outputText },
+          step_statuses: { ...runningRun.checkpoint_data.step_statuses, step3_draft: 'completed' },
+        },
+        step_logs: [...runningRun.step_logs.filter((l) => l.step !== 'step3_draft'), stepLog],
+        updated_at: new Date().toISOString(),
+      };
+      await ctx.adapter.savePipelineRun(completedRun);
+      return { run: completedRun, outputText, stepLog };
+    }
+
+    // -----------------------------------------------------------------------
+    // STANDARD SINGLE-TURN EXECUTION (Steps 1, 2, 3 single-scene/full, 4, 5, 7)
+    // -----------------------------------------------------------------------
+    const compiled = compileThreeLayerContext({
+      project: ctx.project,
+      ruleDocs: ctx.ruleDocs,
+      codexEntries: ctx.codexEntries,
+      knowledgeMatrix: ctx.knowledgeMatrix,
+      rpgState: ctx.rpgState,
+      activeArc: ctx.activeArc,
+      chapter: ctx.chapter,
+      allChapters: ctx.allChapters,
+      stepKey,
+      fogOfWarEnabled: ctx.settings.fogOfWarEnabled,
+      priorStepOutputs: runningRun.checkpoint_data.step_outputs,
+      outlineSpec: runningRun.checkpoint_data.outline_spec,
+      aliasDetectedCodes,
+      sceneDrafts: runningRun.checkpoint_data.scene_drafts,
+      selectedCodexCodes: selectedCodes,
+      mode: runningRun.mode,
+      sceneNo: ctx.sceneNo ?? runningRun.checkpoint_data.active_scene_no ?? 1,
+    });
+
+    const slot = getStepSlot(ctx.settings, stepKey);
+    const aiResult = await invokeAIProxy({
+      provider: slot.provider,
+      model: slot.model,
+      thinkingLevel: slot.thinking,
+      executionMode: ctx.settings.executionMode,
+      layer1FrozenPrefix: compiled.layer1FrozenCachePrefix,
+      layer2RoleTone: compiled.layer2RoleOrTone,
+      layer3DynamicPayload: compiled.layer3SurgicalDynamicPayload,
+      prefixCacheKey: compiled.prefixCacheKey,
+      explicitCacheEnabled:
+        slot.provider === 'gemini' &&
+        ctx.settings.explicitGeminiCacheEnabled &&
+        compiled.geminiExplicitCacheEligible,
+      cacheTtlMinutes: ctx.settings.explicitCacheTtlMinutes,
+      runId: runningRun.id,
+      stepNumber: stepIndex,
+      stepKey,
+      signal,
+    });
+
+    outputText = aiResult.text;
+    stepLog = aiResult.log;
+
+    // If running a specific scene in step3_draft, record it into scene_drafts and stitch
+    const nextRunBase: PipelineRunRecord = { ...runningRun };
+    if (stepKey === 'step3_draft' && ctx.sceneNo) {
+      const nextDrafts = { ...(runningRun.checkpoint_data.scene_drafts ?? {}), [ctx.sceneNo]: outputText };
+      nextRunBase.checkpoint_data = {
+        ...runningRun.checkpoint_data,
+        scene_drafts: nextDrafts,
+      };
+      outputText = Object.keys(nextDrafts)
+        .map(Number)
+        .sort((a, b) => a - b)
+        .map((n) => nextDrafts[n])
+        .filter(Boolean)
+        .join('\n\n***\n\n');
+    }
+
+    const parsedRes = applyParsedArtifactsToCheckpoint(nextRunBase, stepKey, outputText, ctx);
+    const nextStep = getNextStepKey(stepKey);
+
+    const completedRun: PipelineRunRecord = {
+      ...nextRunBase,
+      status:
+        parsedRes.pauseAtCheckpoint || nextStep ? 'paused_checkpoint' : 'completed',
+      current_step:
+        parsedRes.pauseAtCheckpoint === 'checkpoint2_lockin'
+          ? 'step7_lockin'
+          : (nextStep ?? 'step7_lockin'),
+      checkpoint_data: parsedRes.checkpoint,
+      step_logs: [...runningRun.step_logs.filter((l) => l.step !== stepKey), stepLog],
+      updated_at: new Date().toISOString(),
+    };
+
+    await ctx.adapter.savePipelineRun(completedRun);
+    return { run: completedRun, outputText, stepLog, updatedChapter: parsedRes.updatedChapter };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Lỗi không xác định khi chạy bước Agent.';
+    const failedRun: PipelineRunRecord = {
+      ...runningRun,
+      status: 'failed',
+      current_step: stepKey,
+      checkpoint_data: {
+        ...runningRun.checkpoint_data,
+        step_statuses: {
+          ...runningRun.checkpoint_data.step_statuses,
+          [stepKey]: 'failed',
+        },
+        step_errors: {
+          ...runningRun.checkpoint_data.step_errors,
+          [stepKey]: message,
+        },
+      },
+      updated_at: new Date().toISOString(),
+    };
+    await ctx.adapter.savePipelineRun(failedRun);
+    throw err;
+  }
+}
+
+/**
+ * Section 5.1 Hybrid Manual Fallback:
+ * User runs a step externally (free web chat), pastes back the output,
+ * and this commits it cleanly into the checkpoint & parses all JSON contracts at $0.
+ */
+export async function commitExternalStepOutput(
+  run: PipelineRunRecord,
+  stepKey: PipelineStepKey,
+  pastedText: string,
+  ctx: PipelineExecutionContext,
+): Promise<PipelineRunRecord> {
+  const cleaned = pastedText.trim();
+  const parsedRes = applyParsedArtifactsToCheckpoint(run, stepKey, cleaned, ctx);
+  const nextStep = getNextStepKey(stepKey);
+
+  const manualLog: PipelineStepLog = {
+    step: stepKey,
+    provider: 'manual_paste',
+    model: 'Hybrid External Paste',
+    thinking: 'off',
+    input_tokens: 0,
+    cached_tokens: 0,
+    cache_hit_pct: 100,
+    cache_mode: 'manual',
+    output_tokens: Math.ceil(cleaned.length / 3.8),
+    est_cost_usd: 0,
+    duration_ms: 1,
+    completed_at: new Date().toISOString(),
+  };
+
+  const updatedRun: PipelineRunRecord = {
+    ...run,
+    status: parsedRes.pauseAtCheckpoint || nextStep ? 'paused_checkpoint' : 'completed',
+    current_step:
+      parsedRes.pauseAtCheckpoint === 'checkpoint2_lockin'
+        ? 'step7_lockin'
+        : (nextStep ?? 'step7_lockin'),
+    checkpoint_data: parsedRes.checkpoint,
+    step_logs: [...run.step_logs.filter((l) => l.step !== stepKey), manualLog],
+    updated_at: new Date().toISOString(),
+  };
+
+  await ctx.adapter.savePipelineRun(updatedRun);
+  return updatedRun;
+}
+
+/**
+ * Section 5.3 Step 7 — 4-Step Atomic Commit Sequence after Mandatory Checkpoint 2 Preview:
+ * 1. Snapshot current codex_entries, knowledge_matrix, rpg_state, active arc_outlines -> backup_snapshots (pre_lockin_ch{N})
+ * 2. Overwrite codex_entries, rpg_state, knowledge_matrix + record human_edit_diffs (retention_rate)
+ * 3. Append before/after records to codex_history (02. Archive)
+ * 4. Update Beat Cluster status markers inside arc_outlines (03.) + lock chapter
+ */
+export interface AtomicLockinResult {
+  snapshot: BackupSnapshotRecord;
+  updatedCodex: CodexEntry[];
+  updatedKnowledge: KnowledgeMatrixEntry[];
+  updatedRpg: RpgStateRecord | null;
+  updatedArc: ArcOutlineRecord | null;
+  lockedChapter: ChapterRecord;
+  newHistory: CodexHistoryRecord[];
+  diffRecord: HumanEditDiffRecord;
+}
+
+export async function commitAtomicLockinDelta(
+  delta: LockinDelta,
+  ctx: PipelineExecutionContext,
+): Promise<AtomicLockinResult> {
+  const { adapter, project, chapter, codexEntries, knowledgeMatrix, rpgState, activeArc } = ctx;
+  const now = new Date().toISOString();
+
+  // 1. Atomic Pre-Lockin Backup Vault Snapshot
+  const snapshot = await createAtomicBackupSnapshot(adapter, {
+    projectId: project.id,
+    triggerReason: `pre_lockin_ch${chapter.chapter_num}`,
+    chapterNum: chapter.chapter_num,
+    codexEntries,
+    knowledgeMatrix,
+    rpgStates: rpgState ? [rpgState] : [],
+    activeArcOutline: activeArc,
+    chapter,
+  });
+
+  // 2 & 3. Update codex_entries & append codex_history
+  const nextCodex = structuredClone(codexEntries);
+  const newHistory: CodexHistoryRecord[] = [];
+
+  for (const cu of delta.codex_updates) {
+    const idx = nextCodex.findIndex((c) => c.code === cu.code);
+    if (idx >= 0) {
+      const before = structuredClone(nextCodex[idx]);
+      const updated: CodexEntry = {
+        ...before,
+        status:
+          cu.action === 'archive'
+            ? 'archived'
+            : cu.action === 'dormant'
+              ? 'dormant'
+              : 'active',
+        current_state: cu.current_state ?? before.current_state,
+        one_line_index: cu.one_line_index ?? before.one_line_index,
+        updated_at: now,
+      };
+      nextCodex[idx] = updated;
+      await adapter.saveCodexEntry(updated);
+
+      const hist: CodexHistoryRecord = {
+        id: createUuid(),
+        project_id: project.id,
+        chapter_num: chapter.chapter_num,
+        entity_code: cu.code,
+        change_type: cu.action === 'archive' ? 'archived' : 'updated',
+        before_snapshot: { current_state: before.current_state, status: before.status },
+        after_snapshot: { current_state: updated.current_state, status: updated.status },
+        created_at: now,
+      };
+      await adapter.saveCodexHistory(hist);
+      newHistory.push(hist);
+    } else if (cu.action === 'create' && cu.name) {
+      const created: CodexEntry = {
+        id: createUuid(),
+        project_id: project.id,
+        code: cu.code,
+        category: (cu.category as CodexCategory) || 'character',
+        name: cu.name,
+        aliases: [],
+        status: 'active',
+        one_line_index: cu.one_line_index || cu.current_state || cu.name,
+        public_layer: cu.current_state || '',
+        secret_layer: '',
+        voice_speech: '',
+        current_state: cu.current_state || '',
+        metadata: {},
+        updated_at: now,
+      };
+      nextCodex.push(created);
+      await adapter.saveCodexEntry(created);
+
+      const hist: CodexHistoryRecord = {
+        id: createUuid(),
+        project_id: project.id,
+        chapter_num: chapter.chapter_num,
+        entity_code: cu.code,
+        change_type: 'created',
+        before_snapshot: null,
+        after_snapshot: { name: created.name, current_state: created.current_state },
+        created_at: now,
+      };
+      await adapter.saveCodexHistory(hist);
+      newHistory.push(hist);
+    }
+  }
+
+  // Foreshadowing updates (F-xxx)
+  for (const fu of delta.foreshadowing_updates) {
+    const idx = nextCodex.findIndex((c) => c.code === fu.code);
+    if (idx >= 0) {
+      const before = structuredClone(nextCodex[idx]);
+      const updated: CodexEntry = {
+        ...before,
+        status: fu.status === 'closed' ? 'archived' : before.status,
+        current_state: fu.note || before.current_state,
+        metadata: { ...before.metadata, foreshadow_status: fu.status },
+        updated_at: now,
+      };
+      nextCodex[idx] = updated;
+      await adapter.saveCodexEntry(updated);
+
+      if (fu.status === 'closed') {
+        const hist: CodexHistoryRecord = {
+          id: createUuid(),
+          project_id: project.id,
+          chapter_num: chapter.chapter_num,
+          entity_code: fu.code,
+          change_type: 'foreshadow_closed',
+          before_snapshot: { current_state: before.current_state },
+          after_snapshot: { current_state: updated.current_state, status: 'closed' },
+          created_at: now,
+        };
+        await adapter.saveCodexHistory(hist);
+        newHistory.push(hist);
+      }
+    }
+  }
+
+  // Knowledge Matrix updates
+  const nextKnowledge = structuredClone(knowledgeMatrix);
+  for (const ku of delta.knowledge_updates) {
+    const idx = nextKnowledge.findIndex((k) => k.secret_code === ku.secret_code);
+    if (idx >= 0) {
+      const km = nextKnowledge[idx];
+      const alreadyKnown = km.known_by.some((k) => k.entity_code === ku.learned_by_entity);
+      const updatedKm: KnowledgeMatrixEntry = {
+        ...km,
+        known_by: alreadyKnown
+          ? km.known_by
+          : [
+              ...km.known_by,
+              {
+                entity_code: ku.learned_by_entity,
+                since_chapter: ku.since_chapter || chapter.chapter_num,
+                note: ku.note || `Học tại Ch.${chapter.chapter_num}`,
+              },
+            ],
+        unknown_to: km.unknown_to.filter((u) => u !== ku.learned_by_entity),
+        updated_at: now,
+      };
+      nextKnowledge[idx] = updatedKm;
+      await adapter.saveKnowledgeEntry(updatedKm);
+    } else if (ku.fact_summary) {
+      const createdKm: KnowledgeMatrixEntry = {
+        id: createUuid(),
+        project_id: project.id,
+        secret_code: ku.secret_code,
+        fact_summary: ku.fact_summary,
+        known_by: [
+          {
+            entity_code: ku.learned_by_entity,
+            since_chapter: ku.since_chapter || chapter.chapter_num,
+            note: ku.note || '',
+          },
+        ],
+        unknown_to: [],
+        hard_guardrail: false,
+        updated_at: now,
+      };
+      nextKnowledge.push(createdKm);
+      await adapter.saveKnowledgeEntry(createdKm);
+    }
+  }
+
+  // RPG State updates
+  let updatedRpg: RpgStateRecord | null = rpgState ? structuredClone(rpgState) : null;
+  if (updatedRpg && delta.rpg_delta) {
+    const rd = delta.rpg_delta;
+    if (rd.stat_changes) {
+      for (const [k, v] of Object.entries(rd.stat_changes)) {
+        if (k === 'str' || k === 'con' || k === 'agi' || k === 'spi') {
+          updatedRpg.stats[k] = Math.min(
+            updatedRpg.stat_caps.current_cap,
+            updatedRpg.stats[k] + v,
+          );
+        }
+      }
+    }
+    if (rd.skill_updates?.length) {
+      for (const su of rd.skill_updates) {
+        const sIdx = updatedRpg.skills.findIndex((s) => s.name === su.name);
+        if (sIdx >= 0) {
+          updatedRpg.skills[sIdx] = {
+            ...updatedRpg.skills[sIdx],
+            level: su.level ?? updatedRpg.skills[sIdx].level,
+            progress: su.progress ?? updatedRpg.skills[sIdx].progress,
+            max: su.max ?? updatedRpg.skills[sIdx].max,
+          };
+        } else {
+          updatedRpg.skills.push({
+            name: su.name,
+            level: su.level ?? 1,
+            progress: su.progress ?? 0,
+            max: su.max ?? false,
+          });
+        }
+      }
+    }
+    if (rd.currency_delta) {
+      updatedRpg.currency = {
+        gold: Math.max(0, updatedRpg.currency.gold + (rd.currency_delta.gold ?? 0)),
+        silver: Math.max(0, updatedRpg.currency.silver + (rd.currency_delta.silver ?? 0)),
+        copper: Math.max(0, updatedRpg.currency.copper + (rd.currency_delta.copper ?? 0)),
+        contribution: Math.max(
+          0,
+          updatedRpg.currency.contribution + (rd.currency_delta.contribution ?? 0),
+        ),
+      };
+    }
+    if (rd.inventory_add?.length) {
+      updatedRpg.inventory.push(...rd.inventory_add);
+    }
+    if (rd.inventory_remove?.length) {
+      const removeSet = new Set(rd.inventory_remove.map((x) => x.toLowerCase()));
+      updatedRpg.inventory = updatedRpg.inventory.filter(
+        (i) => !removeSet.has(i.name.toLowerCase()),
+      );
+    }
+    updatedRpg.chapter_num = chapter.chapter_num;
+    await adapter.saveRpgState(updatedRpg);
+  }
+
+  // 4. Update Beat Cluster status markers inside active arc_outlines (03.)
+  let updatedArc: ArcOutlineRecord | null = activeArc ? structuredClone(activeArc) : null;
+  if (updatedArc && delta.arc_03_marks.length > 0) {
+    updatedArc.parsed_sections.sec3_beat_clusters =
+      updatedArc.parsed_sections.sec3_beat_clusters.map((beat) => {
+        const match = delta.arc_03_marks.find((m) =>
+          beat.toLowerCase().includes(m.cluster_id.toLowerCase()),
+        );
+        if (!match) return beat;
+        const stripped = beat.replace(/\s*\[(?:ĐANG CHẠY|ĐÃ XONG)[^\]]*\]/gi, '').trim();
+        return `${stripped} ${match.new_status}`;
+      });
+    updatedArc.raw_md = exportV2ArcMarkdown(updatedArc);
+    updatedArc.updated_at = now;
+    await adapter.saveArcOutline(updatedArc);
+  }
+
+  // Record human_edit_diffs + lock chapter with code-computed bridge_excerpt
+  const humanText = chapter.human_final_draft || '';
+  const aiText = chapter.ai_clean_draft || humanText;
+  const codeBridge = computeBridgeExcerpt(humanText);
+  const retention = computeRetentionRate(aiText, humanText);
+
+  const diffRecord: HumanEditDiffRecord = {
+    id: createUuid(),
+    project_id: project.id,
+    chapter_num: chapter.chapter_num,
+    ai_text: aiText.slice(0, 600),
+    human_text: humanText.slice(0, 600),
+    retention_rate: retention,
+    analyzed_in_batch_id: null,
+    created_at: now,
+  };
+  await adapter.saveHumanEditDiff(diffRecord);
+
+  const lockedChapter: ChapterRecord = {
+    ...chapter,
+    summary_short: delta.summary_short || chapter.summary_short,
+    no_repeat_checklist: delta.no_repeat_checklist || chapter.no_repeat_checklist,
+    bridge_excerpt: codeBridge,
+    word_count: countWords(humanText),
+    status: 'locked',
+    locked_at: now,
+  };
+  await adapter.saveChapter(lockedChapter);
+
+  return {
+    snapshot,
+    updatedCodex: nextCodex,
+    updatedKnowledge: nextKnowledge,
+    updatedRpg,
+    updatedArc,
+    lockedChapter,
+    newHistory,
+    diffRecord,
+  };
+}
+
+export function summarizeRunTelemetry(run: PipelineRunRecord | null): {
+  totalInputTokens: number;
+  totalCachedTokens: number;
+  avgCacheHitPct: number;
+  totalOutputTokens: number;
+  totalCostUsd: number;
+  completedSteps: number;
+} {
+  if (!run) {
+    return {
+      totalInputTokens: 0,
+      totalCachedTokens: 0,
+      avgCacheHitPct: 0,
+      totalOutputTokens: 0,
+      totalCostUsd: 0,
+      completedSteps: 0,
+    };
+  }
+
+  let totalInputTokens = 0;
+  let totalCachedTokens = 0;
+  let totalOutputTokens = 0;
+  let totalCostUsd = 0;
+
+  for (const log of run.step_logs) {
+    totalInputTokens += log.input_tokens;
+    totalCachedTokens += log.cached_tokens;
+    totalOutputTokens += log.output_tokens;
+    totalCostUsd += log.est_cost_usd;
+  }
+
+  const avgCacheHitPct =
+    totalInputTokens > 0 ? Math.round((totalCachedTokens / totalInputTokens) * 100) : 0;
+
+  const completedSteps = ORDERED_STEP_KEYS.filter(
+    (k) => run.checkpoint_data.step_statuses[k] === 'completed',
+  ).length;
+
+  return {
+    totalInputTokens,
+    totalCachedTokens,
+    avgCacheHitPct,
+    totalOutputTokens,
+    totalCostUsd: Number(totalCostUsd.toFixed(6)),
+    completedSteps,
+  };
+}

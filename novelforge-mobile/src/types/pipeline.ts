@@ -1,0 +1,211 @@
+import type { AIProvider, ThinkingLevel, ToneKey } from './database';
+
+export type PipelineStepKey =
+  | 'step1_outline'
+  | 'step2_outline_audit'
+  | 'step3_draft'
+  | 'step4_logic_audit'
+  | 'step5_style_audit'
+  | 'step6_patch'
+  | 'step7_lockin';
+
+export type PipelineRunMode = 'scene_by_scene' | 'full_chapter';
+
+export type PipelineRunStatus = 'running' | 'paused_checkpoint' | 'completed' | 'failed';
+
+export type PipelineCacheGroup = 'A' | 'B' | 'C' | 'D' | 'PURE_CODE';
+
+export type CacheHitMode = 'explicit' | 'implicit' | 'deepseek_disk' | 'pure_code' | 'manual' | 'none';
+
+// =========================================================================
+// SECTION 5.2 — STRUCTURED JSON CONTRACTS FOR PIPELINE I/O
+// =========================================================================
+
+// Output of Step 1 & Step 2
+export interface OutlineSpec {
+  chapter_goal: string;
+  guardrails: string[];
+  chapter_laws: string[]; // <= 100 words total
+  scenes: Array<{
+    scene_no: number;
+    tone_key: ToneKey;
+    pov_code: string;
+    codex_codes: string[];
+    law_codes: string[];
+    beats: Array<{
+      speed: 'Trọng tâm' | 'Vừa' | 'Lướt'; // Max 2 'Trọng tâm' across chapter
+      text: string;
+    }>;
+    scene_end_hook: string;
+  }>; // <= 300 words total across 2-3 scenes
+  audit_notes?: string[]; // Populated in Step 2
+}
+
+// Output of Step 4 (Logic Audit)
+export interface LogicErrorCard {
+  id: string; // e.g. "#L1"
+  severity: 'C1' | 'C2' | 'C3';
+  quote: string; // Exact substring in chapter text
+  reason: string;
+  action: 'DELETE' | 'REPLACE';
+  replacement: string;
+}
+
+// Output of Step 5 Tier-2 (Semantic Style Audit)
+export interface StyleErrorCard {
+  id: string; // e.g. "#1"
+  type: 'T2' | 'GỌN';
+  quote: string; // Exact substring in chapter text
+  reason: string;
+  action: 'DELETE' | 'REPLACE';
+  replacement: string;
+}
+
+// Output of Step 7 (Lock-in Delta Extraction)
+export interface LockinDelta {
+  summary_short: string; // <= 120 words
+  no_repeat_checklist: string;
+  bridge_excerpt: string; // COMPUTED BY CODE: exact last 200-250 words snapped to paragraph boundary
+  rpg_delta: {
+    stat_changes?: Record<string, number>;
+    skill_updates?: Array<{ name: string; level?: number; progress?: number; max?: boolean }>;
+    currency_delta?: Partial<{ gold: number; silver: number; copper: number; contribution: number }>;
+    inventory_add?: Array<{ name: string; qty: string; location: string }>;
+    inventory_remove?: string[];
+  };
+  codex_updates: Array<{
+    code: string;
+    action: 'update' | 'create' | 'dormant' | 'archive';
+    current_state?: string; // 1-2 present-tense sentences ONLY
+    name?: string;
+    category?: string;
+    one_line_index?: string;
+  }>;
+  knowledge_updates: Array<{
+    secret_code: string;
+    fact_summary?: string;
+    learned_by_entity: string;
+    since_chapter: number;
+    note?: string;
+  }>;
+  foreshadowing_updates: Array<{
+    code: string; // F-xxx
+    status: 'open' | 'progressed' | 'closed';
+    note: string;
+  }>;
+  arc_03_marks: Array<{
+    cluster_id: string;
+    new_status: string; // e.g. "[ĐANG CHẠY - Xong Ch.138]" or "[ĐÃ XONG - Ch.137-138]"
+  }>;
+  milestone_alerts: string[]; // Triggers if 00a. upgrade is needed
+}
+
+// Step 6 Hard Patch tracking (soft-green highlights + per-span Undo)
+export interface AppliedHardPatchSpan {
+  id: string;
+  source: 'tier1_00d' | 'logic_c1';
+  ruleCode: string;
+  before: string;
+  after: string;
+  start: number;
+  end: number;
+  undone?: boolean;
+}
+
+// Step 6 Interactive Soft Fixes (GỌN and C2/C3 cards with Accept/Reject)
+export interface InteractiveSoftFixCard {
+  id: string;
+  source: 'logic_c2_c3' | 'style_t2_gon';
+  badge: 'C2' | 'C3' | 'T2' | 'GỌN';
+  quote: string;
+  reason: string;
+  action: 'DELETE' | 'REPLACE';
+  replacement: string;
+  status: 'pending' | 'accepted' | 'rejected';
+}
+
+export interface PipelineStepLog {
+  step: PipelineStepKey;
+  provider: AIProvider | 'pure_code' | 'manual_paste';
+  model: string;
+  thinking: ThinkingLevel;
+  input_tokens: number;
+  cached_tokens: number;
+  cache_hit_pct: number;
+  cache_mode?: CacheHitMode;
+  output_tokens: number;
+  est_cost_usd: number;
+  duration_ms: number;
+  completed_at: string;
+}
+
+export interface PipelineCheckpointData {
+  step_outputs: Partial<Record<PipelineStepKey, string>>;
+  step_statuses: Record<PipelineStepKey, 'pending' | 'running' | 'completed' | 'failed'>;
+  step_errors?: Partial<Record<PipelineStepKey, string>>;
+  selected_codex_codes?: string[];
+  active_scene_no?: number;
+  // Section 5 structured artifacts
+  outline_spec?: OutlineSpec;
+  alias_detected_codes?: string[];
+  scene_drafts?: Record<number, string>;
+  logic_cards?: LogicErrorCard[];
+  style_cards?: StyleErrorCard[];
+  applied_hard_patches?: AppliedHardPatchSpan[];
+  soft_fix_cards?: InteractiveSoftFixCard[];
+  lockin_delta?: LockinDelta;
+  awaiting_checkpoint?: 'checkpoint1_outline' | 'checkpoint2_lockin' | null;
+}
+
+export interface PipelineRunRecord {
+  id: string;
+  project_id: string;
+  chapter_num: number;
+  mode: PipelineRunMode;
+  status: PipelineRunStatus;
+  current_step: PipelineStepKey;
+  checkpoint_data: PipelineCheckpointData;
+  step_logs: PipelineStepLog[];
+  updated_at: string;
+}
+
+export interface FogOfWarEntityResult {
+  entityCode: string;
+  entityName: string;
+  publicLayer: string;
+  voiceSpeech: string;
+  currentState: string;
+  secretIncluded: boolean;
+  secretLayerText: string | null;
+  knownTag: string | null;
+  strippedSecretCodes: string[];
+}
+
+export interface FogOfWarReport {
+  povCode: string;
+  presentEntities: string[];
+  entityBlocks: FogOfWarEntityResult[];
+  knownTagged: Array<{ entityCode: string; secretCode: string; sinceChapter: number }>;
+  strippedSecrets: Array<{ entityCode: string; secretCode: string; factSummary: string }>;
+  hardGuardrails: string[];
+  raoChanLines: string[];
+}
+
+export interface CompiledPromptLayers {
+  cacheGroup: PipelineCacheGroup;
+  cacheGroupLabel: string;
+  layer1FrozenCachePrefix: string;
+  layer2RoleOrTone: string;
+  layer3SurgicalDynamicPayload: string;
+  hardFirewallBlocked: string[];
+  fogOfWarReport: FogOfWarReport;
+  prefixCacheKey: string;
+  prefixHash: string;
+  estimatedLayer1Tokens: number;
+  estimatedLayer2Tokens: number;
+  estimatedLayer3Tokens: number;
+  estimatedPrefixTokens: number;
+  geminiExplicitCacheEligible: boolean;
+  deepseekCacheBlocks: number;
+  fullPromptText: string;
+}

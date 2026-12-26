@@ -1,0 +1,51 @@
+npm notice run react-example@0.0.0 lint
+npm notice run tsc --noEmit
+npm notice run react-example@0.0.0 build
+npm notice run vite build
+vite v8.4.6 building client environment for production...
+transforming...
+✓ 1738 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/registerSW.js                                             0.13 kB
+dist/manifest.webmanifest                                      0.60 kB
+dist/index.html                                                2.17 kB │ gzip:  0.87 kB
+dist/assets/chapter_velvet_audit_1798189119251-Bq-huDw5.jpg   64.16 kB
+dist/assets/index-GcEoeg_p.css                                61.35 kB │ gzip: 11.19 kB
+dist/assets/loader-circle-J9mS8StS.js                          0.13 kB │ gzip:  0.14 kB
+dist/assets/circle-check-nn8o_Z5n.js                           0.16 kB │ gzip:  0.16 kB
+dist/assets/rotate-ccw-_sE7ZPhZ.js                             0.18 kB │ gzip:  0.17 kB
+dist/assets/cloud-upload-BuvGAYbI.js                           0.24 kB │ gzip:  0.20 kB
+dist/assets/triangle-alert-Bo3dsC6V.js                         0.25 kB │ gzip:  0.21 kB
+dist/assets/file-code-2-Dy-gDyG7.js                            0.28 kB │ gzip:  0.20 kB
+dist/assets/save-CSFpCwha.js                                   0.31 kB │ gzip:  0.22 kB
+dist/assets/shield-alert-vMUGNba0.js                           0.34 kB │ gzip:  0.25 kB
+dist/assets/upload-DyoDGuc-.js                                 0.58 kB │ gzip:  0.30 kB
+dist/assets/cpu-Dr4mXHIt.js                                    0.63 kB │ gzip:  0.28 kB
+dist/assets/refresh-cw-vWpgRMsn.js                             0.78 kB │ gzip:  0.41 kB
+dist/assets/backupVault-DUgshUw_.js                            1.12 kB │ gzip:  0.52 kB
+dist/assets/deadlockTester-By2Iuytl.js                         1.89 kB │ gzip:  0.93 kB
+dist/assets/pipelineMeta-DGHMI3p8.js                           1.91 kB │ gzip:  0.94 kB
+dist/assets/driveSyncClient-B8-TOcK2.js                        2.88 kB │ gzip:  1.19 kB
+dist/assets/codePatcher-j1lgjPjg.js                            3.77 kB │ gzip:  1.53 kB
+dist/assets/DriveFilePickerPanel-C4kqLx-G.js                   5.38 kB │ gzip:  2.13 kB
+dist/assets/markdownArcParser-DF_lJQHh.js                      9.17 kB │ gzip:  3.71 kB
+dist/assets/DriveBatchSyncDrawer-CnN77DMj.js                   9.81 kB │ gzip:  3.62 kB
+dist/assets/ReviewLockSheet-BKKyZ2ru.js                       22.33 kB │ gzip:  5.98 kB
+dist/assets/CodexSheet-PT2NS7SY.js                            23.77 kB │ gzip:  5.66 kB
+dist/assets/ArcSheet-J53PGjlP.js                              27.22 kB │ gzip:  6.18 kB
+dist/assets/SettingsModal-B71CUqgI.js                         28.82 kB │ gzip:  7.33 kB
+dist/assets/AgentSheet-C3WhIkBm.js                            31.61 kB │ gzip:  7.55 kB
+dist/assets/pipelineEngine-Cvj9Mpiw.js                        31.68 kB │ gzip: 11.48 kB
+dist/assets/seedDataCh137-COfd6ENA.js                         45.67 kB │ gzip: 13.67 kB
+dist/assets/SupabaseAdapter-puRXVHR_.js                      228.06 kB │ gzip: 58.37 kB
+dist/assets/index-BVGT_0YW.js                                309.78 kB │ gzip: 95.80 kB
+
+✓ built in 976ms
+
+PWA v2.0.0
+mode      generateSW
+precache  42 entries (849.39 KiB)
+files generated
+  dist/sw.js
+  dist/workbox-835c8c05.js

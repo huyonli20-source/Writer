@@ -1,0 +1,665 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const ALLOWED_GEMINI_MODELS = new Set([
+  'gemini-helium',
+  'gemini-3.5-flash-lite',
+]);
+
+interface AIProxyRequestBody {
+  provider?: 'gemini' | 'deepseek';
+  model?: string;
+  thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
+  // Strict Section 4 3-layer fields
+  layer1FrozenPrefix?: string;
+  layer2RoleTone?: string;
+  layer3DynamicPayload?: string;
+  prefixCacheKey?: string;
+  explicitCacheEnabled?: boolean;
+  cacheTtlMinutes?: number;
+  // Backwards-compatible fields
+  systemInstruction?: string;
+  prompt?: string;
+  stepKey?: string;
+}
+
+interface NormalizedTelemetry {
+  provider: 'gemini' | 'deepseek';
+  model: string;
+  thinkingLevel: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  cacheMode: 'explicit' | 'implicit' | 'deepseek_disk' | 'none';
+  totalTokens: number;
+  latencyMs: number;
+  cacheHit: boolean;
+  estimatedCostUsd: number;
+}
+
+// In-memory Explicit Cache registry (prefixCacheKey + model -> Gemini cachedContents resource name)
+const explicitCacheRegistry = new Map<string, { name: string; expiresAt: number }>();
+
+function estimateTokens(text: string): number {
+  if (!text) return 0;
+  return Math.max(1, Math.ceil(text.length / 3.8));
+}
+
+function estimateCostUsd(
+  provider: 'gemini' | 'deepseek',
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+  cachedTokens: number,
+): number {
+  const uncached = Math.max(0, inputTokens - cachedTokens);
+  const rates =
+    provider === 'deepseek'
+      ? { input: 0.27, cached: 0.07, output: 1.1 }
+      : model === 'gemini-3.5-flash-lite'
+        ? { input: 0.075, cached: 0.018, output: 0.3 }
+        : { input: 0.15, cached: 0.0375, output: 0.6 };
+  return Number(
+    ((uncached * rates.input + cachedTokens * rates.cached + outputTokens * rates.output) / 1_000_000).toFixed(6),
+  );
+}
+
+function getGeminiApiKey(): string {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('GEMINI_API_KEY is not configured in server Secrets.');
+  }
+  return apiKey;
+}
+
+function getGeminiClient(): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey: getGeminiApiKey(),
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+/**
+ * Optional Gemini Explicit Context Cache (cachedContents API, TTL 30-60 min)
+ * Triggered only when Layer 1 frozen prefix >= 2,048 tokens and explicit cache is enabled.
+ * Falls back transparently to Implicit Prefix Caching if unsupported on the active model tier.
+ */
+async function tryGetOrCreateExplicitGeminiCache(params: {
+  apiKey: string;
+  model: string;
+  prefixCacheKey: string;
+  layer1FrozenPrefix: string;
+  ttlMinutes: number;
+}): Promise<string | null> {
+  const registryKey = `${params.model}::${params.prefixCacheKey}`;
+  const existing = explicitCacheRegistry.get(registryKey);
+  if (existing && existing.expiresAt > Date.now() + 30_000) {
+    return existing.name;
+  }
+
+  const clampedMinutes = Math.max(30, Math.min(60, Math.round(params.ttlMinutes || 45)));
+  const ttlSeconds = clampedMinutes * 60;
+
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/cachedContents', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': params.apiKey,
+      },
+      body: JSON.stringify({
+        model: `models/${params.model}`,
+        systemInstruction: {
+          parts: [{ text: params.layer1FrozenPrefix }],
+        },
+        ttl: `${ttlSeconds}s`,
+      }),
+    });
+
+    if (!res.ok) return null;
+    const created = (await res.json()) as { name?: string };
+    if (!created.name) return null;
+
+    explicitCacheRegistry.set(registryKey, {
+      name: created.name,
+      expiresAt: Date.now() + ttlSeconds * 1000,
+    });
+    return created.name;
+  } catch {
+    return null;
+  }
+}
+
+async function runAIRequest(body: AIProxyRequestBody): Promise<{
+  text: string;
+  telemetry: NormalizedTelemetry;
+}> {
+  const provider = body.provider === 'deepseek' ? 'deepseek' : 'gemini';
+
+  // Enforce Section 4.1 strict ordering:
+  // Layer 1 (Frozen static prefix) at top -> Layer 2 (Role/Tone) -> Layer 3 (Surgical dynamic payload) at bottom
+  const layer1 =
+    typeof body.layer1FrozenPrefix === 'string' && body.layer1FrozenPrefix.trim().length > 0
+      ? body.layer1FrozenPrefix.trim()
+      : typeof body.systemInstruction === 'string'
+        ? body.systemInstruction.trim()
+        : '';
+  const layer2 = typeof body.layer2RoleTone === 'string' ? body.layer2RoleTone.trim() : '';
+  const layer3 =
+    typeof body.layer3DynamicPayload === 'string' && body.layer3DynamicPayload.trim().length > 0
+      ? body.layer3DynamicPayload.trim()
+      : typeof body.prompt === 'string'
+        ? body.prompt.trim()
+        : '';
+
+  const orderedUserPrompt = [layer2, layer3].filter(Boolean).join('\n\n');
+
+  const requestedThinking: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on' =
+    body.thinkingLevel &&
+    ['off', 'minimal', 'low', 'medium', 'high', 'on'].includes(body.thinkingLevel)
+      ? body.thinkingLevel
+      : 'low';
+
+  if (!orderedUserPrompt) {
+    throw Object.assign(new Error('Dynamic prompt payload is required.'), { statusCode: 400 });
+  }
+  if (orderedUserPrompt.length > 120_000 || layer1.length > 80_000) {
+    throw Object.assign(new Error('Prompt exceeds maximum allowed length.'), { statusCode: 400 });
+  }
+
+  const startedAt = Date.now();
+
+  // =========================================================================
+  // DEEPSEEK: Automatic 64-token disk prefix caching (measures prompt_cache_hit_tokens)
+  // =========================================================================
+  if (provider === 'deepseek') {
+    const deepseekKey = process.env.DEEPSEEK_API_KEY;
+    if (!deepseekKey) {
+      throw Object.assign(
+        new Error(
+          'DEEPSEEK_API_KEY is not set on the server. Switch provider to Gemini in Settings or configure DEEPSEEK_API_KEY in your deployment environment.',
+        ),
+        { statusCode: 503 },
+      );
+    }
+
+    const isDeepSeekThinkingOn = requestedThinking === 'on' || requestedThinking === 'high';
+    const model =
+      body.model && ['deepseek-chat', 'deepseek-reasoner'].includes(body.model)
+        ? body.model
+        : isDeepSeekThinkingOn
+          ? 'deepseek-reasoner'
+          : 'deepseek-chat';
+
+    const upstream = await fetch('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${deepseekKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          ...(layer1 ? [{ role: 'system', content: layer1 }] : []),
+          { role: 'user', content: orderedUserPrompt },
+        ],
+      }),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text();
+      throw Object.assign(
+        new Error(`DeepSeek upstream error (${upstream.status}): ${errText.slice(0, 240)}`),
+        { statusCode: upstream.status },
+      );
+    }
+
+    const json = (await upstream.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        prompt_cache_hit_tokens?: number;
+      };
+    };
+
+    const text = json.choices?.[0]?.message?.content?.trim() ?? '';
+    const inputTokens = json.usage?.prompt_tokens ?? estimateTokens(layer1 + orderedUserPrompt);
+    const outputTokens = json.usage?.completion_tokens ?? estimateTokens(text);
+    const cachedTokens = json.usage?.prompt_cache_hit_tokens ?? 0;
+
+    return {
+      text,
+      telemetry: {
+        provider: 'deepseek',
+        model,
+        thinkingLevel: requestedThinking,
+        inputTokens,
+        outputTokens,
+        cachedTokens,
+        cacheMode: cachedTokens > 0 ? 'deepseek_disk' : 'none',
+        totalTokens: json.usage?.total_tokens ?? inputTokens + outputTokens,
+        latencyMs: Date.now() - startedAt,
+        cacheHit: cachedTokens > 0,
+        estimatedCostUsd: estimateCostUsd('deepseek', model, inputTokens, outputTokens, cachedTokens),
+      },
+    };
+  }
+
+  // =========================================================================
+  // GEMINI: Optional Explicit Cache (>= 2,048 tok, 30-60m TTL) -> Implicit Cache fallback
+  // =========================================================================
+  const apiKey = getGeminiApiKey();
+  const requestedModel = typeof body.model === 'string' ? body.model : 'gemini-helium';
+  const model = ALLOWED_GEMINI_MODELS.has(requestedModel) ? requestedModel : 'gemini-helium';
+  const safeThinking: 'minimal' | 'low' | 'medium' | 'high' =
+    model === 'gemini-3.5-flash-lite' || requestedThinking === 'off'
+      ? 'minimal'
+      : requestedThinking === 'on'
+        ? 'high'
+        : requestedThinking;
+
+  const layer1EstTokens = estimateTokens(layer1);
+  if (
+    body.explicitCacheEnabled &&
+    body.prefixCacheKey &&
+    layer1 &&
+    layer1EstTokens >= 2048
+  ) {
+    const cachedContentName = await tryGetOrCreateExplicitGeminiCache({
+      apiKey,
+      model,
+      prefixCacheKey: body.prefixCacheKey,
+      layer1FrozenPrefix: layer1,
+      ttlMinutes: body.cacheTtlMinutes ?? 45,
+    });
+
+    if (cachedContentName) {
+      const explicitRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            cachedContent: cachedContentName,
+            contents: [{ role: 'user', parts: [{ text: orderedUserPrompt }] }],
+          }),
+        },
+      );
+
+      if (explicitRes.ok) {
+        const json = (await explicitRes.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          usageMetadata?: {
+            promptTokenCount?: number;
+            candidatesTokenCount?: number;
+            cachedContentTokenCount?: number;
+            totalTokenCount?: number;
+          };
+        };
+        const text =
+          json.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text ?? '')
+            .join('')
+            .trim() ?? '';
+        if (text) {
+          const inputTokens =
+            json.usageMetadata?.promptTokenCount ?? estimateTokens(layer1 + orderedUserPrompt);
+          const outputTokens = json.usageMetadata?.candidatesTokenCount ?? estimateTokens(text);
+          const cachedTokens = json.usageMetadata?.cachedContentTokenCount ?? layer1EstTokens;
+
+          return {
+            text,
+            telemetry: {
+              provider: 'gemini',
+              model,
+              thinkingLevel: safeThinking,
+              inputTokens,
+              outputTokens,
+              cachedTokens,
+              cacheMode: 'explicit',
+              totalTokens: json.usageMetadata?.totalTokenCount ?? inputTokens + outputTokens,
+              latencyMs: Date.now() - startedAt,
+              cacheHit: cachedTokens > 0,
+              estimatedCostUsd: estimateCostUsd('gemini', model, inputTokens, outputTokens, cachedTokens),
+            },
+          };
+        }
+      }
+    }
+  }
+
+  // Standard Gemini Interactions API (Implicit Prefix Caching with strict Layer 1 system_instruction)
+  const ai = getGeminiClient();
+  const interaction = await ai.interactions.create({
+    model,
+    input: orderedUserPrompt,
+    system_instruction: layer1 || undefined,
+    generation_config: {
+      thinking_level: safeThinking,
+    },
+    store: false,
+  });
+
+  const text = interaction.output_text?.trim() ?? '';
+  const usage = (
+    interaction as unknown as {
+      usage?: {
+        total_input_tokens?: number;
+        total_output_tokens?: number;
+        total_cached_tokens?: number;
+        cached_content_token_count?: number;
+        cachedContentTokenCount?: number;
+        total_tokens?: number;
+      };
+    }
+  ).usage;
+
+  const inputTokens = usage?.total_input_tokens ?? estimateTokens(layer1 + orderedUserPrompt);
+  const outputTokens = usage?.total_output_tokens ?? estimateTokens(text);
+  const cachedTokens =
+    usage?.total_cached_tokens ??
+    usage?.cached_content_token_count ??
+    usage?.cachedContentTokenCount ??
+    0;
+  const totalTokens = usage?.total_tokens ?? inputTokens + outputTokens;
+
+  return {
+    text,
+    telemetry: {
+      provider: 'gemini',
+      model,
+      thinkingLevel: safeThinking,
+      inputTokens,
+      outputTokens,
+      cachedTokens,
+      cacheMode: cachedTokens > 0 ? 'implicit' : 'none',
+      totalTokens,
+      latencyMs: Date.now() - startedAt,
+      cacheHit: cachedTokens > 0,
+      estimatedCostUsd: estimateCostUsd('gemini', model, inputTokens, outputTokens, cachedTokens),
+    },
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '2mb' }));
+
+  const isExpressPinConfigured = () =>
+    Boolean(process.env.APP_ACCESS_PIN && process.env.APP_ACCESS_PIN.trim().length > 0);
+
+  const verifyExpressPin = (req: express.Request): boolean => {
+    const expected = process.env.APP_ACCESS_PIN?.trim() ?? '';
+    if (!expected) return true;
+    const provided = (req.header('X-App-Pin') ?? '').trim();
+    const maxLen = Math.max(provided.length, expected.length);
+    let diff = provided.length ^ expected.length;
+    for (let i = 0; i < maxLen; i += 1) {
+      diff |= (provided.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
+    }
+    return diff === 0;
+  };
+
+  const getHealthPayload = (req: express.Request) => ({
+    ok: true,
+    runtime: 'local-express',
+    pinRequired: isExpressPinConfigured(),
+    pinValid: verifyExpressPin(req),
+    providers: {
+      gemini: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+      deepseek: Boolean(process.env.DEEPSEEK_API_KEY),
+    },
+    explicitCacheEntries: explicitCacheRegistry.size,
+  });
+
+  app.get('/api/health', (req, res) => {
+    res.json(getHealthPayload(req));
+  });
+
+  app.get('/api/ai-proxy', (req, res) => {
+    res.json(getHealthPayload(req));
+  });
+
+  app.post('/api/ai-proxy', async (req, res) => {
+    if (!verifyExpressPin(req)) {
+      res.status(401).json({ error: 'Invalid or missing X-App-Pin header.', code: 'PIN_REQUIRED' });
+      return;
+    }
+    try {
+      const result = await runAIRequest(req.body as AIProxyRequestBody);
+      res.json(result);
+    } catch (err) {
+      const error = err as Error & { statusCode?: number; status?: number };
+      const status = error.statusCode || error.status || 500;
+      res.status(status).json({
+        error: error.message || 'AI proxy request failed.',
+      });
+    }
+  });
+
+  app.post('/api/pipeline-worker', async (req, res) => {
+    if (!verifyExpressPin(req)) {
+      res.status(401).json({ error: 'Invalid or missing X-App-Pin header.', code: 'PIN_REQUIRED' });
+      return;
+    }
+    try {
+      const {
+        runId,
+        stepNumber,
+        ...proxyArgs
+      } = req.body as AIProxyRequestBody & {
+        runId?: string;
+        stepNumber?: number;
+      };
+
+      if (!runId || typeof stepNumber !== 'number' || stepNumber < 1 || stepNumber > 7) {
+        res.status(400).json({ error: 'Valid runId and stepNumber (1-7) are required.' });
+        return;
+      }
+
+      const result = await runAIRequest(proxyArgs);
+
+      res.json({
+        ok: true,
+        runId,
+        stepNumber,
+        nextStep: stepNumber < 7 ? stepNumber + 1 : null,
+        text: result.text,
+        telemetry: result.telemetry,
+        processedBy: 'pipeline-worker',
+        completedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const error = err as Error & { statusCode?: number; status?: number };
+      const status = error.statusCode || error.status || 500;
+      res.status(status).json({
+        error: error.message || 'Pipeline worker execution failed.',
+      });
+    }
+  });
+
+  const ALLOWED_DRIVE_ACTIONS = new Set([
+    'ping',
+    'list_files',
+    'read_doc_markdown',
+    'read_batch_markdown',
+    'save_backup',
+  ]);
+  const ALLOWED_DRIVE_HOSTS = new Set(['script.google.com', 'script.googleusercontent.com']);
+  const isAllowedDriveUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      return (
+        parsed.protocol === 'https:' &&
+        ALLOWED_DRIVE_HOSTS.has(parsed.hostname.toLowerCase()) &&
+        parsed.pathname.startsWith('/macros/')
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  app.get('/api/drive-sync', (req, res) => {
+    res.json({
+      ok: true,
+      runtime: 'local-express',
+      configured: Boolean(process.env.DRIVE_BRIDGE_URL?.trim()),
+      hasServerSecret: Boolean(process.env.DRIVE_BRIDGE_SECRET?.trim()),
+      pinRequired: isExpressPinConfigured(),
+      pinValid: verifyExpressPin(req),
+    });
+  });
+
+  app.post('/api/drive-sync', async (req, res) => {
+    if (!verifyExpressPin(req)) {
+      res.status(401).json({ error: 'Invalid or missing X-App-Pin header.', code: 'PIN_REQUIRED' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      action?: string;
+      bridgeUrl?: string;
+      bridgeSecret?: string;
+      folderId?: string;
+      query?: string;
+      fileId?: string;
+      fileIds?: string[];
+      filename?: string;
+      content?: string;
+      mimeType?: string;
+      overwrite?: boolean;
+    };
+
+    if (!body.action || !ALLOWED_DRIVE_ACTIONS.has(body.action)) {
+      res.status(400).json({
+        ok: false,
+        error:
+          'Invalid action. Supported actions: ping, list_files, read_doc_markdown, read_batch_markdown, save_backup.',
+      });
+      return;
+    }
+
+    const targetUrl = body.bridgeUrl?.trim() || process.env.DRIVE_BRIDGE_URL?.trim() || '';
+    const secret = body.bridgeSecret?.trim() || process.env.DRIVE_BRIDGE_SECRET?.trim() || '';
+    if (!targetUrl || !isAllowedDriveUrl(targetUrl)) {
+      res.status(400).json({
+        ok: false,
+        error:
+          'Invalid or missing Drive Bridge URL. Must be an HTTPS Google Apps Script URL (https://script.google.com/macros/...).',
+      });
+      return;
+    }
+    if (!secret) {
+      res.status(400).json({
+        ok: false,
+        error: 'Missing BRIDGE_SECRET (set in Settings or server env DRIVE_BRIDGE_SECRET).',
+      });
+      return;
+    }
+    if (body.action === 'read_doc_markdown' && !body.fileId?.trim()) {
+      res.status(400).json({ ok: false, error: 'Missing required field: fileId.' });
+      return;
+    }
+    if (
+      body.action === 'read_batch_markdown' &&
+      (!Array.isArray(body.fileIds) ||
+        body.fileIds.filter((id) => typeof id === 'string' && id.trim()).length === 0)
+    ) {
+      res.status(400).json({ ok: false, error: 'Missing required field: fileIds (non-empty array).' });
+      return;
+    }
+    if (
+      body.action === 'save_backup' &&
+      (!body.filename?.trim() || typeof body.content !== 'string' || !body.content)
+    ) {
+      res.status(400).json({ ok: false, error: 'Missing required fields: filename and content.' });
+      return;
+    }
+
+    try {
+      const cleanFileIds = Array.isArray(body.fileIds)
+        ? body.fileIds.filter((id) => typeof id === 'string' && id.trim()).slice(0, 20)
+        : undefined;
+      const upstreamRes = await fetch(targetUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          action: body.action,
+          secret,
+          ...(body.folderId?.trim() ? { folderId: body.folderId.trim() } : {}),
+          ...(body.query?.trim() ? { query: body.query.trim() } : {}),
+          ...(body.fileId?.trim() ? { fileId: body.fileId.trim() } : {}),
+          ...(cleanFileIds && cleanFileIds.length > 0 ? { fileIds: cleanFileIds } : {}),
+          ...(body.filename?.trim() ? { filename: body.filename.trim() } : {}),
+          ...(typeof body.content === 'string' ? { content: body.content } : {}),
+          ...(body.mimeType?.trim() ? { mimeType: body.mimeType.trim() } : {}),
+          ...(body.overwrite !== undefined ? { overwrite: Boolean(body.overwrite) } : {}),
+        }),
+      });
+      const rawText = (await upstreamRes.text()).trim();
+      if (!rawText || rawText.startsWith('<')) {
+        res.status(502).json({
+          ok: false,
+          error:
+            'Google Apps Script returned HTML instead of JSON. Check Web App deployment settings.',
+        });
+        return;
+      }
+      const parsed = JSON.parse(rawText) as { ok?: boolean; code?: string; error?: string };
+      if (!upstreamRes.ok || parsed.ok === false) {
+        const status = parsed.code === 'UNAUTHORIZED' ? 401 : upstreamRes.ok ? 502 : upstreamRes.status;
+        res.status(status).json({
+          ok: false,
+          code: parsed.code,
+          error: parsed.error || `Apps Script Bridge error (HTTP ${upstreamRes.status}).`,
+        });
+        return;
+      }
+      res.json(parsed);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: `Failed to reach Google Apps Script Bridge: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`NovelForge Mobile server listening on http://0.0.0.0:${port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start NovelForge server:', err);
+  process.exit(1);
+});

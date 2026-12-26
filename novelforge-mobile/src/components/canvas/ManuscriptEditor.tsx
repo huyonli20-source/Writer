@@ -1,0 +1,650 @@
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ClipboardCopy,
+  Edit3,
+  Eye,
+  Redo2,
+  Sparkles,
+  Square,
+  Undo2,
+  Volume2,
+  Wand2,
+} from 'lucide-react';
+import chapterVelvetImg from '../../assets/images/chapter_velvet_audit_1798189119251.jpg';
+import { useVirtualKeyboardOpen } from '../../hooks/useVirtualKeyboardOpen';
+import { formatForPublish } from '../../utils/publishFormat';
+import type {
+  ArcOutlineRecord,
+  ChapterRecord,
+  CodexEntry,
+  ProjectRecord,
+  ReaderFont,
+  ReaderFontSize,
+  RpgStateRecord,
+} from '../../types/database';
+import type { LintMatch, Tier1LintReport } from '../../types/linter';
+
+export { formatForPublish };
+
+const InlineLintPopup = lazy(() =>
+  import('./InlineLintPopup').then((m) => ({ default: m.InlineLintPopup })),
+);
+
+interface ManuscriptEditorProps {
+  project: ProjectRecord;
+  chapter: ChapterRecord;
+  arc: ArcOutlineRecord | undefined;
+  povCharacter: CodexEntry | undefined;
+  rpgState: RpgStateRecord | null;
+  lintReport: Tier1LintReport;
+  readerFont: ReaderFont;
+  readerFontSize: ReaderFontSize;
+  onChangeContent: (nextContent: string) => void;
+  onApplySingleFix: (match: LintMatch, replacement: string) => Promise<void>;
+  onApplyAllDeterministicFixes: () => Promise<void>;
+  onScrollDirectionChange: (hideTopBar: boolean) => void;
+  onVirtualKeyboardChange?: (open: boolean) => void;
+  onOpenAgentSheet: () => void;
+  onOpenReviewSheet: () => void;
+  onOpenCodexRpg: () => void;
+}
+
+const TONE_LABELS: Record<string, string> = {
+  tone_1: 'Tông 1 · Đời thường & Hài bựa',
+  tone_2: 'Tông 2 · Chế tạo & Suy luận',
+  tone_3: 'Tông 3 · Chiến đấu & Sinh tử',
+  tone_4: 'Tông 4 · Tình cảm tinh tế',
+};
+
+const CHAPTER_STATUS_LABELS: Record<string, string> = {
+  drafting: 'Đang viết',
+  reviewing: 'Đang duyệt',
+  locked: 'Đã khóa sổ',
+};
+
+const STAT_LABELS: Record<'str' | 'con' | 'agi' | 'spi', string> = {
+  str: 'Lực',
+  con: 'Thể',
+  agi: 'Nhanh',
+  spi: 'Thần',
+};
+
+const FONT_SIZE_CLASS: Record<ReaderFontSize, string> = {
+  17: 'text-[17px]',
+  18: 'text-[18px]',
+  19: 'text-[19px]',
+};
+
+const TTS_RATES = [1.2, 1.35, 1.5] as const;
+
+export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
+  project,
+  chapter,
+  arc,
+  povCharacter,
+  rpgState,
+  lintReport,
+  readerFont,
+  readerFontSize,
+  onChangeContent,
+  onApplySingleFix,
+  onApplyAllDeterministicFixes,
+  onScrollDirectionChange,
+  onVirtualKeyboardChange,
+  onOpenAgentSheet,
+  onOpenReviewSheet,
+  onOpenCodexRpg,
+}) => {
+  const [canvasMode, setCanvasMode] = useState<'lint' | 'write'>('lint');
+  const [isTextareaFocused, setIsTextareaFocused] = useState(false);
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [bannerError, setBannerError] = useState(false);
+  const [copiedPublish, setCopiedPublish] = useState(false);
+  const [ttsSpeaking, setTtsSpeaking] = useState(false);
+  const [ttsRate, setTtsRate] = useState<number>(1.2);
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
+  const lastScrollY = useRef(0);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const isKeyboardOpen = useVirtualKeyboardOpen(canvasMode === 'write' && isTextareaFocused);
+
+  useEffect(() => {
+    onVirtualKeyboardChange?.(isKeyboardOpen);
+  }, [isKeyboardOpen, onVirtualKeyboardChange]);
+
+  useEffect(() => {
+    return () => {
+      onVirtualKeyboardChange?.(false);
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [onVirtualKeyboardChange]);
+
+  // Reset undo/redo and stop TTS when switching chapter
+  useEffect(() => {
+    setUndoStack([]);
+    setRedoStack([]);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setTtsSpeaking(false);
+  }, [chapter.id]);
+
+  const selectedMatch = useMemo(
+    () => lintReport.matches.find((m) => m.id === selectedMatchId) ?? null,
+    [lintReport.matches, selectedMatchId],
+  );
+
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const y = e.currentTarget.scrollTop;
+    if (y > 56 && y > lastScrollY.current + 10) {
+      onScrollDirectionChange(true);
+    } else if (y < lastScrollY.current - 10 || y <= 36) {
+      onScrollDirectionChange(false);
+    }
+    lastScrollY.current = y;
+  };
+
+  const manuscriptText = chapter.human_final_draft || '';
+
+  const renderedSegments = useMemo(() => {
+    if (lintReport.matches.length === 0) {
+      return [{ type: 'text' as const, value: manuscriptText, key: 'plain-0' }];
+    }
+
+    const parts: Array<
+      | { type: 'text'; value: string; key: string }
+      | { type: 'match'; match: LintMatch; key: string }
+    > = [];
+    let cursor = 0;
+
+    for (const match of lintReport.matches) {
+      if (match.start > cursor) {
+        parts.push({
+          type: 'text',
+          value: manuscriptText.slice(cursor, match.start),
+          key: `t-${cursor}`,
+        });
+      }
+      parts.push({ type: 'match', match, key: match.id });
+      cursor = match.end;
+    }
+
+    if (cursor < manuscriptText.length) {
+      parts.push({ type: 'text', value: manuscriptText.slice(cursor), key: `t-${cursor}` });
+    }
+    return parts;
+  }, [manuscriptText, lintReport.matches]);
+
+  const handleTapReplacement = async (match: LintMatch, replacement: string) => {
+    await onApplySingleFix(match, replacement);
+    setSelectedMatchId(null);
+  };
+
+  const pushUndoSnapshot = (prevText: string) => {
+    setUndoStack((prev) => (prev[prev.length - 1] === prevText ? prev : [...prev.slice(-39), prevText]));
+    setRedoStack([]);
+  };
+
+  const handleEditorChange = (nextText: string) => {
+    pushUndoSnapshot(manuscriptText);
+    onChangeContent(nextText);
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((st) => st.slice(0, -1));
+    setRedoStack((st) => [...st.slice(-39), manuscriptText]);
+    onChangeContent(prev);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((st) => st.slice(0, -1));
+    setUndoStack((st) => [...st.slice(-39), manuscriptText]);
+    onChangeContent(next);
+  };
+
+  const handleQuickInsert = (before: string, after = '') => {
+    const el = textareaRef.current;
+    if (!el) {
+      handleEditorChange(`${manuscriptText}${before}${after}`);
+      return;
+    }
+    const start = el.selectionStart ?? manuscriptText.length;
+    const end = el.selectionEnd ?? manuscriptText.length;
+    const selected = manuscriptText.slice(start, end);
+    const inserted = `${before}${selected}${after}`;
+    const nextText = `${manuscriptText.slice(0, start)}${inserted}${manuscriptText.slice(end)}`;
+    handleEditorChange(nextText);
+    const cursorPos = selected ? start + inserted.length : start + before.length;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(cursorPos, cursorPos);
+    });
+  };
+
+  const handleToggleTts = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (ttsSpeaking) {
+      window.speechSynthesis.cancel();
+      setTtsSpeaking(false);
+      return;
+    }
+    const cleanText = manuscriptText.trim();
+    if (!cleanText) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(cleanText);
+    utter.lang = 'vi-VN';
+    utter.rate = ttsRate;
+    const voices = window.speechSynthesis.getVoices();
+    const viVoice = voices.find((v) => v.lang.toLowerCase().startsWith('vi'));
+    if (viVoice) utter.voice = viVoice;
+    utter.onend = () => setTtsSpeaking(false);
+    utter.onerror = () => setTtsSpeaking(false);
+    setTtsSpeaking(true);
+    window.speechSynthesis.speak(utter);
+  };
+
+  const handleCopyPublish = async () => {
+    const formatted = formatForPublish(chapter.chapter_num, chapter.title, manuscriptText);
+    try {
+      await navigator.clipboard.writeText(formatted);
+      setCopiedPublish(true);
+      setTimeout(() => setCopiedPublish(false), 1800);
+    } catch {
+      // Clipboard blocked fallback ignored
+    }
+  };
+
+  const toneLabel = TONE_LABELS[chapter.outline_json?.tone ?? 'tone_2'] ?? chapter.outline_json?.tone;
+  const proseTypographyClass = `${
+    readerFont === 'serif' ? 'font-reader-serif' : 'font-reader-sans'
+  } ${FONT_SIZE_CLASS[readerFontSize]} leading-[1.75]`;
+
+  return (
+    <div
+      onScroll={handleScroll}
+      className={`h-screen overflow-y-auto pt-12 px-4 sm:px-6 lg:px-10 ${
+        isKeyboardOpen ? 'pb-20' : 'pb-28'
+      }`}
+    >
+      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Main 95% Viewport Distraction-Free Manuscript Canvas */}
+        <article className="lg:col-span-8 max-w-[68ch] w-full mx-auto space-y-5">
+          {/* Quiet Editorial Chapter Header */}
+          <header className="pt-3 pb-4 border-b sepia:border-[#DDD0B3] dark:border-[#1E222B] oled:border-[#1B1E26] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
+                <span>{arc ? `${arc.arc_code} ${arc.era}` : chapter.arc_code}</span>
+                <span aria-hidden="true">·</span>
+                <span>Góc nhìn: {povCharacter?.name ?? chapter.outline_json?.pov_code ?? 'Ryan'}</span>
+                <span aria-hidden="true">·</span>
+                <span>{toneLabel}</span>
+                <span aria-hidden="true">·</span>
+                <span>{CHAPTER_STATUS_LABELS[chapter.status] ?? chapter.status}</span>
+              </div>
+
+              {/* Segmented Inline Lint View vs Direct Write Mode */}
+              <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#151820] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCanvasMode('lint');
+                    setIsTextareaFocused(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    canvasMode === 'lint'
+                      ? 'sepia:bg-[#FAF5E8] sepia:text-[#2A2117] dark:bg-[#232836] dark:text-[#F7F4EC] oled:bg-[#1A1E28] shadow-xs'
+                      : 'text-[#6F5F4B] dark:text-[#8E95A2]'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Quét từ cấm</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCanvasMode('write');
+                    setSelectedMatchId(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    canvasMode === 'write'
+                      ? 'sepia:bg-[#FAF5E8] sepia:text-[#2A2117] dark:bg-[#232836] dark:text-[#F7F4EC] oled:bg-[#1A1E28] shadow-xs'
+                      : 'text-[#6F5F4B] dark:text-[#8E95A2]'
+                  }`}
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Khung viết</span>
+                </button>
+              </div>
+            </div>
+
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#231B12] dark:text-[#F7F4EC]">
+              Chương {chapter.chapter_num}: {chapter.title}
+            </h1>
+
+            {/* Mobile Quick Utility Strip: TTS Proofread + Chép đăng truyện */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={handleToggleTts}
+                className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                  ttsSpeaking
+                    ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
+                    : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54]'
+                }`}
+              >
+                {ttsSpeaking ? <Square className="w-3 h-3" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{ttsSpeaking ? 'Dừng đọc' : 'Nghe duyệt'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = TTS_RATES.indexOf(ttsRate as (typeof TTS_RATES)[number]);
+                  const nextRate = TTS_RATES[(idx + 1) % TTS_RATES.length];
+                  setTtsRate(nextRate);
+                }}
+                className="min-h-[34px] px-2 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#242934] oled:border-[#1F232D] font-mono text-[11px] text-[#6F5F4B] dark:text-[#8E95A2] hover:border-[#C89B54] cursor-pointer"
+                title="Đổi tốc độ đọc giọng tiếng Việt"
+              >
+                {ttsRate}x
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyPublish}
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] text-xs font-medium text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54] transition-colors cursor-pointer"
+                title="Dọn dòng trống dư và ghép sẵn tiêu đề chương để đăng truyện"
+              >
+                {copiedPublish ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <ClipboardCopy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedPublish ? 'Đã chép sạch' : 'Chép đăng truyện'}</span>
+              </button>
+            </div>
+          </header>
+
+          {/* Manuscript Body */}
+          {canvasMode === 'write' ? (
+            <div className="space-y-3">
+              {/* Inline Quick-Insert Bar when virtual keyboard is closed; floats above keyboard when open */}
+              <div
+                aria-label="Thanh chèn nhanh ký tự đặc thù"
+                className={
+                  isKeyboardOpen
+                    ? 'fixed bottom-2 left-2 right-2 z-40 mx-auto max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/95 dark:border-[#2A3142] dark:bg-[#141824]/95 oled:border-[#1F232D] oled:bg-[#0A0C12]/95 backdrop-blur-md shadow-xl p-1 grid grid-cols-6 gap-1'
+                    : 'rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] p-1 grid grid-cols-6 gap-1'
+                }
+              >
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleQuickInsert('[', ']')}
+                  className="min-h-[38px] rounded-lg font-mono text-xs font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 cursor-pointer"
+                  title="Chèn cặp ngoặc Lilith [...]"
+                >
+                  [...]
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleQuickInsert('"', '"')}
+                  className="min-h-[38px] rounded-lg font-mono text-xs font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 cursor-pointer"
+                  title='Chèn cặp ngoặc thoại "..."'
+                >
+                  &quot;...&quot;
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleQuickInsert('\n\n***\n\n')}
+                  className="min-h-[38px] rounded-lg font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#E2B467] hover:bg-[#C89B54]/15 cursor-pointer"
+                  title="Chèn dấu ngắt cảnh ***"
+                >
+                  ***
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleQuickInsert('— ')}
+                  className="min-h-[38px] rounded-lg font-mono text-sm font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 cursor-pointer"
+                  title="Chèn gạch ngang thoại —"
+                >
+                  —
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  disabled={undoStack.length === 0}
+                  onClick={handleUndo}
+                  aria-label="Hoàn tác"
+                  className="min-h-[38px] rounded-lg flex items-center justify-center text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 disabled:opacity-35 cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  disabled={redoStack.length === 0}
+                  onClick={handleRedo}
+                  aria-label="Làm lại"
+                  className="min-h-[38px] rounded-lg flex items-center justify-center text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 disabled:opacity-35 cursor-pointer"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <textarea
+                ref={textareaRef}
+                value={manuscriptText}
+                onChange={(e) => handleEditorChange(e.target.value)}
+                onFocus={() => setIsTextareaFocused(true)}
+                onBlur={() => setIsTextareaFocused(false)}
+                rows={24}
+                aria-label="Khung viết bản thảo chương"
+                placeholder="Viết trực tiếp trên khung viết hoặc chạm mục Trợ lý ở thanh dưới để chạy quy trình 7 bước..."
+                className={`w-full min-h-[72vh] bg-transparent border-0 p-0 text-[#2A2117] dark:text-[#EAE6DD] oled:text-[#F0EEE9] placeholder:text-[#96836B] dark:placeholder:text-[#5C6370] focus:outline-none resize-none ${proseTypographyClass}`}
+              />
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {lintReport.matches.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
+                  <span>Chạm cụm từ gạch chân đỏ để chọn từ thay thế 1 chạm theo bảng 00c.</span>
+                  <button
+                    type="button"
+                    onClick={onApplyAllDeterministicFixes}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#D4A359] font-medium hover:bg-[#C89B54]/25 transition-colors cursor-pointer"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    <span>Áp dụng sửa ({lintReport.matches.length})</span>
+                  </button>
+                </div>
+              )}
+
+              <div
+                className={`min-h-[68vh] whitespace-pre-wrap text-[#2A2117] dark:text-[#EAE6DD] oled:text-[#F0EEE9] ${proseTypographyClass}`}
+              >
+                {renderedSegments.map((seg) => {
+                  if (seg.type === 'text') {
+                    return <React.Fragment key={seg.key}>{seg.value}</React.Fragment>;
+                  }
+                  const isActive = seg.match.id === selectedMatchId;
+                  return (
+                    <button
+                      key={seg.key}
+                      type="button"
+                      onClick={() =>
+                        setSelectedMatchId((prev) => (prev === seg.match.id ? null : seg.match.id))
+                      }
+                      className={`inline text-left rounded px-0.5 underline decoration-red-500 decoration-wavy decoration-2 underline-offset-4 bg-red-500/10 dark:bg-red-500/16 text-[#691616] dark:text-red-100 transition-colors cursor-pointer ${
+                        isActive ? 'ring-2 ring-[#C89B54] bg-red-500/20' : ''
+                      }`}
+                    >
+                      {seg.match.matchedText}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </article>
+
+        {/* Desktop Companion Margin (Hidden on Mobile so Canvas stays 95% Viewport) */}
+        <aside className="hidden lg:block lg:col-span-4 sticky top-14 space-y-5">
+          {!bannerError && (
+            <div className="relative overflow-hidden rounded-2xl border sepia:border-[#DDD0B3] dark:border-[#232732] oled:border-[#1D2029] aspect-[16/9] bg-[#14171E]">
+              <img
+                src={chapterVelvetImg}
+                alt={`Không khí cảnh Chương ${chapter.chapter_num}: ${chapter.title}`}
+                loading="lazy"
+                decoding="async"
+                onError={() => setBannerError(true)}
+                className="w-full h-full object-cover opacity-80"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0E1014]/90 via-[#0E1014]/35 to-transparent" />
+              <div className="absolute bottom-3 left-4 right-4 text-xs text-[#E5E0D5]">
+                <div className="font-medium truncate">
+                  {arc ? `${arc.arc_code} ${arc.title}` : chapter.arc_code}
+                </div>
+                <div className="text-[#B4BAC5] truncate mt-0.5">{project.current_inworld_date}</div>
+              </div>
+            </div>
+          )}
+
+          {/* Scene Brief */}
+          <section className="rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#232732] dark:bg-[#14171F] oled:border-[#1D2029] oled:bg-[#090A0D] p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                Trọng tâm chương hiện tại
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenAgentSheet}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#8E5E1E] dark:text-[#D4A359] hover:underline cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Mở Trợ lý</span>
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-[#5D4E3B] dark:text-[#A6ADB9]">
+              {chapter.outline_json?.premise || 'Chưa có tóm tắt định hướng chương.'}
+            </p>
+            <div className="pt-3 border-t sepia:border-[#E6DBC2] dark:border-[#1F2430] text-xs">
+              <span className="text-[#6F5F4B] dark:text-[#7E8594]">Móc câu cuối chương: </span>
+              <span className="text-[#2A2117] dark:text-[#D5D0C5]">
+                {chapter.outline_json?.cliffhanger_goal || '—'}
+              </span>
+            </div>
+          </section>
+
+          {/* Compact RPG State Pulse */}
+          {rpgState && (
+            <section className="rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#232732] dark:bg-[#14171F] oled:border-[#1D2029] oled:bg-[#090A0D] p-5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                  Chỉ số &amp; Kho đồ · {povCharacter?.name ?? 'Ryan'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={onOpenCodexRpg}
+                  className="text-xs font-medium text-[#8E5E1E] dark:text-[#D4A359] hover:underline cursor-pointer"
+                >
+                  Chi tiết
+                </button>
+              </div>
+              <div className="text-xs text-[#5D4E3B] dark:text-[#A6ADB9]">
+                {rpgState.realm} · Lilith Mốc {rpgState.lilith_tier}
+              </div>
+              <div className="grid grid-cols-4 gap-2 pt-1 text-center">
+                {(['str', 'con', 'agi', 'spi'] as const).map((k) => (
+                  <div
+                    key={k}
+                    className="rounded-xl sepia:bg-[#F1E7CF] sepia:border-[#DDD0B3] dark:bg-[#0F1218] dark:border-[#212633] oled:bg-black oled:border-[#1D2029] border py-1.5"
+                  >
+                    <div className="text-[10px] font-medium text-[#6F5F4B] dark:text-[#7E8594]">
+                      {STAT_LABELS[k]}
+                    </div>
+                    <div className="font-mono tabular-nums text-xs font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                      {rpgState.stats[k]}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#8E95A2]">
+                Trần {rpgState.stat_caps.current_cap} (+{rpgState.stat_caps.cap_bonus_pct}%) ·{' '}
+                {rpgState.currency.gold} kim {rpgState.currency.silver} ngân ·{' '}
+                {rpgState.currency.contribution} cống hiến
+              </div>
+            </section>
+          )}
+
+          {/* Live 0-Token Tier-1 Linter Margin Summary */}
+          <section className="rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#232732] dark:bg-[#14171F] oled:border-[#1D2029] oled:bg-[#090A0D] p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                Quét từ cấm (0 tốn phí)
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenReviewSheet}
+                className="text-xs font-medium text-[#8E5E1E] dark:text-[#D4A359] hover:underline cursor-pointer"
+              >
+                Khóa sổ chương
+              </button>
+            </div>
+
+            {lintReport.matches.length === 0 ? (
+              <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
+                <Check className="w-4 h-4 shrink-0" />
+                <span>Bản thảo hiện tại sạch từ cấm 00d.</span>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {lintReport.matches.slice(0, 5).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setCanvasMode('lint');
+                      setSelectedMatchId(m.id);
+                    }}
+                    className="w-full text-left p-2.5 rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#F3E9D2] dark:border-[#212633] dark:bg-[#0F1218] oled:border-[#1D2029] oled:bg-black hover:border-[#C89B54]/60 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-mono text-red-700 dark:text-red-400">{m.ruleCode}</span>
+                      <span className="text-[#6F5F4B] dark:text-[#7E8594] truncate">{m.label}</span>
+                    </div>
+                    <div className="mt-1 text-xs text-[#2A2117] dark:text-[#D5D0C5] truncate">
+                      “{m.matchedText}”
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </aside>
+      </div>
+
+      {/* 1-Tap 00c Replacement Bubble */}
+      {selectedMatch && (
+        <Suspense fallback={null}>
+          <InlineLintPopup
+            match={selectedMatch}
+            onApplyReplacement={handleTapReplacement}
+            onClose={() => setSelectedMatchId(null)}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+};

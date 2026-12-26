@@ -1,0 +1,801 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  CloudUpload,
+  FileCode2,
+  GitCompare,
+  Loader2,
+  Lock,
+  Save,
+  ShieldAlert,
+  Sparkles,
+  Undo2,
+  Wand2,
+  X,
+} from 'lucide-react';
+import { runDeadlockTest } from '../../engines/deadlockTester';
+import { computeBridgeExcerpt, computeRetentionRate, countWords } from '../../engines/tier1Linter';
+import type {
+  ChapterDeltaItem,
+  ChapterRecord,
+  HumanEditDiffRecord,
+  RuleDocKey,
+  RuleDocRecord,
+} from '../../types/database';
+import type { LintMatch, Tier1LintReport } from '../../types/linter';
+import type {
+  AppliedHardPatchSpan,
+  InteractiveSoftFixCard,
+  LockinDelta,
+  PipelineRunRecord,
+} from '../../types/pipeline';
+
+interface ReviewLockSheetProps {
+  chapter: ChapterRecord;
+  ruleDocs: RuleDocRecord[];
+  lintReport: Tier1LintReport;
+  humanEditDiffs: HumanEditDiffRecord[];
+  activeRun: PipelineRunRecord | null;
+  isPipelineRunning: boolean;
+  onApplySingleFix: (match: LintMatch, replacement: string) => Promise<void>;
+  onApplyAllDeterministicFixes: () => Promise<void>;
+  onUndoHardPatch: (span: AppliedHardPatchSpan) => Promise<void>;
+  onRespondSoftFix: (card: InteractiveSoftFixCard, decision: 'accepted' | 'rejected') => Promise<void>;
+  onAcceptAllSoftFixes: () => Promise<void>;
+  onApplyDeltaItem: (delta: ChapterDeltaItem) => Promise<void>;
+  onUpdateChapterMeta: (patch: Partial<ChapterRecord>) => Promise<void>;
+  onRunStep7ExtractDelta: () => Promise<void>;
+  onCommitLockinDelta: (delta: LockinDelta) => Promise<void>;
+  onLockChapter: () => Promise<void>;
+  onSaveRuleDoc: (doc: RuleDocRecord) => Promise<void>;
+  onPushBackupToDrive?: () => Promise<{ name: string; url?: string }>;
+}
+
+export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
+  chapter,
+  ruleDocs,
+  lintReport,
+  humanEditDiffs,
+  activeRun,
+  isPipelineRunning,
+  onApplySingleFix,
+  onApplyAllDeterministicFixes,
+  onUndoHardPatch,
+  onRespondSoftFix,
+  onAcceptAllSoftFixes,
+  onApplyDeltaItem,
+  onUpdateChapterMeta,
+  onRunStep7ExtractDelta,
+  onCommitLockinDelta,
+  onLockChapter,
+  onSaveRuleDoc,
+  onPushBackupToDrive,
+}) => {
+  const [driveBackupBusy, setDriveBackupBusy] = useState(false);
+  const [driveBackupNotice, setDriveBackupNotice] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  );
+  const [subTab, setSubTab] = useState<'errors' | 'deadlock' | 'lockin' | 'evolution'>('errors');
+  const [locking, setLocking] = useState(false);
+  const [selectedRuleKey, setSelectedRuleKey] = useState<RuleDocKey>('00d');
+  const [ruleDraft, setRuleDraft] = useState('');
+  const [ruleSavedMsg, setRuleSavedMsg] = useState<string | null>(null);
+  const [batchAnalysis, setBatchAnalysis] = useState<{
+    analyzedCount: number;
+    avgRetention: number;
+    avgWordDelta: number;
+    trendLabel: string;
+    suggestions: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    const target = ruleDocs.find((d) => d.doc_key === selectedRuleKey);
+    setRuleDraft(target?.content_md ?? '');
+  }, [selectedRuleKey, ruleDocs]);
+
+  const deadlockReport = useMemo(() => {
+    const simulated = ruleDocs.map((d) =>
+      d.doc_key === selectedRuleKey ? { ...d, content_md: ruleDraft } : d,
+    );
+    return runDeadlockTest(simulated);
+  }, [ruleDocs, selectedRuleKey, ruleDraft]);
+
+  const liveBridge = useMemo(
+    () => computeBridgeExcerpt(chapter.human_final_draft || ''),
+    [chapter.human_final_draft],
+  );
+  const liveBridgeWordCount = useMemo(() => countWords(liveBridge), [liveBridge]);
+  const liveRetention = useMemo(
+    () => computeRetentionRate(chapter.ai_clean_draft || '', chapter.human_final_draft || ''),
+    [chapter.ai_clean_draft, chapter.human_final_draft],
+  );
+
+  const recentFiveDiffs = useMemo(
+    () => [...humanEditDiffs].sort((a, b) => b.chapter_num - a.chapter_num).slice(0, 5),
+    [humanEditDiffs],
+  );
+  const avgRetention = useMemo(() => {
+    if (recentFiveDiffs.length === 0) return 0;
+    const sum = recentFiveDiffs.reduce((acc, d) => acc + d.retention_rate, 0);
+    return Math.round((sum / recentFiveDiffs.length) * 10) / 10;
+  }, [recentFiveDiffs]);
+
+  const hardPatches = activeRun?.checkpoint_data.applied_hard_patches ?? [];
+  const softCards = activeRun?.checkpoint_data.soft_fix_cards ?? [];
+  const pendingSoftCount = softCards.filter((c) => c.status === 'pending').length;
+  const lockinDelta = activeRun?.checkpoint_data.lockin_delta ?? null;
+
+  const handleLock = async () => {
+    setLocking(true);
+    try {
+      if (lockinDelta) {
+        await onCommitLockinDelta({
+          ...lockinDelta,
+          summary_short: chapter.summary_short || lockinDelta.summary_short,
+          no_repeat_checklist: chapter.no_repeat_checklist || lockinDelta.no_repeat_checklist,
+          bridge_excerpt: liveBridge,
+        });
+      } else {
+        await onLockChapter();
+      }
+    } finally {
+      setLocking(false);
+    }
+  };
+
+  const severityViMap: Record<string, string> = {
+    error: 'Lỗi đỏ',
+    warning: 'Cảnh báo',
+    style: 'Văn phong',
+  };
+
+  const softStatusLabel: Record<InteractiveSoftFixCard['status'], string> = {
+    pending: 'Chờ duyệt',
+    accepted: 'Đã chấp nhận',
+    rejected: 'Đã bỏ qua',
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 4 Sub-Tabs */}
+      <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-neutral-100 dark:bg-[#141720] border border-neutral-200 dark:border-[#242934]">
+        {(
+          [
+            { id: 'errors', label: `Quét lỗi (${lintReport.matches.length + pendingSoftCount})` },
+            { id: 'deadlock', label: 'Kho luật' },
+            { id: 'lockin', label: 'Khóa sổ' },
+            { id: 'evolution', label: 'Tiến hóa 5C' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setSubTab(tab.id)}
+            className={`min-h-[40px] rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+              subTab === tab.id
+                ? 'bg-white dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-sm'
+                : 'text-neutral-500 dark:text-[#8E95A2]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: QUÉT TỪ CẤM + LỖI CỨNG + GỢI Ý SỬA MỀM */}
+      {subTab === 'errors' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs text-neutral-500 dark:text-[#8E95A2] tabular-nums">
+              {lintReport.errorCount} lỗi đỏ · {lintReport.warningCount} cảnh báo · {pendingSoftCount} gợi ý mềm
+            </div>
+            {lintReport.matches.length > 0 && (
+              <button
+                type="button"
+                onClick={onApplyAllDeterministicFixes}
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>Áp dụng sửa tất cả (0đ)</span>
+              </button>
+            )}
+          </div>
+
+          {/* Per-Scene AI Cliché Frequency Counter (> 2x/scene) */}
+          {lintReport.sceneClicheAlerts.length > 0 && (
+            <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-1 text-xs">
+              <div className="font-semibold text-amber-800 dark:text-[#E2B467]">
+                Cảnh báo lặp từ tủ AI (&gt;2 lần trong cùng một cảnh)
+              </div>
+              <div className="flex flex-wrap gap-2 pt-0.5 font-mono text-[11px] text-amber-900 dark:text-amber-100">
+                {lintReport.sceneClicheAlerts.map((a, idx) => (
+                  <span key={idx}>
+                    Cảnh {a.sceneNo}: “{a.term}” ({a.count} lần)
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Lỗi cứng đã tự sửa */}
+          {hardPatches.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                Lỗi cứng đã tự động sửa (Từ cấm 00d &amp; Logic C1)
+              </div>
+              {hardPatches.map((sp) => (
+                <div
+                  key={sp.id}
+                  className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
+                    sp.undone
+                      ? 'border-neutral-200 dark:border-[#242936] opacity-50 line-through'
+                      : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-900 dark:text-emerald-100'
+                  }`}
+                >
+                  <span className="truncate">
+                    [{sp.ruleCode}] “{sp.before}” → “{sp.after || '[XÓA]'}”
+                  </span>
+                  {!sp.undone && (
+                    <button
+                      type="button"
+                      onClick={() => onUndoHardPatch(sp)}
+                      className="inline-flex items-center gap-1 min-h-[32px] px-2 rounded-lg border border-emerald-500/40 text-[11px] cursor-pointer shrink-0"
+                    >
+                      <Undo2 className="w-3 h-3" />
+                      <span>Hoàn tác</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Gợi ý sửa mềm */}
+          {softCards.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-neutral-800 dark:text-[#EAE6DD]">
+                  Gợi ý sửa mềm (Văn phong &amp; Logic nhẹ · 0 tốn phí)
+                </span>
+                {pendingSoftCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={onAcceptAllSoftFixes}
+                    className="min-h-[34px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+                  >
+                    Chấp nhận tất cả ({pendingSoftCount})
+                  </button>
+                )}
+              </div>
+              {softCards.map((card) => (
+                <div
+                  key={card.id}
+                  className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-3.5 space-y-1.5 text-xs"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                      {card.badge} · {card.action === 'DELETE' ? 'Xóa bỏ' : 'Thay thế'}
+                    </span>
+                    <span className="text-neutral-400">
+                      {softStatusLabel[card.status] ?? card.status}
+                    </span>
+                  </div>
+                  <div className="text-neutral-900 dark:text-[#F3F0E8]">“{card.quote}”</div>
+                  {card.action === 'REPLACE' && (
+                    <div className="text-emerald-700 dark:text-emerald-400">
+                      → “{card.replacement}”
+                    </div>
+                  )}
+                  <p className="text-neutral-500 dark:text-[#8E95A2]">{card.reason}</p>
+                  {card.status === 'pending' && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onRespondSoftFix(card, 'accepted')}
+                        className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Chấp nhận</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRespondSoftFix(card, 'rejected')}
+                        className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-[#2E3545] text-xs text-neutral-600 dark:text-[#B4BAC5] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Bỏ qua</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Tier-1 00d Matches */}
+          {lintReport.matches.length === 0 && pendingSoftCount === 0 ? (
+            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex items-center gap-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Bản thảo sạch từ cấm 00d và gợi ý sửa mềm. Sẵn sàng Khóa sổ chương!</span>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {lintReport.matches.map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-mono font-semibold text-amber-700 dark:text-[#D4A359]">
+                      {m.ruleCode} · {m.label}
+                    </span>
+                    <span className="text-neutral-400">
+                      {severityViMap[m.severity] ?? m.severity}
+                    </span>
+                  </div>
+                  <div className="text-sm text-neutral-900 dark:text-[#F3F0E8]">
+                    “{m.matchedText}”
+                  </div>
+                  <p className="text-xs text-neutral-500 dark:text-[#8E95A2]">{m.note}</p>
+                  {m.suggestions.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {m.suggestions.map((sug, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => onApplySingleFix(m, sug)}
+                          className="min-h-[36px] px-3 rounded-xl border border-[#C89B54]/40 bg-[#C89B54]/10 text-xs text-neutral-900 dark:text-[#EAE6DD] hover:bg-[#C89B54]/20 cursor-pointer"
+                        >
+                          → {sug || '(Xóa bỏ cụm này)'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: KHO LUẬT & TÔNG + KIỂM TRA XUNG ĐỘT TỪ CẤM */}
+      {subTab === 'deadlock' && (
+        <div className="space-y-4">
+          <div
+            className={`rounded-2xl border p-4 flex items-center gap-3 text-xs ${
+              deadlockReport.passed
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
+            }`}
+          >
+            {deadlockReport.passed ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              Kiểm tra xung đột từ cấm ({deadlockReport.checkedRules} quy tắc · 00d ↔ 00c ↔ Tông 1–4):{' '}
+              {deadlockReport.passed
+                ? 'Đạt chuẩn — Không có xung đột vòng lặp.'
+                : `Phát hiện ${deadlockReport.issues.length} xung đột từ vựng cần xử lý ngay.`}
+            </span>
+          </div>
+
+          {deadlockReport.issues.map((issue) => (
+            <div
+              key={issue.id}
+              className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-3.5 space-y-1.5 text-xs"
+            >
+              <div className="flex items-center gap-2 font-mono text-[11px] text-amber-700 dark:text-[#D4A359]">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>
+                  {issue.sourceRule} ↔ {issue.targetRule}
+                </span>
+              </div>
+              <p className="text-neutral-800 dark:text-[#EAE6DD]">{issue.summary}</p>
+              <p className="text-neutral-500 dark:text-[#8E95A2]">{issue.recommendation}</p>
+            </div>
+          ))}
+
+          {/* Embedded Kho luật & Tông Editor */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                <FileCode2 className="w-4 h-4 text-[#C89B54]" />
+                <span>Kho luật &amp; Tông (00a–00d · Tông 1–4 · Kỹ năng bước)</span>
+              </div>
+              {ruleSavedMsg && (
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                  {ruleSavedMsg}
+                </span>
+              )}
+            </div>
+
+            <select
+              value={selectedRuleKey}
+              onChange={(e) => setSelectedRuleKey(e.target.value as RuleDocKey)}
+              className="w-full min-h-[42px] px-3 rounded-xl border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] text-xs text-neutral-900 dark:text-[#F3F0E8]"
+            >
+              {ruleDocs.map((doc) => (
+                <option key={doc.id} value={doc.doc_key}>
+                  {doc.title}
+                </option>
+              ))}
+            </select>
+
+            <textarea
+              rows={8}
+              value={ruleDraft}
+              onChange={(e) => setRuleDraft(e.target.value)}
+              spellCheck={false}
+              className="w-full rounded-xl border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] p-3 font-mono text-xs leading-relaxed text-neutral-800 dark:text-[#E5E2D9] focus:outline-none focus:border-[#C89B54]"
+            />
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                Tự động kiểm tra xung đột từ cấm ngay khi bạn chỉnh sửa.
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = ruleDocs.find((d) => d.doc_key === selectedRuleKey);
+                  if (!target) return;
+                  await onSaveRuleDoc({
+                    ...target,
+                    content_md: ruleDraft,
+                    updated_at: new Date().toISOString(),
+                  });
+                  setRuleSavedMsg(`Đã lưu ${target.title}`);
+                  setTimeout(() => setRuleSavedMsg(null), 1800);
+                }}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#D4A359] cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Lưu tài liệu luật</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: KHÓA SỔ CHƯƠNG */}
+      {subTab === 'lockin' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+              Tỷ lệ giữ văn AI hiện tại: <strong className="font-mono">{liveRetention}%</strong>
+            </span>
+            <button
+              type="button"
+              disabled={isPipelineRunning}
+              onClick={onRunStep7ExtractDelta}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-[#C89B54]/60 text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] hover:bg-[#C89B54]/10 disabled:opacity-50 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Trợ lý trích xuất biến động (Bước 7)</span>
+            </button>
+          </div>
+
+          {/* Summary & No-Repeat Checklist */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-3">
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-neutral-700 dark:text-[#D5D0C5]">
+                Tóm tắt ngắn chương này (≤120 từ)
+              </span>
+              <textarea
+                rows={3}
+                value={chapter.summary_short}
+                onChange={(e) => onUpdateChapterMeta({ summary_short: e.target.value })}
+                className="w-full rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] p-2.5 text-xs"
+              />
+            </label>
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-neutral-700 dark:text-[#D5D0C5]">
+                Danh sách chi tiết cấm lặp ở chương sau
+              </span>
+              <textarea
+                rows={2}
+                value={chapter.no_repeat_checklist}
+                onChange={(e) => onUpdateChapterMeta({ no_repeat_checklist: e.target.value })}
+                className="w-full rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] p-2.5 text-xs"
+              />
+            </label>
+          </div>
+
+          {/* Đoạn nối cuối chương */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-neutral-800 dark:text-[#EAE6DD]">
+                Đoạn nối cuối chương (tự cắt tròn đoạn 200–250 từ)
+              </span>
+              <span className="font-mono tabular-nums text-[#9A6B26] dark:text-[#D4A359]">
+                {liveBridgeWordCount} từ
+              </span>
+            </div>
+            <p className="text-xs leading-relaxed text-neutral-600 dark:text-[#A6ADB9] max-h-32 overflow-y-auto whitespace-pre-wrap">
+              {liveBridge || 'Chưa đủ văn bản để trích đoạn nối chương.'}
+            </p>
+          </div>
+
+          {/* Trạm dừng 2 Xem trước biến động */}
+          {lockinDelta && (
+            <div className="rounded-2xl border border-[#C89B54]/60 bg-[#C89B54]/10 p-4 space-y-2 text-xs">
+              <div className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                Trạm dừng 2 · Xem trước biến động sẵn sàng xác nhận lưu
+              </div>
+              <div className="text-[11px] text-[#9A6B26] dark:text-[#D4A359]">
+                Hồ sơ: {lockinDelta.codex_updates.length} · Nhận thức:{' '}
+                {lockinDelta.knowledge_updates.length} · Phục bút:{' '}
+                {lockinDelta.foreshadowing_updates.length} · Đánh dấu Chặng 03:{' '}
+                {lockinDelta.arc_03_marks.length}
+              </div>
+              {lockinDelta.milestone_alerts.length > 0 && (
+                <div className="text-amber-800 dark:text-amber-200">
+                  Cảnh báo cột mốc: {lockinDelta.milestone_alerts.join(' · ')}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Biến động chờ duyệt -> Hồ sơ truyện & Lịch sử */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-2.5">
+            <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+              Biến động chờ duyệt → Hồ sơ truyện &amp; Lịch sử
+            </h4>
+            {chapter.delta_log.length === 0 ? (
+              <p className="text-xs text-neutral-500">Không có biến động nào đang chờ duyệt.</p>
+            ) : (
+              chapter.delta_log.map((delta) => (
+                <div
+                  key={delta.id}
+                  className="rounded-xl border border-neutral-100 dark:border-[#212633] bg-neutral-50/70 dark:bg-[#0F1218] p-3 flex items-start justify-between gap-3"
+                >
+                  <div className="space-y-0.5 text-xs min-w-0">
+                    <div className="font-mono text-[11px] text-[#9A6B26] dark:text-[#D4A359]">
+                      {delta.entity_code} ·{' '}
+                      {delta.change_type === 'archived'
+                        ? 'Lưu trữ'
+                        : delta.change_type === 'created'
+                          ? 'Tạo mới'
+                          : 'Cập nhật'}
+                    </div>
+                    <div className="text-neutral-800 dark:text-[#EAE6DD]">{delta.summary}</div>
+                    <div className="text-neutral-500 dark:text-[#8E95A2]">{delta.after_state}</div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={delta.applied}
+                    onClick={() => onApplyDeltaItem(delta)}
+                    className={`min-h-[36px] px-3 rounded-xl text-xs font-medium shrink-0 cursor-pointer ${
+                      delta.applied
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#D4A359] hover:bg-[#C89B54]/25'
+                    }`}
+                  >
+                    {delta.applied ? <Check className="w-4 h-4" /> : 'Áp dụng'}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Khóa sổ chương CTA */}
+          <button
+            type="button"
+            disabled={locking}
+            onClick={handleLock}
+            className="w-full min-h-[48px] rounded-2xl bg-[#C89B54] text-[#0E1014] text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#d5a962] disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            <Lock className="w-4 h-4" />
+            <span>
+              {locking
+                ? 'Đang xác nhận lưu & khóa sổ...'
+                : lockinDelta
+                  ? `Khóa sổ Chương ${chapter.chapter_num} (Xác nhận lưu 4 bước · Giữ văn ${liveRetention}%)`
+                  : `Khóa sổ Chương ${chapter.chapter_num} · Chụp sao lưu & Lưu nhật ký sửa tay (${liveRetention}%)`}
+            </span>
+          </button>
+
+          {onPushBackupToDrive && (
+            <button
+              type="button"
+              disabled={driveBackupBusy}
+              onClick={async () => {
+                setDriveBackupBusy(true);
+                setDriveBackupNotice(null);
+                try {
+                  const saved = await onPushBackupToDrive();
+                  setDriveBackupNotice({
+                    ok: true,
+                    text: `Đã đẩy bản sao lưu "${saved.name}" lên Google Drive.`,
+                  });
+                } catch (err) {
+                  setDriveBackupNotice({
+                    ok: false,
+                    text: err instanceof Error ? err.message : 'Đẩy bản sao lưu lên Drive thất bại.',
+                  });
+                } finally {
+                  setDriveBackupBusy(false);
+                }
+              }}
+              className="w-full min-h-[44px] rounded-2xl border border-[#C89B54]/45 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[#C89B54]/20 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {driveBackupBusy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CloudUpload className="w-4 h-4" />
+              )}
+              <span>
+                {chapter.status === 'locked'
+                  ? `Chương ${chapter.chapter_num} đã khóa sổ · Đẩy bản sao lưu lên Drive`
+                  : 'Đẩy bản sao lưu đầy đủ (.json) lên Drive'}
+              </span>
+            </button>
+          )}
+
+          {driveBackupNotice && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-xs ${
+                driveBackupNotice.ok
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300'
+              }`}
+            >
+              {driveBackupNotice.text}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: NHẬT KÝ SỬA TAY & TIẾN HÓA 5 CHƯƠNG */}
+      {subTab === 'evolution' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <GitCompare className="w-4 h-4 text-[#C89B54]" />
+                <div>
+                  <div className="text-xs font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                    Nhật ký sửa tay · Tiến hóa 5 chương
+                  </div>
+                  <div className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                    Ch.{chapter.chapter_num} hiện tại: giữ {liveRetention}% văn AI (chưa khóa sổ)
+                  </div>
+                </div>
+              </div>
+              <div className="font-mono tabular-nums text-lg font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                {avgRetention}%
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={recentFiveDiffs.length === 0}
+              onClick={() => {
+                const deltas = recentFiveDiffs.map(
+                  (d) => countWords(d.human_text) - countWords(d.ai_text),
+                );
+                const avgDelta =
+                  deltas.length > 0
+                    ? Math.round(deltas.reduce((a, b) => a + b, 0) / deltas.length)
+                    : 0;
+                const trendLabel =
+                  avgDelta > 2
+                    ? `Tác giả thường viết mở rộng thêm ~${avgDelta} từ/đoạn để tăng chi tiết thực chiến & cử chỉ.`
+                    : avgDelta < -2
+                      ? `Tác giả thường cắt gọn ~${Math.abs(avgDelta)} từ/đoạn để nhịp văn dứt khoát hơn.`
+                      : 'Độ dài bản thảo AI gần khớp nhịp đọc tay của tác giả.';
+                const suggestions: string[] = [
+                  avgRetention < 85
+                    ? 'Tỷ lệ giữ văn dưới 85%: nên bổ sung thêm cặp từ thay thế vào 00c và khóa từ tủ AI vào 00d.'
+                    : 'Tỷ lệ giữ văn ổn định (≥85%): văn phong AI đang bám sát khẩu khí gốc của truyện.',
+                  avgDelta > 2
+                    ? 'Gợi ý cập nhật Tông 2 / 00a: khuyến khích tả rõ thao tác vật lý và phản ứng sinh động của dàn nữ chính.'
+                    : 'Gợi ý cập nhật 00a: duy trì tách đoạn 1–2 câu thoáng mắt trên điện thoại cho cảnh hành động/cơ quan.',
+                ];
+                setBatchAnalysis({
+                  analyzedCount: recentFiveDiffs.length,
+                  avgRetention,
+                  avgWordDelta: avgDelta,
+                  trendLabel,
+                  suggestions,
+                });
+              }}
+              className="w-full min-h-[42px] rounded-xl bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#E2B467] text-xs font-semibold hover:bg-[#C89B54]/25 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Phân tích thói quen sửa tay ({recentFiveDiffs.length} chương gần nhất)</span>
+            </button>
+          </div>
+
+          {batchAnalysis && (
+            <div className="rounded-2xl border border-[#C89B54]/50 bg-[#C89B54]/8 p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                  Kết quả phân tích nhật ký sửa tay ({batchAnalysis.analyzedCount} chương)
+                </span>
+                <span className="font-mono tabular-nums text-[11px] text-[#9A6B26] dark:text-[#D4A359]">
+                  Chênh lệch {batchAnalysis.avgWordDelta >= 0 ? `+${batchAnalysis.avgWordDelta}` : batchAnalysis.avgWordDelta} từ/mẫu
+                </span>
+              </div>
+              <p className="text-neutral-700 dark:text-[#D5D0C5]">{batchAnalysis.trendLabel}</p>
+              <ul className="space-y-1 list-disc pl-4 text-neutral-600 dark:text-[#A6ADB9]">
+                {batchAnalysis.suggestions.map((sug, i) => (
+                  <li key={i}>{sug}</li>
+                ))}
+              </ul>
+              <div className="pt-1 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRuleKey('00d');
+                    setSubTab('deadlock');
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl border border-[#C89B54]/60 text-xs font-medium text-[#8E5E1E] dark:text-[#D4A359] hover:bg-[#C89B54]/15 cursor-pointer"
+                >
+                  Sửa luật 00d &amp; Kiểm tra xung đột
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRuleKey('tone_2');
+                    setSubTab('deadlock');
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] cursor-pointer"
+                >
+                  Tinh chỉnh Tông 2
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2.5">
+            {recentFiveDiffs.map((diff) => (
+              <details
+                key={diff.id}
+                className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-3.5 group"
+              >
+                <summary className="list-none cursor-pointer space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-mono font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                      Chương {diff.chapter_num}
+                    </span>
+                    <span className="font-mono tabular-nums text-[#9A6B26] dark:text-[#D4A359]">
+                      Giữ văn AI {diff.retention_rate}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-neutral-100 dark:bg-[#1B202C] overflow-hidden">
+                    <div
+                      className="h-full bg-[#C89B54]"
+                      style={{ width: `${Math.min(100, Math.max(0, diff.retention_rate))}%` }}
+                    />
+                  </div>
+                </summary>
+                <div className="mt-3 pt-3 border-t border-neutral-100 dark:border-[#1E222E] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-medium text-neutral-400">
+                      Bản nháp AI đã lọc sạch
+                    </div>
+                    <p className="text-neutral-600 dark:text-[#A6ADB9] leading-relaxed">
+                      {diff.ai_text}
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-medium text-[#9A6B26] dark:text-[#D4A359]">
+                      Bản thảo tác giả chốt cuối
+                    </div>
+                    <p className="text-neutral-800 dark:text-[#EAE6DD] leading-relaxed">
+                      {diff.human_text}
+                    </p>
+                  </div>
+                </div>
+              </details>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

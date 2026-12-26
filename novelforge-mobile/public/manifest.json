@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "NovelForge Mobile",
+  "short_name": "NovelForge",
+  "description": "Personal AI webnovel studio PWA with 3-layer prompt cache compiler, Tier-1 zero-token linter, resumable 7-step checkpoints, and dual IndexedDB + Supabase storage.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0E1014",
+  "background_color": "#0E1014",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,942 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
+  Cpu,
+  Database,
+  Eye,
+  EyeOff,
+  FileCode2,
+  HardDrive,
+  Loader2,
+  Lock,
+  Save,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { fetchProxyHealth, type ProxyHealthStatus } from '../../engines/aiClient';
+import { runDeadlockTest } from '../../engines/deadlockTester';
+import { isDriveBridgeConfigured, pingDriveBridge } from '../../engines/driveSyncClient';
+import { PIPELINE_STEPS_META } from '../../storage/pipelineMeta';
+import type {
+  AIProvider,
+  DriveBridgeConfig,
+  RoutingMode,
+  RuleDocKey,
+  RuleDocRecord,
+  StudioSettings,
+  SyncProgress,
+  ThinkingLevel,
+} from '../../types/database';
+import { PWAInstallButton } from '../PWAInstallButton';
+import { DriveFilePickerPanel } from './DriveFilePickerPanel';
+
+interface SettingsModalProps {
+  open: boolean;
+  settings: StudioSettings;
+  ruleDocs: RuleDocRecord[];
+  syncProgress: SyncProgress | null;
+  pinRequired?: boolean;
+  onLockApp?: () => void;
+  onClose: () => void;
+  onSaveSettings: (next: StudioSettings) => Promise<void>;
+  onSaveRuleDoc: (doc: RuleDocRecord) => Promise<void>;
+  onImportRuleDocFromDrive?: (doc: RuleDocRecord, sourceName: string) => Promise<void>;
+  onOpenDriveBatchDrawer?: (config: DriveBridgeConfig) => void;
+  onPushBackupToDrive?: (
+    config: DriveBridgeConfig,
+  ) => Promise<{ name: string; url?: string }>;
+  onSyncLocalToCloud: (url: string, anonKey: string) => Promise<void>;
+}
+
+const GEMINI_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite'];
+const GEMINI_THINKING: ThinkingLevel[] = ['off', 'low', 'medium', 'high'];
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  settings,
+  ruleDocs,
+  syncProgress,
+  pinRequired = false,
+  onLockApp,
+  onClose,
+  onSaveSettings,
+  onSaveRuleDoc,
+  onImportRuleDocFromDrive,
+  onOpenDriveBatchDrawer,
+  onPushBackupToDrive,
+  onSyncLocalToCloud,
+}) => {
+  const [tab, setTab] = useState<'models' | 'storage' | 'rules'>('models');
+  const [draft, setDraft] = useState<StudioSettings>(settings);
+  const [health, setHealth] = useState<ProxyHealthStatus>({
+    gemini: false,
+    deepseek: false,
+    pinRequired: false,
+    pinValid: true,
+  });
+  const [selectedDocKey, setSelectedDocKey] = useState<RuleDocKey>('00d');
+  const [docContentDraft, setDocContentDraft] = useState('');
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [showDriveSecret, setShowDriveSecret] = useState(false);
+  const [driveTestState, setDriveTestState] = useState<{
+    busy: boolean;
+    ok?: boolean;
+    message?: string;
+  }>({ busy: false });
+  const [driveBackupBusy, setDriveBackupBusy] = useState(false);
+  const [showRuleDrivePicker, setShowRuleDrivePicker] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setDraft(settings);
+    fetchProxyHealth().then(setHealth);
+  }, [open, settings]);
+
+  useEffect(() => {
+    const doc = ruleDocs.find((d) => d.doc_key === selectedDocKey);
+    setDocContentDraft(doc?.content_md ?? '');
+  }, [selectedDocKey, ruleDocs]);
+
+  // Section 5.3 Step 5 — Live Deadlock Unit Test inside Rule Editor on every edit to 00d / 00c / tone_1-4
+  const liveDeadlockReport = useMemo(() => {
+    const simulatedDocs = ruleDocs.map((d) =>
+      d.doc_key === selectedDocKey ? { ...d, content_md: docContentDraft } : d,
+    );
+    return runDeadlockTest(simulatedDocs);
+  }, [ruleDocs, selectedDocKey, docContentDraft]);
+
+  if (!open) return null;
+
+  const handleSave = async () => {
+    await onSaveSettings(draft);
+    setSavedNotice('Đã lưu cấu hình Studio.');
+    setTimeout(() => setSavedNotice(null), 1800);
+  };
+
+  const handleSaveDoc = async () => {
+    const target = ruleDocs.find((d) => d.doc_key === selectedDocKey);
+    if (!target) return;
+    await onSaveRuleDoc({
+      ...target,
+      content_md: docContentDraft,
+      updated_at: new Date().toISOString(),
+    });
+    setSavedNotice(`Đã lưu tài liệu ${selectedDocKey.toUpperCase()}.`);
+    setTimeout(() => setSavedNotice(null), 1800);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Studio settings"
+    >
+      <div className="w-full sm:max-w-2xl max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-neutral-200 dark:border-[#262C3A] bg-[#F8F7F4] dark:bg-[#11141B] shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="px-5 py-3.5 border-b border-neutral-200 dark:border-[#1E222E] flex items-center justify-between">
+          <div>
+            <h2 className="font-display text-base font-semibold text-neutral-950 dark:text-[#F7F4EC]">
+              Cài đặt NovelForge
+            </h2>
+            <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+              Model Routing · Dual Storage · 14 Rule Docs & Deadlock Test
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
+            aria-label="Close settings"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Sub-nav */}
+        <div className="px-5 pt-3 grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'models', label: 'AI & Matrix', icon: Cpu },
+              { id: 'storage', label: 'Storage & Sync', icon: Database },
+              { id: 'rules', label: `Rule Docs (${ruleDocs.length})`, icon: FileCode2 },
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`min-h-[40px] rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
+                  tab === t.id
+                    ? 'border-[#C89B54] bg-[#C89B54]/12 text-[#9A6B26] dark:text-[#E2B467]'
+                    : 'border-neutral-200 dark:border-[#232836] text-neutral-500 dark:text-[#8E95A2]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {savedNotice && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+              {savedNotice}
+            </div>
+          )}
+
+          {/* TAB 1: MODELS & ROUTING */}
+          {tab === 'models' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-2 text-xs">
+                <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                  <ShieldCheck className="w-4 h-4 text-[#C89B54]" />
+                  <span>Server-Side AI Proxy (/api/ai-proxy)</span>
+                </div>
+                <p className="text-neutral-500 dark:text-[#8E95A2]">
+                  API keys được bảo vệ ở biến môi trường máy chủ (Secrets), không lưu trên trình duyệt.
+                </p>
+                <div className="flex flex-wrap items-center gap-4 pt-1 font-mono text-[11px]">
+                  <span
+                    className={
+                      health.gemini ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-400'
+                    }
+                  >
+                    Gemini: {health.gemini ? 'Ready' : 'Check env'}
+                  </span>
+                  <span
+                    className={
+                      health.deepseek ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-400'
+                    }
+                  >
+                    DeepSeek: {health.deepseek ? 'Ready' : 'Optional'}
+                  </span>
+                  <span
+                    className={
+                      pinRequired || health.pinRequired
+                        ? 'text-amber-600 dark:text-[#E2B467]'
+                        : 'text-neutral-400'
+                    }
+                  >
+                    PIN: {pinRequired || health.pinRequired ? 'Protected' : 'Off'}
+                  </span>
+                </div>
+                {(pinRequired || health.pinRequired) && onLockApp && (
+                  <button
+                    type="button"
+                    onClick={onLockApp}
+                    className="mt-2 inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border border-[#C89B54]/40 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] font-medium hover:bg-[#C89B54]/20 transition-colors cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Khóa ngay</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Section 5.1 Global Default Mode vs Per-Stage Override Mode */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                    Chế độ định tuyến Model (5.1)
+                  </span>
+                  <div className="flex items-center p-0.5 rounded-xl bg-neutral-100 dark:bg-[#0F1218] border border-neutral-200 dark:border-[#242934]">
+                    {(
+                      [
+                        { id: 'global', label: 'Global Default' },
+                        { id: 'per_stage', label: 'Per-Stage Matrix' },
+                      ] as Array<{ id: RoutingMode; label: string }>
+                    ).map((rm) => (
+                      <button
+                        key={rm.id}
+                        type="button"
+                        onClick={() => setDraft({ ...draft, routingMode: rm.id })}
+                        className={`min-h-[34px] px-3 rounded-lg text-[11px] font-medium cursor-pointer ${
+                          draft.routingMode === rm.id
+                            ? 'bg-white dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-xs'
+                            : 'text-neutral-500 dark:text-[#8E95A2]'
+                        }`}
+                      >
+                        {rm.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Global Default Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <label className="space-y-1">
+                    <span className="text-neutral-500">Provider</span>
+                    <select
+                      value={draft.aiProvider}
+                      onChange={(e) => {
+                        const nextProv = e.target.value as AIProvider;
+                        setDraft({
+                          ...draft,
+                          aiProvider: nextProv,
+                          thinkingLevel: nextProv === 'deepseek' ? 'off' : 'medium',
+                        });
+                      }}
+                      className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5"
+                    >
+                      <option value="gemini">Gemini</option>
+                      <option value="deepseek">DeepSeek</option>
+                    </select>
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-neutral-500">Model</span>
+                    {draft.aiProvider === 'gemini' ? (
+                      <select
+                        value={draft.geminiModel}
+                        onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
+                        className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5 font-mono text-[11px]"
+                      >
+                        {GEMINI_MODELS.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5 flex items-center font-mono text-[11px] text-neutral-600 dark:text-[#B4BAC5]">
+                        {draft.thinkingLevel === 'on' ? 'deepseek-reasoner' : 'deepseek-chat'}
+                      </div>
+                    )}
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-neutral-500">Thinking</span>
+                    {draft.aiProvider === 'deepseek' ? (
+                      <select
+                        value={draft.thinkingLevel === 'on' ? 'on' : 'off'}
+                        onChange={(e) => {
+                          const lv = e.target.value as 'off' | 'on';
+                          setDraft({
+                            ...draft,
+                            thinkingLevel: lv,
+                            deepseekModel: lv === 'on' ? 'deepseek-reasoner' : 'deepseek-chat',
+                          });
+                        }}
+                        className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5"
+                      >
+                        <option value="off">off (deepseek-chat)</option>
+                        <option value="on">on (deepseek-reasoner)</option>
+                      </select>
+                    ) : (
+                      <select
+                        value={
+                          GEMINI_THINKING.includes(draft.thinkingLevel)
+                            ? draft.thinkingLevel
+                            : 'medium'
+                        }
+                        onChange={(e) =>
+                          setDraft({ ...draft, thinkingLevel: e.target.value as ThinkingLevel })
+                        }
+                        className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5"
+                      >
+                        {GEMINI_THINKING.map((lv) => (
+                          <option key={lv} value={lv}>
+                            {lv}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </label>
+                </div>
+
+                {/* Per-Stage Matrix */}
+                {draft.routingMode === 'per_stage' && (
+                  <div className="space-y-2 pt-2 border-t border-neutral-100 dark:border-[#1E222E]">
+                    {PIPELINE_STEPS_META.filter((s) => !s.isPureCode).map((step) => {
+                      const slot = draft.stepModelMatrix[step.key] ?? {
+                        provider: draft.aiProvider,
+                        model: draft.geminiModel,
+                        thinking: draft.thinkingLevel,
+                      };
+                      const isDeepSeek = slot.provider === 'deepseek';
+                      return (
+                        <div
+                          key={step.key}
+                          className="rounded-xl border border-neutral-200 dark:border-[#232836] bg-neutral-50/70 dark:bg-[#0F1218] p-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                        >
+                          <div className="sm:col-span-4 font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                            S{step.index} · {step.shortLabel}
+                          </div>
+                          <select
+                            value={slot.provider}
+                            onChange={(e) => {
+                              const nextProv = e.target.value as AIProvider;
+                              setDraft({
+                                ...draft,
+                                stepModelMatrix: {
+                                  ...draft.stepModelMatrix,
+                                  [step.key]: {
+                                    provider: nextProv,
+                                    model: nextProv === 'deepseek' ? 'deepseek-chat' : GEMINI_MODELS[0],
+                                    thinking: nextProv === 'deepseek' ? 'off' : 'medium',
+                                  },
+                                },
+                              });
+                            }}
+                            className="sm:col-span-3 min-h-[36px] rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] px-2"
+                          >
+                            <option value="gemini">Gemini</option>
+                            <option value="deepseek">DeepSeek</option>
+                          </select>
+                          {isDeepSeek ? (
+                            <div className="sm:col-span-3 min-h-[36px] rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] px-2 flex items-center font-mono text-[10px] text-neutral-500">
+                              {slot.thinking === 'on' ? 'deepseek-reasoner' : 'deepseek-chat'}
+                            </div>
+                          ) : (
+                            <select
+                              value={slot.model}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  stepModelMatrix: {
+                                    ...draft.stepModelMatrix,
+                                    [step.key]: { ...slot, model: e.target.value },
+                                  },
+                                })
+                              }
+                              className="sm:col-span-3 min-h-[36px] rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] px-2 font-mono text-[11px]"
+                            >
+                              {GEMINI_MODELS.map((m) => (
+                                <option key={m} value={m}>
+                                  {m}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <select
+                            value={
+                              isDeepSeek
+                                ? slot.thinking === 'on'
+                                  ? 'on'
+                                  : 'off'
+                                : GEMINI_THINKING.includes(slot.thinking)
+                                  ? slot.thinking
+                                  : 'medium'
+                            }
+                            onChange={(e) => {
+                              const lv = e.target.value as ThinkingLevel;
+                              setDraft({
+                                ...draft,
+                                stepModelMatrix: {
+                                  ...draft.stepModelMatrix,
+                                  [step.key]: {
+                                    ...slot,
+                                    thinking: lv,
+                                    model: isDeepSeek
+                                      ? lv === 'on'
+                                        ? 'deepseek-reasoner'
+                                        : 'deepseek-chat'
+                                      : slot.model,
+                                  },
+                                },
+                              });
+                            }}
+                            className="sm:col-span-2 min-h-[36px] rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] px-2"
+                          >
+                            {(isDeepSeek ? (['off', 'on'] as ThinkingLevel[]) : GEMINI_THINKING).map(
+                              (lv) => (
+                                <option key={lv} value={lv}>
+                                  {lv}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Execution & Checkpoint 1 & Prompt Cache Controls */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                      Checkpoint 1 (Tạm dừng sau Bước 2 Outline Audit)
+                    </div>
+                    <div className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                      Dừng lại xem nhanh Scene Cards & Codex trước khi AI viết Bước 3.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={draft.checkpoint1PauseEnabled}
+                    onChange={(e) =>
+                      setDraft({ ...draft, checkpoint1PauseEnabled: e.target.checked })
+                    }
+                    aria-label="Enable Checkpoint 1 pause after Step 2"
+                    className="w-5 h-5 accent-[#C89B54] cursor-pointer"
+                  />
+                </div>
+
+                <div className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                      Gemini Explicit Cache (cachedContents · ≥2,048 tok)
+                    </div>
+                    <div className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                      Khóa Layer 1 tĩnh (TTL 30–60p); DeepSeek tự cache đĩa 64-tok.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={draft.explicitGeminiCacheEnabled}
+                    onChange={(e) =>
+                      setDraft({ ...draft, explicitGeminiCacheEnabled: e.target.checked })
+                    }
+                    aria-label="Enable Gemini explicit context cache"
+                    className="w-5 h-5 accent-[#C89B54] cursor-pointer"
+                  />
+                </div>
+
+                {draft.explicitGeminiCacheEnabled && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-500 dark:text-[#8E95A2]">Explicit Cache TTL</span>
+                    <div className="flex items-center gap-1.5">
+                      {[30, 45, 60].map((mins) => (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => setDraft({ ...draft, explicitCacheTtlMinutes: mins })}
+                          className={`min-h-[32px] px-2.5 rounded-lg font-mono text-[11px] border cursor-pointer ${
+                            draft.explicitCacheTtlMinutes === mins
+                              ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
+                              : 'border-neutral-200 dark:border-[#262B38] text-neutral-500'
+                          }`}
+                        >
+                          {mins}m
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <label className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] flex items-center justify-between gap-3">
+                  <span className="text-neutral-600 dark:text-[#A6ADB9]">Execution Mode</span>
+                  <select
+                    value={draft.executionMode}
+                    onChange={(e) =>
+                      setDraft({ ...draft, executionMode: e.target.value as 'client' | 'worker' })
+                    }
+                    className="min-h-[36px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3"
+                  >
+                    <option value="client">Client Step-by-Step</option>
+                    <option value="worker">Background Pipeline Worker</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: DUAL STORAGE & SUPABASE SYNC */}
+          {tab === 'storage' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'local', label: 'Local IndexedDB (11 bảng)', icon: Database },
+                    { id: 'cloud', label: 'Supabase Cloud (PostgreSQL)', icon: Cloud },
+                  ] as const
+                ).map((mode) => {
+                  const Icon = mode.icon;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, storageMode: mode.id })}
+                      className={`min-h-[52px] rounded-2xl border p-3 flex items-center gap-2 text-xs font-medium cursor-pointer ${
+                        draft.storageMode === mode.id
+                          ? 'border-[#C89B54] bg-[#C89B54]/12 text-[#9A6B26] dark:text-[#E2B467]'
+                          : 'border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] text-neutral-600 dark:text-[#A6ADB9]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="text-left">{mode.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
+                <div className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                  Cấu hình Supabase (VITE_SUPABASE_URL & Anon Key)
+                </div>
+                <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                  Khi nhập đủ URL và Anon Key rồi lưu, ứng dụng tự động chuyển sang Supabase Cloud (có thể chuyển lại Local bất cứ lúc nào).
+                </p>
+                <input
+                  value={draft.supabase.url}
+                  onChange={(e) => {
+                    const nextUrl = e.target.value;
+                    const shouldAutoCloud =
+                      Boolean(nextUrl.trim()) &&
+                      Boolean(draft.supabase.anonKey.trim()) &&
+                      !settings.supabase.url;
+                    setDraft({
+                      ...draft,
+                      storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
+                      supabase: { ...draft.supabase, url: nextUrl },
+                    });
+                  }}
+                  placeholder="https://your-project.supabase.co"
+                  className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                />
+                <input
+                  value={draft.supabase.anonKey}
+                  onChange={(e) => {
+                    const nextKey = e.target.value;
+                    const shouldAutoCloud =
+                      Boolean(draft.supabase.url.trim()) &&
+                      Boolean(nextKey.trim()) &&
+                      !settings.supabase.anonKey;
+                    setDraft({
+                      ...draft,
+                      storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
+                      supabase: { ...draft.supabase, anonKey: nextKey },
+                    });
+                  }}
+                  placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+                  className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                />
+
+                <button
+                  type="button"
+                  disabled={!draft.supabase.url || !draft.supabase.anonKey}
+                  onClick={() => onSyncLocalToCloud(draft.supabase.url, draft.supabase.anonKey)}
+                  className="w-full min-h-[44px] rounded-xl bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#D4A359] font-semibold flex items-center justify-center gap-2 hover:bg-[#C89B54]/25 disabled:opacity-40 cursor-pointer"
+                >
+                  <CloudUpload className="w-4 h-4" />
+                  <span>1-Click Sync Local IndexedDB → Supabase Cloud</span>
+                </button>
+
+                {syncProgress && (
+                  <div className="rounded-xl bg-neutral-50 dark:bg-[#0F1218] p-3 text-[11px] font-mono">
+                    <div>
+                      [{syncProgress.stage}] {syncProgress.message} ({syncProgress.syncedCount}/
+                      {syncProgress.totalCount})
+                    </div>
+                    {syncProgress.error && (
+                      <div className="text-red-500 mt-1">{syncProgress.error}</div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Google Drive Sync (Apps Script Bridge) */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
+                <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                  <HardDrive className="w-4 h-4 text-[#C89B54]" />
+                  <span>Google Drive Sync (Apps Script Bridge)</span>
+                </div>
+                <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2] leading-relaxed">
+                  Dán URL Web App (<span className="font-mono">/exec</span>) và{' '}
+                  <span className="font-mono">BRIDGE_SECRET</span> triển khai từ{' '}
+                  <span className="font-mono">scripts/google_apps_script_bridge.gs</span>. Gọi qua
+                  proxy <span className="font-mono">/api/drive-sync</span>.
+                </p>
+                <input
+                  value={draft.driveBridge.bridgeUrl}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      driveBridge: { ...draft.driveBridge, bridgeUrl: e.target.value },
+                    })
+                  }
+                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                  className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                />
+                <div className="relative flex items-center">
+                  <input
+                    type={showDriveSecret ? 'text' : 'password'}
+                    value={draft.driveBridge.bridgeSecret}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        driveBridge: { ...draft.driveBridge, bridgeSecret: e.target.value },
+                      })
+                    }
+                    placeholder="BRIDGE_SECRET (Script Properties)"
+                    className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] pl-3 pr-10 font-mono text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowDriveSecret((v) => !v)}
+                    aria-label={showDriveSecret ? 'Ẩn BRIDGE_SECRET' : 'Hiện BRIDGE_SECRET'}
+                    className="absolute right-1 min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
+                  >
+                    {showDriveSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <input
+                  value={draft.driveBridge.folderId}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      driveBridge: { ...draft.driveBridge, folderId: e.target.value },
+                    })
+                  }
+                  placeholder="Root Folder ID (tùy chọn — bỏ trống để tìm toàn Drive)"
+                  className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                />
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={!isDriveBridgeConfigured(draft.driveBridge) || driveTestState.busy}
+                    onClick={async () => {
+                      setDriveTestState({ busy: true });
+                      try {
+                        const res = await pingDriveBridge(draft.driveBridge);
+                        setDriveTestState({
+                          busy: false,
+                          ok: true,
+                          message: `Ping thành công (${res.service || 'Apps Script Bridge'}) · RootFolder: ${
+                            res.hasRootFolder ? 'OK' : 'Auto-search'
+                          }. Nhấn Lưu cấu hình để ghi nhớ.`,
+                        });
+                      } catch (err) {
+                        setDriveTestState({
+                          busy: false,
+                          ok: false,
+                          message: err instanceof Error ? err.message : 'Ping thất bại.',
+                        });
+                      }
+                    }}
+                    className="flex-1 min-h-[40px] px-3 rounded-xl border border-[#C89B54]/40 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#C89B54]/20 disabled:opacity-40 cursor-pointer"
+                  >
+                    {driveTestState.busy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>Test kết nối (ping)</span>
+                  </button>
+                  {onOpenDriveBatchDrawer && (
+                    <button
+                      type="button"
+                      disabled={!isDriveBridgeConfigured(draft.driveBridge)}
+                      onClick={() => onOpenDriveBatchDrawer(draft.driveBridge)}
+                      className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#d5a962] disabled:opacity-40 cursor-pointer"
+                    >
+                      <CloudDownload className="w-3.5 h-3.5" />
+                      <span>Đồng bộ nhiều tệp</span>
+                    </button>
+                  )}
+                  {onPushBackupToDrive && (
+                    <button
+                      type="button"
+                      disabled={!isDriveBridgeConfigured(draft.driveBridge) || driveBackupBusy}
+                      onClick={async () => {
+                        setDriveBackupBusy(true);
+                        setDriveTestState({ busy: false });
+                        try {
+                          const saved = await onPushBackupToDrive(draft.driveBridge);
+                          setDriveTestState({
+                            busy: false,
+                            ok: true,
+                            message: `Đã lưu backup "${saved.name}" lên Google Drive.`,
+                          });
+                        } catch (err) {
+                          setDriveTestState({
+                            busy: false,
+                            ok: false,
+                            message:
+                              err instanceof Error ? err.message : 'Lưu backup lên Drive thất bại.',
+                          });
+                        } finally {
+                          setDriveBackupBusy(false);
+                        }
+                      }}
+                      className="flex-1 min-h-[40px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-neutral-50 dark:bg-[#0F1218] text-neutral-800 dark:text-[#E5E0D5] font-medium flex items-center justify-center gap-1.5 hover:border-[#C89B54] disabled:opacity-40 cursor-pointer"
+                    >
+                      {driveBackupBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CloudUpload className="w-3.5 h-3.5" />
+                      )}
+                      <span>Đẩy Backup lên Drive</span>
+                    </button>
+                  )}
+                </div>
+
+                {driveTestState.message && (
+                  <div
+                    className={`rounded-xl px-3 py-2 text-[11px] border ${
+                      driveTestState.ok
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300'
+                    }`}
+                  >
+                    {driveTestState.message}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4">
+                <div className="text-xs">
+                  <div className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                    Cài đặt ứng dụng PWA
+                  </div>
+                  <div className="text-neutral-500 dark:text-[#8E95A2]">
+                    Chạy toàn màn hình trên điện thoại & hỗ trợ offline IndexedDB.
+                  </div>
+                </div>
+                <PWAInstallButton />
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: RULE DOCS MANAGER + LIVE DEADLOCK UNIT TEST */}
+          {tab === 'rules' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {ruleDocs.map((doc) => (
+                    <button
+                      key={doc.doc_key}
+                      type="button"
+                      onClick={() => setSelectedDocKey(doc.doc_key)}
+                      className={`min-h-[34px] px-2.5 rounded-lg font-mono text-[11px] border cursor-pointer ${
+                        selectedDocKey === doc.doc_key
+                          ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
+                          : 'border-neutral-200 dark:border-[#232836] text-neutral-500 dark:text-[#8E95A2]'
+                      }`}
+                    >
+                      {doc.doc_key}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRuleDrivePicker((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                    showRuleDrivePicker
+                      ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
+                      : 'border-neutral-200 dark:border-[#272D3B] text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54]'
+                  }`}
+                  title="Tự chụp Backup Vault (pre_drive_rule) trước khi ghi đè tài liệu luật"
+                >
+                  <CloudDownload className="w-3.5 h-3.5" />
+                  <span>Kéo từ Drive</span>
+                </button>
+              </div>
+
+              <DriveFilePickerPanel
+                open={showRuleDrivePicker}
+                driveBridge={draft.driveBridge}
+                title={`Kéo tài liệu ${selectedDocKey.toUpperCase()} từ Google Drive`}
+                confirmHint={`Tự động chụp Backup Vault (pre_drive_rule_${selectedDocKey}) trước khi ghi đè nội dung ${selectedDocKey.toUpperCase()}.`}
+                onClose={() => setShowRuleDrivePicker(false)}
+                onSelectMarkdown={async (file) => {
+                  const target = ruleDocs.find((d) => d.doc_key === selectedDocKey);
+                  if (!target) return;
+                  const updatedDoc: RuleDocRecord = {
+                    ...target,
+                    content_md: file.markdown,
+                    updated_at: new Date().toISOString(),
+                  };
+                  setDocContentDraft(file.markdown);
+                  if (onImportRuleDocFromDrive) {
+                    await onImportRuleDocFromDrive(updatedDoc, file.name);
+                  } else {
+                    await onSaveRuleDoc(updatedDoc);
+                  }
+                  setSavedNotice(
+                    `Đã chụp Vault & kéo "${file.name}" ghi đè ${selectedDocKey.toUpperCase()}.`,
+                  );
+                  setTimeout(() => setSavedNotice(null), 2800);
+                }}
+              />
+
+              <textarea
+                rows={10}
+                value={docContentDraft}
+                onChange={(e) => setDocContentDraft(e.target.value)}
+                className="w-full rounded-2xl border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#0F1218] p-3.5 text-xs font-mono leading-relaxed text-neutral-800 dark:text-[#EAE6DD]"
+              />
+
+              {/* Live Deadlock Unit Test Feedback (Section 5.3 Step 5) */}
+              {(selectedDocKey === '00d' ||
+                selectedDocKey === '00c' ||
+                selectedDocKey.startsWith('tone_')) && (
+                <div
+                  className={`rounded-2xl border p-3 text-xs space-y-1.5 ${
+                    liveDeadlockReport.issues.length === 0
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'border-red-500/50 bg-red-500/12 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-medium">
+                    {liveDeadlockReport.issues.length === 0 ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      Live Deadlock Unit Test (00d ↔ 00c ↔ Tông 1–4):{' '}
+                      {liveDeadlockReport.issues.length === 0
+                        ? `An toàn (${liveDeadlockReport.checkedRules} luật, 0 xung đột)`
+                        : `Phát hiện ${liveDeadlockReport.issues.length} xung đột!`}
+                    </span>
+                  </div>
+                  {liveDeadlockReport.issues.map((issue) => (
+                    <div
+                      key={issue.id}
+                      className="pl-6 text-[11px] text-red-700 dark:text-red-200"
+                    >
+                      • [{issue.sourceRule} ↔ {issue.targetRule}] {issue.summary}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleSaveDoc}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Lưu {selectedDocKey}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 py-3 border-t border-neutral-200 dark:border-[#1E222E] flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[42px] px-4 rounded-xl text-xs text-neutral-500 cursor-pointer"
+          >
+            Đóng
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-5 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>Lưu Cài đặt</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

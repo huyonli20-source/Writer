@@ -1,0 +1,6 @@
+{
+  "name": "NovelForge Mobile",
+  "description": "Personal AI webnovel studio PWA with resumable 7-step generation checkpoints, Tier 0 lorebook management, and dual IndexedDB + Supabase cloud storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

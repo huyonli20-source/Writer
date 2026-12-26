@@ -1,0 +1,225 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  CloudDownload,
+  FileCode2,
+  FileText,
+  Loader2,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react';
+import {
+  isDriveBridgeConfigured,
+  listDriveFiles,
+  readDriveDocMarkdown,
+  type DriveFileItem,
+} from '../../engines/driveSyncClient';
+import type { DriveBridgeConfig } from '../../types/database';
+
+interface DriveFilePickerPanelProps {
+  open: boolean;
+  driveBridge: DriveBridgeConfig;
+  title: string;
+  confirmHint: string;
+  onSelectMarkdown: (file: { fileId: string; name: string; markdown: string }) => Promise<void>;
+  onClose: () => void;
+}
+
+function formatUpdatedAt(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString('vi-VN', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
+  open,
+  driveBridge,
+  title,
+  confirmHint,
+  onSelectMarkdown,
+  onClose,
+}) => {
+  const [files, setFiles] = useState<DriveFileItem[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [loadingList, setLoadingList] = useState(false);
+  const [loadingFileId, setLoadingFileId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const configured = isDriveBridgeConfigured(driveBridge);
+
+  const fetchFiles = useCallback(
+    async (queryText?: string) => {
+      if (!configured) {
+        setFiles([]);
+        setError('Chưa cấu hình cầu nối Google Drive trong Cài đặt → Nơi lưu dữ liệu & Đồng bộ.');
+        return;
+      }
+      setLoadingList(true);
+      setError(null);
+      try {
+        const res = await listDriveFiles(driveBridge, queryText);
+        setFiles(res.files ?? []);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Không thể tải danh sách tệp từ Drive.');
+      } finally {
+        setLoadingList(false);
+      }
+    },
+    [configured, driveBridge],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    fetchFiles();
+  }, [open, fetchFiles]);
+
+  if (!open) return null;
+
+  const handlePickFile = async (file: DriveFileItem) => {
+    if (loadingFileId) return;
+    setLoadingFileId(file.id);
+    setError(null);
+    try {
+      const doc = await readDriveDocMarkdown(driveBridge, file.id);
+      await onSelectMarkdown({
+        fileId: doc.fileId,
+        name: doc.name,
+        markdown: doc.markdown,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể đọc nội dung tệp từ Drive.');
+    } finally {
+      setLoadingFileId(null);
+    }
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    fetchFiles(searchQuery);
+  };
+
+  return (
+    <div className="rounded-2xl border border-[#C89B54]/45 bg-[#C89B54]/6 dark:bg-[#131722] p-3.5 space-y-3 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-semibold text-neutral-900 dark:text-[#F3F0E8] min-w-0">
+          <CloudDownload className="w-4 h-4 text-[#C89B54] shrink-0" />
+          <span className="truncate">{title}</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={loadingList}
+            onClick={() => fetchFiles(searchQuery)}
+            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-neutral-200 dark:border-[#272D3B] text-neutral-600 dark:text-[#A6ADB9] hover:border-[#C89B54] disabled:opacity-50 cursor-pointer"
+            title="Làm mới danh sách Drive"
+            aria-label="Làm mới danh sách Drive"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
+            aria-label="Đóng bảng chọn Drive"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">{confirmHint}</p>
+
+      {configured && (
+        <form onSubmit={handleSearchSubmit} className="flex gap-1.5">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm theo tên tệp (.md / Google Docs)..."
+              className="w-full min-h-[36px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#0D1017] pl-8 pr-3 text-xs text-neutral-900 dark:text-[#F3F0E8]"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={loadingList}
+            className="min-h-[36px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-white dark:bg-[#171B26] font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] cursor-pointer"
+          >
+            Tìm
+          </button>
+        </form>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-[11px] text-red-700 dark:text-red-300"
+        >
+          {error}
+        </div>
+      )}
+
+      {loadingList ? (
+        <div className="py-5 flex items-center justify-center gap-2 text-neutral-500 dark:text-[#8E95A2]">
+          <Loader2 className="w-4 h-4 animate-spin text-[#C89B54]" />
+          <span>Đang lấy danh sách tệp từ Google Drive...</span>
+        </div>
+      ) : files.length === 0 ? (
+        !error && (
+          <div className="py-4 text-center text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+            Không tìm thấy tài liệu Google Docs hoặc tệp văn bản nào phù hợp.
+          </div>
+        )
+      ) : (
+        <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5">
+          {files.map((file) => {
+            const isBusy = loadingFileId === file.id;
+            return (
+              <button
+                key={file.id}
+                type="button"
+                disabled={Boolean(loadingFileId)}
+                onClick={() => handlePickFile(file)}
+                className="w-full min-h-[44px] rounded-xl border border-neutral-200 dark:border-[#242A38] bg-white dark:bg-[#0E1118] hover:border-[#C89B54] px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {file.isGoogleDoc ? (
+                    <FileText className="w-4 h-4 text-sky-500 shrink-0" />
+                  ) : (
+                    <FileCode2 className="w-4 h-4 text-[#C89B54] shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-medium text-neutral-900 dark:text-[#F3F0E8] truncate">
+                      {file.name}
+                    </div>
+                    <div className="text-[10px] font-mono text-neutral-500 dark:text-[#8E95A2]">
+                      {file.isGoogleDoc ? 'Tài liệu Google Docs' : 'Tệp văn bản (.md/.txt)'} ·{' '}
+                      {formatUpdatedAt(file.updatedAt)}
+                    </div>
+                  </div>
+                </div>
+                {isBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#C89B54] shrink-0" />
+                ) : (
+                  <span className="text-[10px] font-semibold text-[#9A6B26] dark:text-[#E2B467] shrink-0">
+                    Kéo về
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

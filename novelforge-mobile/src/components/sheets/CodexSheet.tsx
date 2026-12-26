@@ -1,0 +1,908 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArchiveRestore,
+  CloudUpload,
+  EyeOff,
+  History,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Save,
+  Shield,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  BackupSnapshotRecord,
+  CodexCategory,
+  CodexEntry,
+  CodexHistoryRecord,
+  KnowledgeMatrixEntry,
+  RpgStateRecord,
+} from '../../types/database';
+import { createUuid } from '../../utils/uuid';
+
+interface CodexSheetProps {
+  projectId: string;
+  currentChapterNum: number;
+  codexEntries: CodexEntry[];
+  knowledgeMatrix: KnowledgeMatrixEntry[];
+  rpgState: RpgStateRecord | null;
+  codexHistory: CodexHistoryRecord[];
+  backupSnapshots: BackupSnapshotRecord[];
+  initialSubTab?: 'active' | 'rpg' | 'archive' | 'vault';
+  onSaveCodexEntry: (entry: CodexEntry) => Promise<void>;
+  onSaveKnowledgeEntry: (entry: KnowledgeMatrixEntry) => Promise<void>;
+  onSaveRpgState: (state: RpgStateRecord) => Promise<void>;
+  onCreateManualBackup: () => Promise<void>;
+  onRestoreBackup: (snapshot: BackupSnapshotRecord) => Promise<void>;
+  onPushBackupToDrive?: () => Promise<{ name: string; url?: string }>;
+}
+
+const CATEGORIES: Array<{ value: CodexCategory; label: string }> = [
+  { value: 'character', label: 'Nhân vật' },
+  { value: 'location', label: 'Địa điểm' },
+  { value: 'item', label: 'Vật phẩm' },
+  { value: 'mechanic_law', label: 'Quy luật' },
+  { value: 'foreshadowing', label: 'Phục bút' },
+  { value: 'faction', label: 'Thế lực' },
+];
+
+export const CodexSheet: React.FC<CodexSheetProps> = ({
+  projectId,
+  currentChapterNum,
+  codexEntries,
+  knowledgeMatrix,
+  rpgState,
+  codexHistory,
+  backupSnapshots,
+  initialSubTab = 'active',
+  onSaveCodexEntry,
+  onSaveKnowledgeEntry,
+  onSaveRpgState,
+  onCreateManualBackup,
+  onRestoreBackup,
+  onPushBackupToDrive,
+}) => {
+  const [subTab, setSubTab] = useState<'active' | 'rpg' | 'archive' | 'vault'>(initialSubTab);
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [editingEntry, setEditingEntry] = useState<CodexEntry | null>(null);
+  const [showAddKnowledge, setShowAddKnowledge] = useState(false);
+  const [newSecretCode, setNewSecretCode] = useState('');
+  const [newFactSummary, setNewFactSummary] = useState('');
+  const [newUnknownTo, setNewUnknownTo] = useState('CHAR_RYAN');
+  const [driveBackupBusy, setDriveBackupBusy] = useState(false);
+  const [driveBackupMsg, setDriveBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Local editable RPG state draft synced from prop
+  const [rpgDraft, setRpgDraft] = useState<RpgStateRecord | null>(rpgState);
+  const [rpgSavedToast, setRpgSavedToast] = useState(false);
+
+  React.useEffect(() => {
+    setRpgDraft(rpgState);
+  }, [rpgState]);
+
+  const activeEntries = useMemo(
+    () =>
+      codexEntries.filter(
+        (e) =>
+          e.status !== 'archived' &&
+          (categoryFilter === 'all' || e.category === categoryFilter),
+      ),
+    [codexEntries, categoryFilter],
+  );
+
+  const archivedEntries = useMemo(
+    () => codexEntries.filter((e) => e.status === 'archived'),
+    [codexEntries],
+  );
+
+  const handleCreateCodex = () => {
+    setEditingEntry({
+      id: createUuid(),
+      project_id: projectId,
+      code: `ENT_${Date.now().toString().slice(-4)}`,
+      category: 'character',
+      name: '',
+      aliases: [],
+      status: 'active',
+      one_line_index: '',
+      public_layer: '',
+      secret_layer: '',
+      voice_speech: '',
+      current_state: '',
+      metadata: {},
+      updated_at: new Date().toISOString(),
+    });
+  };
+
+  const handleSaveEntryForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEntry || !editingEntry.name.trim()) return;
+    await onSaveCodexEntry({
+      ...editingEntry,
+      updated_at: new Date().toISOString(),
+    });
+    setEditingEntry(null);
+  };
+
+  const handleAddKnowledge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSecretCode.trim() || !newFactSummary.trim()) return;
+    await onSaveKnowledgeEntry({
+      id: createUuid(),
+      project_id: projectId,
+      secret_code: newSecretCode.trim(),
+      fact_summary: newFactSummary.trim(),
+      known_by: [],
+      unknown_to: newUnknownTo
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      hard_guardrail: true,
+      updated_at: new Date().toISOString(),
+    });
+    setNewSecretCode('');
+    setNewFactSummary('');
+    setShowAddKnowledge(false);
+  };
+
+  const handleUpdateRpgCapBonus = (bonusPct: number) => {
+    if (!rpgDraft) return;
+    const clamped = Math.max(0, Math.min(200, bonusPct));
+    const currentCap = Math.round(40 * (1 + clamped / 100));
+    setRpgDraft({
+      ...rpgDraft,
+      stat_caps: { cap_bonus_pct: clamped, current_cap: currentCap },
+    });
+  };
+
+  const handleSaveRpg = async () => {
+    if (!rpgDraft) return;
+    await onSaveRpgState({
+      ...rpgDraft,
+      chapter_num: currentChapterNum,
+    });
+    setRpgSavedToast(true);
+    setTimeout(() => setRpgSavedToast(false), 1800);
+  };
+
+  const categoryLabelMap: Record<CodexCategory, string> = {
+    character: 'Nhân vật',
+    location: 'Địa điểm',
+    item: 'Vật phẩm',
+    mechanic_law: 'Quy luật',
+    foreshadowing: 'Phục bút',
+    faction: 'Thế lực',
+  };
+
+  const statusLabelMap: Record<CodexEntry['status'], string> = {
+    active: 'Đang dùng (01.)',
+    dormant: 'Tạm khuất',
+    archived: 'Lưu trữ (02.)',
+  };
+
+  const statLabelMap: Record<'str' | 'con' | 'agi' | 'spi', string> = {
+    str: 'Lực Lượng',
+    con: 'Thể Chất',
+    agi: 'Nhanh Nhẹn',
+    spi: 'Tinh Thần',
+  };
+
+  const changeTypeLabelMap: Record<string, string> = {
+    created: 'Tạo mới',
+    updated: 'Cập nhật',
+    archived: 'Đưa vào lưu trữ',
+    restored: 'Khôi phục',
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 4 Sub-tabs */}
+      <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-neutral-100 dark:bg-[#141720] border border-neutral-200 dark:border-[#242934]">
+        {(
+          [
+            { id: 'active', label: '01. Đang dùng' },
+            { id: 'rpg', label: 'Chỉ số & Đồ' },
+            { id: 'archive', label: '02. Lưu trữ' },
+            { id: 'vault', label: 'Kho sao lưu' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setSubTab(tab.id)}
+            className={`min-h-[40px] rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+              subTab === tab.id
+                ? 'bg-white dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-sm'
+                : 'text-neutral-500 dark:text-[#8E95A2]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: 01. ACTIVE CODEX + KNOWLEDGE MATRIX */}
+      {subTab === 'active' && (
+        <div className="space-y-5">
+          {/* Category Filter + New Entry */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              aria-label="Lọc phân loại hồ sơ truyện"
+              className="min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#12151D] px-3 text-xs text-neutral-800 dark:text-[#EAE6DD]"
+            >
+              <option value="all">Tất cả ({codexEntries.filter((e) => e.status !== 'archived').length})</option>
+              {CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleCreateCodex}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#D4A359] text-xs font-medium hover:bg-[#C89B54]/25 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm hồ sơ</span>
+            </button>
+          </div>
+
+          {/* Inline Editor Form */}
+          {editingEntry && (
+            <form
+              onSubmit={handleSaveEntryForm}
+              className="rounded-2xl border border-[#C89B54]/60 bg-white dark:bg-[#141720] p-4 space-y-3"
+            >
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  value={editingEntry.code}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, code: e.target.value })}
+                  placeholder="Mã (vd: CHAR_RYAN)"
+                  className="min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs font-mono"
+                />
+                <select
+                  value={editingEntry.category}
+                  onChange={(e) =>
+                    setEditingEntry({ ...editingEntry, category: e.target.value as CodexCategory })
+                  }
+                  className="min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5 text-xs"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={editingEntry.status}
+                  onChange={(e) =>
+                    setEditingEntry({
+                      ...editingEntry,
+                      status: e.target.value as CodexEntry['status'],
+                    })
+                  }
+                  className="min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5 text-xs"
+                >
+                  <option value="active">Đang dùng (01.)</option>
+                  <option value="dormant">Tạm khuất</option>
+                  <option value="archived">Lưu trữ (02.)</option>
+                </select>
+              </div>
+              <input
+                value={editingEntry.name}
+                onChange={(e) => setEditingEntry({ ...editingEntry, name: e.target.value })}
+                placeholder="Tên nhân vật / địa điểm / phục bút"
+                className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs"
+              />
+              <input
+                value={editingEntry.one_line_index}
+                onChange={(e) =>
+                  setEditingEntry({ ...editingEntry, one_line_index: e.target.value })
+                }
+                placeholder="Tóm tắt 1 dòng (<15 từ gửi cho Bước 1 Lập dàn ý)"
+                className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs"
+              />
+              <textarea
+                rows={2}
+                value={editingEntry.current_state}
+                onChange={(e) =>
+                  setEditingEntry({ ...editingEntry, current_state: e.target.value })
+                }
+                placeholder="Trạng thái hiện tại (1–2 câu ở mốc chương đang viết)"
+                className="w-full rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] p-2.5 text-xs"
+              />
+              <textarea
+                rows={2}
+                value={editingEntry.public_layer}
+                onChange={(e) => setEditingEntry({ ...editingEntry, public_layer: e.target.value })}
+                placeholder="Vỏ bọc bên ngoài (thông tin công khai người khác nhìn thấy)"
+                className="w-full rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] p-2.5 text-xs"
+              />
+              <textarea
+                rows={2}
+                value={editingEntry.secret_layer}
+                onChange={(e) => setEditingEntry({ ...editingEntry, secret_layer: e.target.value })}
+                placeholder="Bí mật ẩn (chỉ mở cho góc nhìn đã biết theo Ma trận nhận thức)"
+                className="w-full rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] p-2.5 text-xs"
+              />
+              <input
+                value={editingEntry.voice_speech}
+                onChange={(e) => setEditingEntry({ ...editingEntry, voice_speech: e.target.value })}
+                placeholder="Khẩu khí / xưng hô / phản ứng đặc trưng"
+                className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingEntry(null)}
+                  className="min-h-[40px] px-3.5 rounded-xl text-xs text-neutral-500 cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Lưu hồ sơ</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Active Entries List */}
+          <div className="space-y-2.5">
+            {activeEntries.map((entry) => (
+              <div
+                key={entry.id}
+                className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                      <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                        {entry.code}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{categoryLabelMap[entry.category] ?? entry.category}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{statusLabelMap[entry.status] ?? entry.status}</span>
+                    </div>
+                    <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                      {entry.name}
+                    </h4>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setEditingEntry(entry)}
+                      className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-600 dark:text-[#B4BAC5] cursor-pointer"
+                    >
+                      Sửa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSaveCodexEntry({
+                          ...entry,
+                          status: 'archived',
+                          updated_at: new Date().toISOString(),
+                        })
+                      }
+                      className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-500 hover:text-red-500 cursor-pointer"
+                    >
+                      Lưu trữ
+                    </button>
+                  </div>
+                </div>
+                <p className="text-xs font-medium text-neutral-700 dark:text-[#D5D0C5]">
+                  {entry.one_line_index}
+                </p>
+                {entry.public_layer && (
+                  <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
+                    <span className="text-neutral-400 dark:text-[#7E8594]">Vỏ bọc: </span>
+                    {entry.public_layer}
+                  </p>
+                )}
+                {entry.current_state && (
+                  <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
+                    <span className="text-neutral-400 dark:text-[#7E8594]">Hiện tại: </span>
+                    {entry.current_state}
+                  </p>
+                )}
+                {entry.secret_layer && (
+                  <p className="text-xs text-amber-800/90 dark:text-[#D4A359]/90 flex items-start gap-1.5">
+                    <EyeOff className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                    <span>
+                      <strong className="font-medium">Bí mật ẩn:</strong> {entry.secret_layer}
+                    </span>
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Ma trận nhận thức Section */}
+          <section className="pt-3 border-t border-neutral-200 dark:border-[#232836] space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Shield className="w-4 h-4 text-[#C89B54]" />
+                <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                  Ma trận nhận thức (Ai biết / Chưa biết)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddKnowledge((v) => !v)}
+                className="text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] hover:underline cursor-pointer"
+              >
+                {showAddKnowledge ? 'Đóng' : '+ Thêm bí mật'}
+              </button>
+            </div>
+
+            {showAddKnowledge && (
+              <form
+                onSubmit={handleAddKnowledge}
+                className="rounded-2xl border border-[#C89B54]/50 bg-white dark:bg-[#141720] p-3.5 space-y-2.5"
+              >
+                <input
+                  value={newSecretCode}
+                  onChange={(e) => setNewSecretCode(e.target.value)}
+                  placeholder="Mã bí mật (vd: F-007 hoặc CHAR_LILITH)"
+                  className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs font-mono"
+                />
+                <textarea
+                  rows={2}
+                  value={newFactSummary}
+                  onChange={(e) => setNewFactSummary(e.target.value)}
+                  placeholder="Tóm tắt sự thật cần kiểm soát ranh giới Ai biết / Chưa biết"
+                  className="w-full rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] p-2.5 text-xs"
+                />
+                <input
+                  value={newUnknownTo}
+                  onChange={(e) => setNewUnknownTo(e.target.value)}
+                  placeholder="Nhân vật chưa biết (cách nhau dấu phẩy, vd: CHAR_JULIA, CHAR_MIA)"
+                  className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs font-mono"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="min-h-[38px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+                  >
+                    Lưu rào chắn
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-2">
+              {knowledgeMatrix.map((km) => (
+                <div
+                  key={km.id}
+                  className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                      {km.secret_code}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSaveKnowledgeEntry({
+                          ...km,
+                          hard_guardrail: !km.hard_guardrail,
+                          updated_at: new Date().toISOString(),
+                        })
+                      }
+                      className={`text-[11px] font-medium cursor-pointer ${
+                        km.hard_guardrail
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-neutral-400 dark:text-[#7E8594]'
+                      }`}
+                    >
+                      {km.hard_guardrail ? 'KHÓA CỨNG BẬT' : 'Ghi chú nhắc nhẹ'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-neutral-700 dark:text-[#D5D0C5]">{km.fact_summary}</p>
+                  <div className="text-[11px] text-neutral-500 dark:text-[#8E95A2] space-y-0.5 pt-1">
+                    <div>
+                      Đã biết:{' '}
+                      {km.known_by.length > 0
+                        ? km.known_by
+                            .map((k) => `${k.entity_code} (từ Ch.${k.since_chapter})`)
+                            .join(', ')
+                        : 'Chưa ai biết'}
+                    </div>
+                    <div className="text-amber-700 dark:text-[#D4A359]">
+                      [CHƯA BIẾT / CẤM LỘ]: {km.unknown_to.join(', ') || '—'}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: CHỈ SỐ & KHO ĐỒ (CHAR_RYAN) */}
+      {subTab === 'rpg' && rpgDraft && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-mono text-[#9A6B26] dark:text-[#D4A359]">
+                  {rpgDraft.entity_code} · Mốc Chương {rpgDraft.chapter_num}
+                </div>
+                <h3 className="font-display text-base font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                  {rpgDraft.realm}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={handleSaveRpg}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{rpgSavedToast ? 'Đã lưu' : 'Lưu chỉ số'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1 text-xs">
+                <span className="text-neutral-500 dark:text-[#8E95A2]">Chức nghiệp &amp; Cảnh giới</span>
+                <input
+                  value={rpgDraft.realm}
+                  onChange={(e) => setRpgDraft({ ...rpgDraft, realm: e.target.value })}
+                  className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="text-neutral-500 dark:text-[#8E95A2]">Tuổi</span>
+                <input
+                  type="number"
+                  value={rpgDraft.age}
+                  onChange={(e) => setRpgDraft({ ...rpgDraft, age: Number(e.target.value) || 0 })}
+                  className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs font-mono tabular-nums"
+                />
+              </label>
+            </div>
+
+            {/* 4 Core Stats + Code-Calculated Cap */}
+            <div className="space-y-2 pt-2 border-t border-neutral-100 dark:border-[#1E222E]">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-neutral-700 dark:text-[#D5D0C5]">
+                  4 Thuộc tính chính (Trần hiện tại: {rpgDraft.stat_caps.current_cap})
+                </span>
+                <div className="flex items-center gap-2 font-mono tabular-nums text-[11px] text-neutral-500">
+                  <span>Vượt trần %</span>
+                  <input
+                    type="number"
+                    value={rpgDraft.stat_caps.cap_bonus_pct}
+                    onChange={(e) => handleUpdateRpgCapBonus(Number(e.target.value) || 0)}
+                    className="w-16 min-h-[32px] rounded-lg border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2 text-right"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {(['str', 'con', 'agi', 'spi'] as const).map((statKey) => {
+                  const val = rpgDraft.stats[statKey];
+                  const dec = rpgDraft.stats.hidden_decimals?.[statKey] ?? 0;
+                  return (
+                    <label
+                      key={statKey}
+                      className="rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] p-2 text-center space-y-1"
+                    >
+                      <span className="block text-[10px] font-medium text-neutral-500">
+                        {statLabelMap[statKey]}
+                      </span>
+                      <input
+                        type="number"
+                        value={val}
+                        onChange={(e) =>
+                          setRpgDraft({
+                            ...rpgDraft,
+                            stats: {
+                              ...rpgDraft.stats,
+                              [statKey]: Number(e.target.value) || 0,
+                            },
+                          })
+                        }
+                        className="w-full text-center bg-transparent font-mono tabular-nums text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8] focus:outline-none"
+                      />
+                      <span className="block font-mono text-[10px] text-neutral-400">
+                         lẻ +{Math.round(dec * 100)}%
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Lilith Mốc 0..6 Stepper */}
+            <div className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#C89B54]" />
+                <span className="text-xs font-medium text-neutral-800 dark:text-[#EAE6DD]">
+                  Mốc tiến hóa AI Lilith (0–6)
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                {[0, 1, 2, 3, 4, 5, 6].map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => setRpgDraft({ ...rpgDraft, lilith_tier: tier })}
+                    className={`w-8 h-8 rounded-lg font-mono text-xs font-semibold transition-colors cursor-pointer ${
+                      rpgDraft.lilith_tier === tier
+                        ? 'bg-[#C89B54] text-[#0E1014]'
+                        : 'bg-neutral-100 dark:bg-[#191D26] text-neutral-500 dark:text-[#8E95A2]'
+                    }`}
+                  >
+                    {tier}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Skills */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-2.5">
+            <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+              Kỹ năng, Công pháp &amp; Sở trường
+            </h4>
+            <div className="space-y-2">
+              {rpgDraft.skills.map((sk, idx) => (
+                <div key={idx} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-neutral-800 dark:text-[#EAE6DD]">
+                      • {sk.name}
+                    </span>
+                    <span className="font-mono tabular-nums text-[11px] text-[#9A6B26] dark:text-[#D4A359]">
+                      {sk.max ? `cấp ${sk.level} [max]` : `cấp ${sk.level} (${sk.progress}/100)`}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-neutral-100 dark:bg-[#1B202C] overflow-hidden">
+                    <div
+                      className="h-full bg-[#C89B54]"
+                      style={{ width: `${Math.min(100, Math.max(0, sk.progress))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            {(rpgDraft.techniques.length > 0 || rpgDraft.traits.length > 0) && (
+              <div className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] text-xs text-neutral-600 dark:text-[#A6ADB9] space-y-1">
+                <div>Công pháp: {rpgDraft.techniques.join(', ') || '—'}</div>
+                <div>Đặc tính &amp; Sở trường: {rpgDraft.traits.join(' · ') || '—'}</div>
+              </div>
+            )}
+          </div>
+
+          {/* Currency & Inventory */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-3">
+            <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+              Tiền tệ &amp; Kho đồ hiện có
+            </h4>
+            <div className="grid grid-cols-4 gap-2 text-center">
+              {(
+                [
+                  { k: 'gold', label: 'Kim tệ' },
+                  { k: 'silver', label: 'Ngân tệ' },
+                  { k: 'copper', label: 'Đồng tệ' },
+                  { k: 'contribution', label: 'Cống hiến' },
+                ] as const
+              ).map((c) => (
+                <label
+                  key={c.k}
+                  className="rounded-xl bg-neutral-50 dark:bg-[#0F1218] border border-neutral-200 dark:border-[#262B38] p-2 space-y-1"
+                >
+                  <span className="block text-[10px] text-neutral-500">{c.label}</span>
+                  <input
+                    type="number"
+                    value={rpgDraft.currency[c.k]}
+                    onChange={(e) =>
+                      setRpgDraft({
+                        ...rpgDraft,
+                        currency: {
+                          ...rpgDraft.currency,
+                          [c.k]: Number(e.target.value) || 0,
+                        },
+                      })
+                    }
+                    className="w-full text-center bg-transparent font-mono tabular-nums text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8] focus:outline-none"
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="space-y-1.5 pt-1">
+              {rpgDraft.inventory.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between text-xs py-1.5 border-b last:border-b-0 border-neutral-100 dark:border-[#1E222E]"
+                >
+                  <span className="text-neutral-800 dark:text-[#EAE6DD]">{item.name}</span>
+                  <span className="text-[11px] text-neutral-500 dark:text-[#8E95A2] shrink-0 ml-2">
+                    {item.qty} · {item.location === 'dorm' ? 'Tại tiểu viện' : 'Mang theo'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: 02. LƯU TRỮ + LỊCH SỬ BIẾN ĐỘNG */}
+      {subTab === 'archive' && (
+        <div className="space-y-5">
+          <section className="space-y-2.5">
+            <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+              02. Hồ sơ đã lưu trữ ({archivedEntries.length})
+            </h3>
+            {archivedEntries.length === 0 ? (
+              <p className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+                Chưa có hồ sơ nào trong kho Lưu trữ (02.).
+              </p>
+            ) : (
+              archivedEntries.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-3.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-[11px] text-neutral-500">{entry.code}</div>
+                    <div className="text-sm font-medium text-neutral-900 dark:text-[#F3F0E8] truncate">
+                      {entry.name}
+                    </div>
+                    <div className="text-xs text-neutral-500 truncate">{entry.one_line_index}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSaveCodexEntry({
+                        ...entry,
+                        status: 'active',
+                        updated_at: new Date().toISOString(),
+                      })
+                    }
+                    className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] cursor-pointer shrink-0"
+                  >
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                    <span>Đưa lại vào 01.</span>
+                  </button>
+                </div>
+              ))
+            )}
+          </section>
+
+          <section className="space-y-2.5 pt-3 border-t border-neutral-200 dark:border-[#232836]">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-[#C89B54]" />
+              <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                Lịch sử biến động Hồ sơ truyện ({codexHistory.length})
+              </h3>
+            </div>
+            <div className="space-y-2">
+              {codexHistory.map((h) => (
+                <div
+                  key={h.id}
+                  className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-3 text-xs space-y-1"
+                >
+                  <div className="flex items-center justify-between text-[11px] text-neutral-500">
+                    <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                      Ch.{h.chapter_num} · {h.entity_code}
+                    </span>
+                    <span>{changeTypeLabelMap[h.change_type] ?? h.change_type}</span>
+                  </div>
+                  {h.after_snapshot && (
+                    <div className="text-neutral-700 dark:text-[#D5D0C5]">
+                      {String(h.after_snapshot.current_state ?? JSON.stringify(h.after_snapshot))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 4: KHO SAO LƯU */}
+      {subTab === 'vault' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+              Tự động chụp bản sao lưu toàn bộ Hồ sơ truyện, Ma trận nhận thức, Chỉ số &amp; Kho đồ và Đại cương trước mọi thao tác ghi đè.
+            </p>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onPushBackupToDrive && (
+                <button
+                  type="button"
+                  disabled={driveBackupBusy}
+                  onClick={async () => {
+                    setDriveBackupBusy(true);
+                    setDriveBackupMsg(null);
+                    try {
+                      const saved = await onPushBackupToDrive();
+                      setDriveBackupMsg({
+                        ok: true,
+                        text: `Đã đẩy bản sao lưu "${saved.name}" lên Google Drive.`,
+                      });
+                    } catch (err) {
+                      setDriveBackupMsg({
+                        ok: false,
+                        text: err instanceof Error ? err.message : 'Đẩy bản sao lưu lên Drive thất bại.',
+                      });
+                    } finally {
+                      setDriveBackupBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-[#C89B54]/45 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-xs font-medium hover:bg-[#C89B54]/20 disabled:opacity-50 cursor-pointer"
+                >
+                  {driveBackupBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5" />
+                  )}
+                  <span>Đẩy Drive</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onCreateManualBackup}
+                className="min-h-[38px] px-3 rounded-xl bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#D4A359] text-xs font-medium shrink-0 cursor-pointer"
+              >
+                + Chụp bản lưu
+              </button>
+            </div>
+          </div>
+
+          {driveBackupMsg && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-[11px] ${
+                driveBackupMsg.ok
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300'
+              }`}
+            >
+              {driveBackupMsg.text}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            {backupSnapshots.map((snap) => (
+              <div
+                key={snap.id}
+                className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-mono text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
+                    {snap.trigger_reason}
+                  </div>
+                  <div className="text-[11px] text-neutral-500 dark:text-[#8E95A2] tabular-nums">
+                    {snap.chapter_num ? `Ch.${snap.chapter_num} · ` : ''}
+                    {snap.payload.codex_entries.length} hồ sơ ·{' '}
+                    {snap.payload.knowledge_matrix.length} bí mật ·{' '}
+                    {snap.payload.rpg_state.length} bảng chỉ số
+                  </div>
+                  <div className="text-[10px] text-neutral-400">
+                    {new Date(snap.created_at).toLocaleString('vi-VN')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onRestoreBackup(snap)}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] hover:border-[#C89B54] cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Khôi phục</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,871 @@
+import type {
+  ArcOutlineRecord,
+  ChapterRecord,
+  CodexEntry,
+  KnowledgeMatrixEntry,
+  ProjectRecord,
+  RpgStateRecord,
+  RuleDocKey,
+  RuleDocRecord,
+  ToneKey,
+} from '../types/database';
+import type {
+  CompiledPromptLayers,
+  FogOfWarEntityResult,
+  FogOfWarReport,
+  OutlineSpec,
+  PipelineCacheGroup,
+  PipelineRunMode,
+  PipelineStepKey,
+} from '../types/pipeline';
+import { runTier1Lint } from './tier1Linter';
+
+export interface CompileContextInput {
+  project: ProjectRecord;
+  ruleDocs: RuleDocRecord[];
+  codexEntries: CodexEntry[];
+  knowledgeMatrix: KnowledgeMatrixEntry[];
+  rpgState: RpgStateRecord | null;
+  activeArc: ArcOutlineRecord | null;
+  chapter: ChapterRecord;
+  allChapters: ChapterRecord[];
+  stepKey: PipelineStepKey;
+  fogOfWarEnabled: boolean;
+  priorStepOutputs?: Partial<Record<PipelineStepKey, string>>;
+  outlineSpec?: OutlineSpec | null;
+  aliasDetectedCodes?: string[];
+  sceneDrafts?: Record<number, string>;
+  selectedCodexCodes?: string[];
+  mode?: PipelineRunMode;
+  sceneNo?: number;
+}
+
+function estimateTokens(text: string): number {
+  if (!text) return 0;
+  return Math.ceil(text.length / 3.8);
+}
+
+function hashPrefix(group: PipelineCacheGroup, prefixText: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < prefixText.length; i += 1) {
+    hash ^= prefixText.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `nf_grp${group}_${(hash >>> 0).toString(16)}`;
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+/**
+ * Pure-JS synchronous SHA-256 returning the first 8 hex characters.
+ * Works identically across browser, Cloudflare Workers, and Node without async overhead.
+ */
+export function sha256Hex8(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(bytes);
+  buf[bytes.length] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+
+  const w = new Uint32Array(64);
+  const rotr = (x: number, n: number) => ((x >>> n) | (x << (32 - n))) >>> 0;
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
+      const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+
+    for (let i = 0; i < 64; i += 1) {
+      const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+      const ch = ((e & f) ^ (~e & g)) >>> 0;
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const temp2 = (S0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  return h0.toString(16).padStart(8, '0');
+}
+
+const VOLATILE_PROGRESS_LINE_RX =
+  /^\s*(?:[-*•>]\s*)?(?:tiến độ|progress|đang viết|current chapter|chương hiện tại|trạng thái hiện tại)\s*[:\-]/i;
+const VOLATILE_INLINE_STATUS_RX =
+  /\\?\[(?:ĐÃ XONG|ĐANG CHẠY|CHƯA VIẾT|DONE|IN PROGRESS|PENDING)[^\]\n]*\\?\]/gi;
+const VOLATILE_HEADER_PROGRESS_RX =
+  /(?:—\s*)?đã xong\s+Ch\.\d+[^—)\n]*(?:,\s*kế tiếp\s+Ch\.\d+\+?)?\s*(?:—\s*)?/gi;
+
+/**
+ * Splits a Sub-Arc Markdown document into immutable 03_STATIC (Layer 1 Cache Hit)
+ * and mutable 03_PROGRESS (Layer 3 dynamic tail) so chapter lock-ins never bust Group A prefix cache.
+ */
+export function splitArcStaticAndProgress(
+  activeArc: ArcOutlineRecord | null,
+  chapter?: Pick<ChapterRecord, 'chapter_num' | 'title' | 'status'> | null,
+): { staticMd: string; progressLines: string[] } {
+  if (!activeArc) {
+    return {
+      staticMd: '',
+      progressLines: chapter
+        ? [`Đang viết: Ch.${chapter.chapter_num}${chapter.title ? ` (${chapter.title})` : ''} · ${chapter.status}`]
+        : [],
+    };
+  }
+
+  const extractedProgress: string[] = [];
+  const staticLines: string[] = [];
+
+  for (const rawLine of activeArc.raw_md.split(/\r?\n/)) {
+    let line = rawLine;
+    if (VOLATILE_PROGRESS_LINE_RX.test(line)) {
+      const cleaned = line.trim();
+      if (cleaned) extractedProgress.push(cleaned);
+      continue;
+    }
+
+    if (VOLATILE_HEADER_PROGRESS_RX.test(line)) {
+      VOLATILE_HEADER_PROGRESS_RX.lastIndex = 0;
+      const headerHits = line.match(VOLATILE_HEADER_PROGRESS_RX) ?? [];
+      for (const hit of headerHits) {
+        const cleanHit = hit.replace(/^[—\s]+|[—\s]+$/g, '').trim();
+        if (cleanHit) extractedProgress.push(`Tiến độ chặng: ${cleanHit}`);
+      }
+      line = line.replace(VOLATILE_HEADER_PROGRESS_RX, ' — ').replace(/\(\s*—\s*/g, '(');
+    }
+
+    if (VOLATILE_INLINE_STATUS_RX.test(line)) {
+      VOLATILE_INLINE_STATUS_RX.lastIndex = 0;
+      const matches = line.match(VOLATILE_INLINE_STATUS_RX) ?? [];
+      const rowLabel = line
+        .replace(/^\|/, '')
+        .split('|')[0]
+        ?.replace(VOLATILE_INLINE_STATUS_RX, '')
+        ?.replace(/[*\\]/g, '')
+        ?.trim();
+      if (matches.length > 0) {
+        const cleanTags = matches.map((m) => m.replace(/\\/g, '')).join(' ');
+        extractedProgress.push(rowLabel ? `${rowLabel}: ${cleanTags}` : cleanTags);
+      }
+      staticLines.push(line.replace(VOLATILE_INLINE_STATUS_RX, '').replace(/[ \t]{2,}/g, ' '));
+    } else {
+      staticLines.push(line);
+    }
+  }
+
+  const staticMd = staticLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  const trimmedProgress = extractedProgress.slice(0, 10);
+  if (chapter) {
+    trimmedProgress.push(
+      `Mốc chương hiện tại: Ch.${chapter.chapter_num}${chapter.title ? ` (${chapter.title})` : ''} · status=${chapter.status}`,
+    );
+  }
+
+  return {
+    staticMd,
+    progressLines: trimmedProgress,
+  };
+}
+
+function findDoc(ruleDocs: RuleDocRecord[], key: RuleDocKey): RuleDocRecord | undefined {
+  return ruleDocs.find((d) => d.doc_key === key);
+}
+
+function getDocText(ruleDocs: RuleDocRecord[], key: RuleDocKey): string {
+  const doc = findDoc(ruleDocs, key);
+  if (!doc) return '';
+  return `[${doc.doc_key.toUpperCase()} · ${doc.title}]\n${doc.content_md.trim()}`;
+}
+
+function buildSemanticOnly00dSubset(ruleDocs: RuleDocRecord[]): string {
+  const doc00d = findDoc(ruleDocs, '00d');
+  if (!doc00d) return '';
+  const semanticItems = (doc00d.structured_json ?? []).filter(
+    (item) =>
+      item.severity === 'style' ||
+      /sáo|ngữ nghĩa|cảm xúc|tâm lý|kể lể/i.test(`${item.note} ${item.label}`),
+  );
+  const lines = [
+    `[00D · SEMANTIC-ONLY SUBSET (${doc00d.title})]`,
+    doc00d.content_md.trim(),
+  ];
+  if (semanticItems.length > 0) {
+    lines.push(
+      '\nQuy tắc ngữ nghĩa trọng tâm (không lặp lại lỗi regex Tier-1):',
+      ...semanticItems.map((i) => `- [${i.code}] ${i.label}: ${i.note}`),
+    );
+  }
+  return lines.join('\n');
+}
+
+export function runFogOfWarPreProcessor(params: {
+  povCode: string;
+  presentEntities: string[];
+  codexEntries: CodexEntry[];
+  knowledgeMatrix: KnowledgeMatrixEntry[];
+  chapterNum: number;
+  fogOfWarEnabled: boolean;
+}): FogOfWarReport {
+  const {
+    povCode,
+    presentEntities,
+    codexEntries,
+    knowledgeMatrix,
+    chapterNum,
+    fogOfWarEnabled,
+  } = params;
+
+  const entityBlocks: FogOfWarEntityResult[] = [];
+  const knownTagged: FogOfWarReport['knownTagged'] = [];
+  const strippedSecrets: FogOfWarReport['strippedSecrets'] = [];
+  const hardGuardrails: string[] = [];
+  const raoChanSet = new Set<string>();
+
+  const codexByCode = new Map(codexEntries.map((c) => [c.code, c]));
+
+  for (const code of presentEntities) {
+    const entry = codexByCode.get(code);
+    if (!entry || entry.status === 'archived') continue;
+
+    const relatedSecrets = knowledgeMatrix.filter((km) => {
+      if (km.secret_code === entry.code) return true;
+      const metaStr = JSON.stringify(entry.metadata ?? {});
+      if (metaStr.includes(km.secret_code)) return true;
+      return entry.secret_layer.includes(km.secret_code);
+    });
+
+    let secretIncluded = false;
+    let secretLayerText: string | null = null;
+    let knownTag: string | null = null;
+    const strippedSecretCodes: string[] = [];
+
+    if (!fogOfWarEnabled) {
+      if (entry.secret_layer) {
+        secretIncluded = true;
+        secretLayerText = entry.secret_layer;
+      }
+    } else if (relatedSecrets.length > 0) {
+      let blockedByUnknown = false;
+      let matchingKnown: { secretCode: string; sinceChapter: number } | null = null;
+
+      for (const km of relatedSecrets) {
+        const isUnknown = km.unknown_to.includes(povCode);
+        const knownEntry = km.known_by.find(
+          (k) => k.entity_code === povCode && k.since_chapter <= chapterNum,
+        );
+
+        if (isUnknown) {
+          blockedByUnknown = true;
+          strippedSecretCodes.push(km.secret_code);
+          strippedSecrets.push({
+            entityCode: entry.code,
+            secretCode: km.secret_code,
+            factSummary: km.fact_summary,
+          });
+          raoChanSet.add(`CẤM LỘ / POV CHƯA BIẾT: [${km.fact_summary}]`);
+        } else if (knownEntry) {
+          matchingKnown = {
+            secretCode: km.secret_code,
+            sinceChapter: knownEntry.since_chapter,
+          };
+          knownTagged.push({
+            entityCode: entry.code,
+            secretCode: km.secret_code,
+            sinceChapter: knownEntry.since_chapter,
+          });
+        }
+      }
+
+      if (!blockedByUnknown && matchingKnown && entry.secret_layer) {
+        secretIncluded = true;
+        knownTag = `(ĐÃ BIẾT từ Ch.${matchingKnown.sinceChapter} — cấm diễn lại như mới)`;
+        secretLayerText = `${entry.secret_layer} ${knownTag}`;
+      }
+    } else if (entry.secret_layer) {
+      if (entry.code === povCode) {
+        secretIncluded = true;
+        secretLayerText = entry.secret_layer;
+      } else {
+        strippedSecretCodes.push(entry.code);
+      }
+    }
+
+    entityBlocks.push({
+      entityCode: entry.code,
+      entityName: entry.name,
+      publicLayer: entry.public_layer,
+      voiceSpeech: entry.voice_speech,
+      currentState: entry.current_state,
+      secretIncluded,
+      secretLayerText,
+      knownTag,
+      strippedSecretCodes,
+    });
+  }
+
+  for (const km of knowledgeMatrix) {
+    if (km.hard_guardrail) {
+      const isUnknownToPov = km.unknown_to.includes(povCode);
+      const line = isUnknownToPov
+        ? `CẤM LỘ / POV CHƯA BIẾT: [${km.fact_summary}] (HARD GUARDRAIL · ${km.secret_code})`
+        : `[HARD GUARDRAIL · ${km.secret_code}] ${km.fact_summary}`;
+      hardGuardrails.push(line);
+      raoChanSet.add(line);
+    } else if (fogOfWarEnabled && km.unknown_to.includes(povCode)) {
+      const alreadyTracked = strippedSecrets.some((s) => s.secretCode === km.secret_code);
+      if (!alreadyTracked) {
+        strippedSecrets.push({
+          entityCode: km.secret_code,
+          secretCode: km.secret_code,
+          factSummary: km.fact_summary,
+        });
+      }
+      raoChanSet.add(`CẤM LỘ / POV CHƯA BIẾT: [${km.fact_summary}]`);
+    }
+  }
+
+  return {
+    povCode,
+    presentEntities,
+    entityBlocks,
+    knownTagged,
+    strippedSecrets,
+    hardGuardrails,
+    raoChanLines: Array.from(raoChanSet),
+  };
+}
+
+function getCacheGroupInfo(stepKey: PipelineStepKey): {
+  group: PipelineCacheGroup;
+  label: string;
+  firewall: string[];
+} {
+  switch (stepKey) {
+    case 'step1_outline':
+    case 'step2_outline_audit':
+    case 'step4_logic_audit':
+      return {
+        group: 'A',
+        label: 'Group A · Planning & Logic',
+        firewall: ['00d.', 'Tông 1–4', 'Unused Codex', '02. Archive'],
+      };
+    case 'step3_draft':
+      return {
+        group: 'B',
+        label: 'Group B · Drafting (Zero Pink-Elephant)',
+        firewall: ['00b.', '00c.', '00d.', '03. Arc MD', 'Unselected Codex', '02. Archive'],
+      };
+    case 'step5_style_audit':
+      return {
+        group: 'C',
+        label: 'Group C · Semantic Style Audit',
+        firewall: ['00a.', '00b.', '01. Active Codex', '03. Arc MD'],
+      };
+    case 'step7_lockin':
+      return {
+        group: 'D',
+        label: 'Group D · Lock-In & Delta Extract',
+        firewall: ['00c.', '00d.', 'Tông 1–4', 'Full 02. Archive'],
+      };
+    case 'step6_patch':
+    default:
+      return {
+        group: 'PURE_CODE',
+        label: 'Pure-Code Deterministic Patcher (0 tok)',
+        firewall: ['No LLM Context Sent'],
+      };
+  }
+}
+
+export function compileThreeLayerContext(input: CompileContextInput): CompiledPromptLayers {
+  const {
+    ruleDocs,
+    codexEntries,
+    knowledgeMatrix,
+    rpgState,
+    activeArc,
+    chapter,
+    allChapters,
+    stepKey,
+    fogOfWarEnabled,
+    priorStepOutputs = {},
+    outlineSpec,
+    aliasDetectedCodes = [],
+    sceneDrafts = {},
+    selectedCodexCodes,
+    mode = 'scene_by_scene',
+    sceneNo = 1,
+  } = input;
+
+  const groupInfo = getCacheGroupInfo(stepKey);
+  const activeOutlineScene = outlineSpec?.scenes.find((s) => s.scene_no === sceneNo) ?? null;
+  const fallbackSceneCard =
+    chapter.outline_json?.scene_cards?.find((s) => s.scene_no === sceneNo) ??
+    chapter.outline_json?.scene_cards?.[0] ??
+    null;
+
+  const povCode =
+    activeOutlineScene?.pov_code || chapter.outline_json?.pov_code || 'CHAR_RYAN';
+  const activeTone: ToneKey =
+    activeOutlineScene?.tone_key || chapter.outline_json?.tone || 'tone_1';
+
+  const hotCodex = codexEntries.filter((c) => c.status !== 'archived');
+  const prevChapters = allChapters
+    .filter((c) => c.chapter_num < chapter.chapter_num)
+    .sort((a, b) => b.chapter_num - a.chapter_num);
+  const prevChapter1 = prevChapters[0] ?? null;
+  const lastTwoChapters = prevChapters.slice(0, 2).reverse();
+
+  // Resolve present entities for current scene / chapter
+  const presentEntities = (() => {
+    if (stepKey === 'step3_draft' && mode === 'scene_by_scene') {
+      if (activeOutlineScene?.codex_codes?.length) {
+        return Array.from(new Set([...activeOutlineScene.codex_codes, ...activeOutlineScene.law_codes]));
+      }
+      if (fallbackSceneCard?.codex_codes?.length) {
+        return fallbackSceneCard.codex_codes;
+      }
+    }
+    if (selectedCodexCodes && selectedCodexCodes.length > 0) {
+      return Array.from(new Set([...selectedCodexCodes, ...aliasDetectedCodes]));
+    }
+    return hotCodex.filter((c) => c.status === 'active').map((c) => c.code);
+  })();
+
+  const fogOfWarReport = runFogOfWarPreProcessor({
+    povCode,
+    presentEntities,
+    codexEntries,
+    knowledgeMatrix,
+    chapterNum: chapter.chapter_num,
+    fogOfWarEnabled,
+  });
+
+  let layer1FrozenCachePrefix = '';
+  let layer2RoleOrTone = '';
+  let layer3SurgicalDynamicPayload = '';
+
+  // =========================================================================
+  // GROUP A: Planning & Logic (Step 1, Step 2, Step 4)
+  // =========================================================================
+  if (groupInfo.group === 'A') {
+    const doc00a = getDocText(ruleDocs, '00a');
+    const { staticMd, progressLines } = splitArcStaticAndProgress(activeArc, chapter);
+    const arcStaticBlock = activeArc && staticMd
+      ? `[ACTIVE SUB-ARC · 03_STATIC · ${activeArc.arc_code} ${activeArc.title}]\n${staticMd}`
+      : '';
+    layer1FrozenCachePrefix = [doc00a, arcStaticBlock].filter(Boolean).join('\n\n');
+
+    const stageSkillKey: RuleDocKey =
+      stepKey === 'step1_outline'
+        ? 'skill_outline'
+        : stepKey === 'step2_outline_audit'
+          ? 'skill_outline_audit'
+          : 'skill_logic';
+    layer2RoleOrTone = getDocText(ruleDocs, stageSkillKey);
+
+    const l3: string[] = [];
+    if (progressLines.length > 0) {
+      l3.push('--- 03_PROGRESS (ĐỘNG — TÁCH KHỎI LAYER 1 ĐỂ GIỮ CACHE HIT) ---', ...progressLines, '');
+    }
+    if (stepKey === 'step1_outline') {
+      l3.push(`=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 1 OUTLINE ===`);
+      l3.push(
+        '\n--- COMPACT CODEX INDEX (code | name | 1-line) ---',
+        ...hotCodex.map((c) => `${c.code} | ${c.name} | ${c.one_line_index}`),
+      );
+      if (lastTwoChapters.length > 0) {
+        l3.push(
+          '\n--- TÓM TẮT 2 CHƯƠNG GẦN NHẤT ---',
+          ...lastTwoChapters.map(
+            (ch) => `Ch.${ch.chapter_num} (${ch.title}): ${ch.summary_short || '—'}`,
+          ),
+        );
+      }
+      if (prevChapter1?.no_repeat_checklist) {
+        l3.push(`\n--- CẤM LẶP (NO-REPEAT CHECKLIST) ---\n${prevChapter1.no_repeat_checklist}`);
+      }
+      if (prevChapter1?.bridge_excerpt) {
+        l3.push(
+          `\n--- ĐOẠN NỐI CH.${prevChapter1.chapter_num} (200–250w) ---\n${prevChapter1.bridge_excerpt}`,
+        );
+      }
+      l3.push(
+        '\n--- OUTPUT CONTRACT (STRICT JSON OutlineSpec — <=300w scenes, <=100w chapter_laws, max 2 "Trọng tâm") ---',
+        '{"chapter_goal":"...","guardrails":["..."],"chapter_laws":["..."],"scenes":[{"scene_no":1,"tone_key":"tone_1","pov_code":"CHAR_RYAN","codex_codes":["CHAR_RYAN"],"law_codes":["LAW_LINHHOAN"],"beats":[{"speed":"Trọng tâm","text":"..."}],"scene_end_hook":"..."}]}',
+      );
+    } else if (stepKey === 'step2_outline_audit') {
+      const selectedSet = new Set(presentEntities);
+      const selectedCards = hotCodex.filter((c) => selectedSet.has(c.code));
+      const lawCards = hotCodex.filter(
+        (c) => c.category === 'mechanic_law' || c.code.startsWith('W') || c.code.startsWith('LAW_'),
+      );
+      const doc00b = findDoc(ruleDocs, '00b');
+
+      l3.push(`=== CHƯƠNG ${chapter.chapter_num} · STEP 2 OUTLINE AUDIT (C1–C4) ===`);
+      l3.push(
+        `\n--- DRAFT OUTLINE JSON ---\n${
+          outlineSpec
+            ? JSON.stringify(outlineSpec, null, 2)
+            : priorStepOutputs.step1_outline || JSON.stringify(chapter.outline_json, null, 2)
+        }`,
+      );
+      if (aliasDetectedCodes.length > 0) {
+        l3.push(
+          `\n--- ALIAS-REGEX SCAN PHÁT HIỆN THỰC THỂ BỊ SÓT ---\nMã phát hiện tự động trong nhịp cảnh: ${aliasDetectedCodes.join(', ')}. Hãy bổ sung vào codex_codes nếu phù hợp.`,
+        );
+      }
+      l3.push(
+        `\n--- SELECTED CODEX (${selectedCards.length}) ---`,
+        ...selectedCards.map(
+          (c) => `[${c.code}] ${c.name} | Public: ${c.public_layer} | State: ${c.current_state}`,
+        ),
+      );
+      if (lawCards.length > 0 || doc00b) {
+        l3.push('\n--- LAWS ([W] & 00b. CHUNKS) ---');
+        for (const l of lawCards) {
+          l3.push(`- [${l.code}] ${l.name}: ${l.public_layer} ${l.current_state}`);
+        }
+        if (doc00b) l3.push(doc00b.content_md.trim());
+      }
+      l3.push(
+        '\n--- OUTPUT CONTRACT (STRICT JSON refined OutlineSpec + audit_notes[]) ---',
+        'Trả về đúng JSON OutlineSpec đã tinh chỉnh (giữ <=300w, kiểm tra C1–C4 & Goldfish since_chapter) kèm mảng "audit_notes": ["..."].',
+      );
+    } else {
+      const usedSet = new Set(presentEntities);
+      const usedCards = hotCodex.filter((c) => usedSet.has(c.code));
+      const writtenChapter =
+        priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft;
+
+      l3.push(`=== CHƯƠNG ${chapter.chapter_num} · STEP 4 LOGIC AUDIT ===`);
+      l3.push(
+        `\n--- OUTLINE SPEC JSON ---\n${
+          outlineSpec
+            ? JSON.stringify(outlineSpec, null, 2)
+            : JSON.stringify(chapter.outline_json, null, 2)
+        }`,
+      );
+      l3.push(
+        `\n--- USED CODEX CARDS (${usedCards.length}) ---`,
+        ...usedCards.map(
+          (c) => `[${c.code}] ${c.name} | State: ${c.current_state} | Public: ${c.public_layer}`,
+        ),
+      );
+      if (prevChapter1) {
+        l3.push(
+          `\n--- PREV CH.${prevChapter1.chapter_num} SUMMARY & DELTA ---`,
+          prevChapter1.summary_short || '—',
+          ...prevChapter1.delta_log.map((d) => `- ${d.entity_code}: ${d.after_state}`),
+        );
+      }
+      l3.push(`\n--- WRITTEN CHAPTER TEXT ---\n${writtenChapter}`);
+      l3.push(
+        '\n--- OUTPUT CONTRACT (STRICT JSON LogicErrorCard[]) ---',
+        '[{"id":"#L1","severity":"C1","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}]',
+      );
+    }
+    layer3SurgicalDynamicPayload = l3.join('\n');
+  }
+
+  // =========================================================================
+  // GROUP B: Drafting (Step 3 — Scene-by-Scene Seamless Stitch OR Full Chapter)
+  // =========================================================================
+  else if (groupInfo.group === 'B') {
+    layer1FrozenCachePrefix = [getDocText(ruleDocs, 'skill_draft'), getDocText(ruleDocs, '00a')]
+      .filter(Boolean)
+      .join('\n\n');
+
+    if (mode === 'full_chapter') {
+      const tonesFromOutline = outlineSpec?.scenes.map((s) => s.tone_key) ?? [];
+      const uniqueTones = Array.from(
+        new Set<ToneKey>([activeTone, ...tonesFromOutline, ...chapter.scenes_json.map((s) => s.tone)]),
+      ).slice(0, 2);
+      layer2RoleOrTone = uniqueTones.map((t) => getDocText(ruleDocs, t)).filter(Boolean).join('\n\n');
+    } else {
+      const sceneTone =
+        activeOutlineScene?.tone_key ??
+        chapter.scenes_json.find((s) => s.scene_no === sceneNo)?.tone ??
+        activeTone;
+      layer2RoleOrTone = getDocText(ruleDocs, sceneTone);
+    }
+
+    const l3: string[] = [
+      `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · POV: ${povCode} · ${
+        mode === 'scene_by_scene' ? `SCENE ${sceneNo}` : 'FULL CHAPTER'
+      } ===`,
+      'QUY TẮC ĐẦU RA: CHỈ xuất văn xuôi sạch (Clean prose only). CẤM tiêu đề markdown, CẤM ghi chú hay bình luận.',
+    ];
+
+    l3.push('\n--- SURGICAL SCENE CODEX (FOG-OF-WAR FILTERED) ---');
+    for (const blk of fogOfWarReport.entityBlocks) {
+      l3.push(
+        `[${blk.entityCode}] ${blk.entityName}`,
+        `  Public: ${blk.publicLayer || '—'}`,
+        ...(blk.voiceSpeech ? [`  Khẩu khí: ${blk.voiceSpeech}`] : []),
+        `  Hiện tại: ${blk.currentState || '—'}`,
+        ...(blk.secretIncluded && blk.secretLayerText ? [`  Bí mật: ${blk.secretLayerText}`] : []),
+      );
+    }
+
+    const neoLuat = hotCodex.filter(
+      (c) =>
+        c.category === 'mechanic_law' &&
+        (presentEntities.includes(c.code) ||
+          activeOutlineScene?.law_codes.includes(c.code) ||
+          fallbackSceneCard?.codex_codes.includes(c.code)),
+    );
+    if (neoLuat.length > 0) {
+      l3.push(
+        '\n--- NEO LUẬT (SCENE MECHANIC LAWS) ---',
+        ...neoLuat.map((l) => `- [${l.code}] ${l.name}: ${l.public_layer} ${l.current_state}`),
+      );
+    }
+
+    if (fogOfWarReport.raoChanLines.length > 0) {
+      l3.push('\n--- RÀO CHẮN (POV FOG-OF-WAR & HARD GUARDRAILS) ---', ...fogOfWarReport.raoChanLines);
+    }
+
+    // Seamless Stitch: Scene 1 uses Đoạn nối 200-250w; Scenes 2-3 receive previously written scenes in this chapter
+    if (mode === 'scene_by_scene' && sceneNo > 1) {
+      const stitchedPrior: string[] = [];
+      for (let i = 1; i < sceneNo; i += 1) {
+        const draftText =
+          sceneDrafts[i] || chapter.scenes_json.find((s) => s.scene_no === i)?.text || '';
+        if (draftText.trim()) {
+          stitchedPrior.push(`[Cảnh ${i} đã viết]\n${draftText.trim()}`);
+        }
+      }
+      if (stitchedPrior.length > 0) {
+        l3.push('\n--- SEAMLESS STITCH · CÁC CẢNH ĐÃ VIẾT TRONG CHƯƠNG NÀY ---', ...stitchedPrior);
+      } else if (chapter.human_final_draft) {
+        l3.push(`\n--- CẢNH ĐÃ VIẾT TRONG CHƯƠNG NÀY ---\n${chapter.human_final_draft}`);
+      }
+    } else if (prevChapter1?.bridge_excerpt) {
+      l3.push(
+        `\n--- ĐOẠN NỐI TỪ CH.${prevChapter1.chapter_num} (200–250w) ---\n${prevChapter1.bridge_excerpt}`,
+      );
+    }
+
+    if (mode === 'scene_by_scene' && activeOutlineScene) {
+      l3.push(
+        `\n--- CURRENT SCENE CARD (CẢNH ${activeOutlineScene.scene_no}) ---`,
+        ...activeOutlineScene.beats.map((b) => `- [${b.speed}] ${b.text}`),
+        `Hook cuối cảnh: ${activeOutlineScene.scene_end_hook}`,
+      );
+    } else if (mode === 'scene_by_scene' && fallbackSceneCard) {
+      l3.push(
+        `\n--- CURRENT SCENE CARD (CẢNH ${fallbackSceneCard.scene_no}: ${fallbackSceneCard.title}) ---`,
+        `Nhịp cảnh: ${fallbackSceneCard.beat}`,
+        `Thực thể có mặt: ${fallbackSceneCard.codex_codes.join(', ')}`,
+      );
+    } else if (outlineSpec?.scenes.length) {
+      l3.push(
+        '\n--- ALL SCENE CARDS (FULL CHAPTER) ---',
+        ...outlineSpec.scenes.map(
+          (sc) =>
+            `Cảnh ${sc.scene_no} (${sc.tone_key} · ${sc.pov_code}):\n${sc.beats
+              .map((b) => `  - [${b.speed}] ${b.text}`)
+              .join('\n')}\n  Hook: ${sc.scene_end_hook}`,
+        ),
+      );
+    } else if (chapter.outline_json?.scene_cards?.length) {
+      l3.push(
+        '\n--- SCENE CARDS (FULL CHAPTER) ---',
+        ...chapter.outline_json.scene_cards.map(
+          (sc) => `Cảnh ${sc.scene_no} (${sc.title}): ${sc.beat} [${sc.codex_codes.join(', ')}]`,
+        ),
+      );
+    }
+
+    layer3SurgicalDynamicPayload = l3.join('\n');
+  }
+
+  // =========================================================================
+  // GROUP C: Style Audit (Step 5 Tier-2 Semantic Check)
+  // =========================================================================
+  else if (groupInfo.group === 'C') {
+    layer1FrozenCachePrefix = [
+      getDocText(ruleDocs, 'skill_style'),
+      buildSemanticOnly00dSubset(ruleDocs),
+      getDocText(ruleDocs, '00c'),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    layer2RoleOrTone = '';
+
+    const chapterText =
+      priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft;
+    const tier1 = runTier1Lint(chapterText, ruleDocs);
+    const tier1Summary = [
+      tier1.matches.length === 0
+        ? 'Tier-1 Regex Linter: 0 lỗi 00d.'
+        : `Tier-1 Regex Linter đã bắt ${tier1.matches.length} lỗi: ` +
+          tier1.clicheCounts.map((c) => `${c.ruleCode} (${c.count}x)`).join(', '),
+      tier1.sceneClicheAlerts.length > 0
+        ? `Cảnh báo tần suất từ sáo (>2/cảnh): ${tier1.sceneClicheAlerts
+            .map((a) => `Cảnh ${a.sceneNo} "${a.term}" (${a.count}x)`)
+            .join(', ')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    layer3SurgicalDynamicPayload = [
+      `=== CHƯƠNG ${chapter.chapter_num} · STEP 5 TIER-2 SEMANTIC STYLE AUDIT ===`,
+      'Chỉ kiểm tra lỗi ngữ nghĩa (cảm xúc NPC ngoài POV, kết trailer, lặp cơ chế tĩnh, tối đa 3–5 thẻ GỌN cắt thừa).',
+      '--- OUTPUT CONTRACT (STRICT JSON StyleErrorCard[]) ---',
+      '[{"id":"#1","type":"T2","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}]',
+      `\n--- TIER-1 CODE LINTER SUMMARY ---\n${tier1Summary}`,
+      `\n--- FULL CHAPTER TEXT ---\n${chapterText}`,
+    ].join('\n');
+  }
+
+  // =========================================================================
+  // GROUP D: Lock-In (Step 7 Delta Extraction)
+  // Places 00a. FIRST to share the immutable root prefix with Group A!
+  // =========================================================================
+  else if (groupInfo.group === 'D') {
+    layer1FrozenCachePrefix = [getDocText(ruleDocs, '00a'), getDocText(ruleDocs, 'skill_lockin')]
+      .filter(Boolean)
+      .join('\n\n');
+
+    layer2RoleOrTone = '';
+
+    const touchedSet = new Set(presentEntities);
+    const touchedCodex = hotCodex.filter((c) => touchedSet.has(c.code));
+
+    const l3: string[] = [
+      `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 7 LOCK-IN DELTA EXTRACT ===`,
+      `\n--- HUMAN FINAL DRAFT ---\n${chapter.human_final_draft || chapter.ai_clean_draft}`,
+      `\n--- ACTIVE CODEX SUBSET TOUCHED (${touchedCodex.length}) ---`,
+      ...touchedCodex.map((c) => `[${c.code}] ${c.name}: ${c.current_state}`),
+    ];
+
+    if (rpgState) {
+      l3.push(
+        `\n--- CURRENT RPG STATE (${rpgState.entity_code}) ---`,
+        JSON.stringify(
+          {
+            age: rpgState.age,
+            realm: rpgState.realm,
+            stats: rpgState.stats,
+            stat_caps: rpgState.stat_caps,
+            lilith_tier: rpgState.lilith_tier,
+            currency: rpgState.currency,
+            inventory: rpgState.inventory,
+          },
+          null,
+          2,
+        ),
+      );
+    }
+
+    l3.push(
+      '\n--- OUTPUT CONTRACT (STRICT JSON LockinDelta — bridge_excerpt sẽ được code tính ghi đè) ---',
+      '{"summary_short":"<=120 từ","no_repeat_checklist":"...","bridge_excerpt":"","rpg_delta":{"stat_changes":{},"skill_updates":[],"currency_delta":{},"inventory_add":[],"inventory_remove":[]},"codex_updates":[{"code":"CHAR_RYAN","action":"update","current_state":"..."}],"knowledge_updates":[],"foreshadowing_updates":[],"arc_03_marks":[],"milestone_alerts":[]}',
+    );
+
+    layer3SurgicalDynamicPayload = l3.join('\n');
+  } else {
+    layer1FrozenCachePrefix = '';
+    layer2RoleOrTone = '';
+    layer3SurgicalDynamicPayload =
+      'Step 6 chạy hoàn toàn bằng bộ vá code thuần (00d + C1 Hard Fixes & C2/C3/T2/GỌN Soft Fixes), 0 token AI.';
+  }
+
+  const estimatedLayer1Tokens = estimateTokens(layer1FrozenCachePrefix);
+  const estimatedLayer2Tokens = estimateTokens(layer2RoleOrTone);
+  const estimatedLayer3Tokens = estimateTokens(layer3SurgicalDynamicPayload);
+  const estimatedPrefixTokens = estimatedLayer1Tokens + estimatedLayer2Tokens;
+  const prefixHash = layer1FrozenCachePrefix ? sha256Hex8(layer1FrozenCachePrefix) : '00000000';
+
+  const fullPromptText = [
+    layer1FrozenCachePrefix
+      ? `<<< LAYER 1 · FROZEN CACHE PREFIX (${groupInfo.label} · #${prefixHash}) >>>\n${layer1FrozenCachePrefix}`
+      : '',
+    layer2RoleOrTone ? `<<< LAYER 2 · ROLE / TONE >>>\n${layer2RoleOrTone}` : '',
+    layer3SurgicalDynamicPayload
+      ? `<<< LAYER 3 · SURGICAL DYNAMIC PAYLOAD >>>\n${layer3SurgicalDynamicPayload}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  return {
+    cacheGroup: groupInfo.group,
+    cacheGroupLabel: groupInfo.label,
+    layer1FrozenCachePrefix,
+    layer2RoleOrTone,
+    layer3SurgicalDynamicPayload,
+    hardFirewallBlocked: groupInfo.firewall,
+    fogOfWarReport,
+    prefixCacheKey: hashPrefix(groupInfo.group, layer1FrozenCachePrefix),
+    prefixHash,
+    estimatedLayer1Tokens,
+    estimatedLayer2Tokens,
+    estimatedLayer3Tokens,
+    estimatedPrefixTokens,
+    geminiExplicitCacheEligible: estimatedLayer1Tokens >= 2048,
+    deepseekCacheBlocks: Math.floor(estimatedLayer1Tokens / 64),
+    fullPromptText,
+  };
+}

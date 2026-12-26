@@ -1,0 +1,1762 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ManuscriptEditor } from './components/canvas/ManuscriptEditor';
+import { TopMicroBar } from './components/canvas/TopMicroBar';
+import { BottomPill, type SheetTabId } from './components/navigation/BottomPill';
+import {
+  clearStoredAppPin,
+  fetchProxyHealth,
+  PIN_REQUIRED_EVENT,
+} from './engines/aiClient';
+import type { DriveDocMarkdownResult } from './engines/driveSyncClient';
+import { createUuid } from './utils/uuid';
+import {
+  computeBridgeExcerpt,
+  computeRetentionRate,
+  countWords,
+  runTier1Lint,
+} from './engines/tier1Linter';
+import type { IndexedDBAdapter } from './storage/IndexedDBAdapter';
+import type { StorageAdapter } from './storage/StorageAdapter';
+import type {
+  ArcEra,
+  ArcMapMode,
+  ArcOutlineRecord,
+  BackupSnapshotRecord,
+  ChapterDeltaItem,
+  ChapterRecord,
+  CodexEntry,
+  CodexHistoryRecord,
+  DriveBridgeConfig,
+  HumanEditDiffRecord,
+  KnowledgeMatrixEntry,
+  ProjectRecord,
+  RpgStateRecord,
+  RuleDocRecord,
+  StudioSettings,
+  SyncProgress,
+} from './types/database';
+import type { LintMatch } from './types/linter';
+import type {
+  AppliedHardPatchSpan,
+  InteractiveSoftFixCard,
+  LockinDelta,
+  PipelineRunMode,
+  PipelineRunRecord,
+  PipelineStepKey,
+} from './types/pipeline';
+
+const ArcSheet = lazy(() =>
+  import('./components/sheets/ArcSheet').then((m) => ({ default: m.ArcSheet })),
+);
+const CodexSheet = lazy(() =>
+  import('./components/sheets/CodexSheet').then((m) => ({ default: m.CodexSheet })),
+);
+const AgentSheet = lazy(() =>
+  import('./components/sheets/AgentSheet').then((m) => ({ default: m.AgentSheet })),
+);
+const ReviewLockSheet = lazy(() =>
+  import('./components/sheets/ReviewLockSheet').then((m) => ({ default: m.ReviewLockSheet })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/sheets/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+const DriveBatchSyncDrawer = lazy(() =>
+  import('./components/sheets/DriveBatchSyncDrawer').then((m) => ({
+    default: m.DriveBatchSyncDrawer,
+  })),
+);
+const BottomSheet = lazy(() =>
+  import('./components/navigation/BottomSheet').then((m) => ({ default: m.BottomSheet })),
+);
+const PinLockScreen = lazy(() =>
+  import('./components/PinLockScreen').then((m) => ({ default: m.PinLockScreen })),
+);
+
+function SheetSuspenseFallback() {
+  return (
+    <div className="py-12 flex items-center justify-center text-xs text-neutral-500 dark:text-[#8E95A2] font-display">
+      Đang tải bảng điều khiển...
+    </div>
+  );
+}
+
+const SETTINGS_STORAGE_KEY = 'novelforge_mobile_settings_v3';
+
+function getDefaultSettings(): StudioSettings {
+  const envSupabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
+  const envSupabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+  return {
+    storageMode: envSupabaseUrl && envSupabaseAnonKey ? 'cloud' : 'local',
+    routingMode: 'per_stage',
+    aiProvider: 'gemini',
+    geminiModel: 'gemini-helium',
+    deepseekModel: 'deepseek-chat',
+    thinkingLevel: 'medium',
+    executionMode: 'client',
+    pipelineMode: 'scene_by_scene',
+    checkpoint1PauseEnabled: true,
+    fogOfWarEnabled: true,
+    explicitGeminiCacheEnabled: true,
+    explicitCacheTtlMinutes: 45,
+    stepModelMatrix: {
+      step1_outline: { provider: 'gemini', model: 'gemini-helium', thinking: 'medium' },
+      step2_outline_audit: { provider: 'gemini', model: 'gemini-3.5-flash-lite', thinking: 'low' },
+      step3_draft: { provider: 'gemini', model: 'gemini-helium', thinking: 'high' },
+      step4_logic_audit: { provider: 'gemini', model: 'gemini-helium', thinking: 'medium' },
+      step5_style_audit: { provider: 'gemini', model: 'gemini-helium', thinking: 'medium' },
+      step7_lockin: { provider: 'gemini', model: 'gemini-3.5-flash-lite', thinking: 'low' },
+    },
+    supabase: {
+      url: envSupabaseUrl,
+      anonKey: envSupabaseAnonKey,
+    },
+    driveBridge: {
+      bridgeUrl: '',
+      bridgeSecret: '',
+      folderId: '',
+    },
+    theme: 'dark',
+    readerFont: 'serif',
+    readerFontSize: 18,
+  };
+}
+
+function loadSettings(): StudioSettings {
+  const defaults = getDefaultSettings();
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Omit<Partial<StudioSettings>, 'theme'> & { theme?: string };
+    const migratedTheme: StudioSettings['theme'] =
+      parsed.theme === 'oled'
+        ? 'oled'
+        : parsed.theme === 'sepia' || parsed.theme === 'light'
+          ? 'sepia'
+          : 'dark';
+    const migratedSize: StudioSettings['readerFontSize'] =
+      parsed.readerFontSize === 17 || parsed.readerFontSize === 18 || parsed.readerFontSize === 19
+        ? parsed.readerFontSize
+        : defaults.readerFontSize;
+    return {
+      ...defaults,
+      ...parsed,
+      theme: migratedTheme,
+      readerFont: parsed.readerFont === 'sans' ? 'sans' : 'serif',
+      readerFontSize: migratedSize,
+      stepModelMatrix: { ...defaults.stepModelMatrix, ...(parsed.stepModelMatrix ?? {}) },
+      supabase: { ...defaults.supabase, ...(parsed.supabase ?? {}) },
+      driveBridge: { ...defaults.driveBridge, ...(parsed.driveBridge ?? {}) },
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export default function App() {
+  const [settings, setSettings] = useState<StudioSettings>(loadSettings);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Core 11-table state
+  const [project, setProject] = useState<ProjectRecord | null>(null);
+  const [ruleDocs, setRuleDocs] = useState<RuleDocRecord[]>([]);
+  const [codexEntries, setCodexEntries] = useState<CodexEntry[]>([]);
+  const [knowledgeMatrix, setKnowledgeMatrix] = useState<KnowledgeMatrixEntry[]>([]);
+  const [rpgStates, setRpgStates] = useState<RpgStateRecord[]>([]);
+  const [arcs, setArcs] = useState<ArcOutlineRecord[]>([]);
+  const [chapters, setChapters] = useState<ChapterRecord[]>([]);
+  const [codexHistory, setCodexHistory] = useState<CodexHistoryRecord[]>([]);
+  const [humanEditDiffs, setHumanEditDiffs] = useState<HumanEditDiffRecord[]>([]);
+  const [backupSnapshots, setBackupSnapshots] = useState<BackupSnapshotRecord[]>([]);
+  const [pipelineRuns, setPipelineRuns] = useState<PipelineRunRecord[]>([]);
+
+  // Active UI state
+  const [activeChapterId, setActiveChapterId] = useState<string>('');
+  const [activeSheet, setActiveSheet] = useState<SheetTabId | null>(null);
+  const [codexInitialTab, setCodexInitialTab] = useState<'active' | 'rpg' | 'archive' | 'vault'>('active');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [driveBatchConfig, setDriveBatchConfig] = useState<DriveBridgeConfig | null>(null);
+  const [hideTopBar, setHideTopBar] = useState(false);
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const [pinChecked, setPinChecked] = useState(false);
+  const [pinRequired, setPinRequired] = useState(false);
+  const [pinLocked, setPinLocked] = useState(false);
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'unsaved'>('saved');
+  const [isPipelineRunning, setIsPipelineRunning] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const adapterRef = useRef<StorageAdapter | null>(null);
+  const localAdapterRef = useRef<IndexedDBAdapter | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.remove('dark', 'theme-oled', 'theme-sepia');
+    let metaColor = '#0E1014';
+    if (settings.theme === 'dark') {
+      root.classList.add('dark');
+      metaColor = '#0E1014';
+    } else if (settings.theme === 'oled') {
+      root.classList.add('dark', 'theme-oled');
+      metaColor = '#000000';
+    } else {
+      root.classList.add('theme-sepia');
+      metaColor = '#F4ECD8';
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', metaColor);
+  }, [settings.theme]);
+
+  const hydrateWorkspace = useCallback(async (targetSettings: StudioSettings) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const { IndexedDBAdapter } = await import('./storage/IndexedDBAdapter');
+      const localAdapter = new IndexedDBAdapter();
+      await localAdapter.init();
+      localAdapterRef.current = localAdapter;
+
+      let activeAdapter: StorageAdapter = localAdapter;
+      if (
+        targetSettings.storageMode === 'cloud' &&
+        targetSettings.supabase.url &&
+        targetSettings.supabase.anonKey
+      ) {
+        try {
+          const { SupabaseAdapter } = await import('./storage/SupabaseAdapter');
+          const cloudAdapter = new SupabaseAdapter(targetSettings.supabase);
+          await cloudAdapter.init();
+          activeAdapter = cloudAdapter;
+        } catch (cloudErr) {
+          console.warn('Cloud init fallback to IndexedDB:', cloudErr);
+          activeAdapter = localAdapter;
+        }
+      }
+      adapterRef.current = activeAdapter;
+
+      const projects = await activeAdapter.getProjects();
+      const activeProject = projects[0];
+      if (!activeProject) {
+        throw new Error('No project record found in storage.');
+      }
+
+      const [
+        loadedRuleDocs,
+        loadedCodex,
+        loadedKnowledge,
+        loadedRpg,
+        loadedArcs,
+        loadedChapters,
+        loadedHistory,
+        loadedDiffs,
+        loadedBackups,
+        loadedRuns,
+      ] = await Promise.all([
+        activeAdapter.getRuleDocs(activeProject.id),
+        activeAdapter.getCodexEntries(activeProject.id),
+        activeAdapter.getKnowledgeMatrix(activeProject.id),
+        activeAdapter.getRpgStates(activeProject.id),
+        activeAdapter.getArcOutlines(activeProject.id),
+        activeAdapter.getChapters(activeProject.id),
+        activeAdapter.getCodexHistory(activeProject.id),
+        activeAdapter.getHumanEditDiffs(activeProject.id),
+        activeAdapter.getBackupSnapshots(activeProject.id),
+        activeAdapter.getPipelineRuns(activeProject.id),
+      ]);
+
+      setProject(activeProject);
+      setRuleDocs(loadedRuleDocs);
+      setCodexEntries(loadedCodex);
+      setKnowledgeMatrix(loadedKnowledge);
+      setRpgStates(loadedRpg);
+      setArcs(loadedArcs);
+      setChapters(loadedChapters);
+      setCodexHistory(loadedHistory);
+      setHumanEditDiffs(loadedDiffs);
+      setBackupSnapshots(loadedBackups);
+      setPipelineRuns(loadedRuns);
+
+      const defaultChapter =
+        loadedChapters.find((c) => c.chapter_num === activeProject.current_chapter) ??
+        loadedChapters[loadedChapters.length - 1];
+      if (defaultChapter) {
+        setActiveChapterId(defaultChapter.id);
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to initialize workspace.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    hydrateWorkspace(settings);
+    fetchProxyHealth(undefined, 3000)
+      .then((health) => {
+        if (!active) return;
+        setPinRequired(health.pinRequired);
+        setPinLocked(health.pinRequired && !health.pinValid);
+      })
+      .finally(() => {
+        if (active) setPinChecked(true);
+      });
+
+    const handlePinRequired = () => {
+      setPinRequired(true);
+      setPinLocked(true);
+    };
+    window.addEventListener(PIN_REQUIRED_EVENT, handlePinRequired);
+    return () => {
+      active = false;
+      window.removeEventListener(PIN_REQUIRED_EVENT, handlePinRequired);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const activeChapter = useMemo(
+    () => chapters.find((c) => c.id === activeChapterId) ?? chapters[0] ?? null,
+    [chapters, activeChapterId],
+  );
+
+  const activeArc = useMemo(() => {
+    if (!activeChapter) return arcs[0] ?? null;
+    return arcs.find((a) => a.arc_code === activeChapter.arc_code) ?? arcs[0] ?? null;
+  }, [arcs, activeChapter]);
+
+  const activeRpgState = useMemo(
+    () => rpgStates.find((r) => r.is_current) ?? rpgStates[0] ?? null,
+    [rpgStates],
+  );
+
+  const povCharacter = useMemo(() => {
+    const code = activeChapter?.outline_json?.pov_code;
+    if (!code) return undefined;
+    return codexEntries.find((c) => c.code === code);
+  }, [codexEntries, activeChapter]);
+
+  const activeRun = useMemo(() => {
+    if (!activeChapter) return null;
+    return (
+      pipelineRuns
+        .filter((r) => r.chapter_num === activeChapter.chapter_num)
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] ?? null
+    );
+  }, [pipelineRuns, activeChapter]);
+
+  const lintReport = useMemo(
+    () => runTier1Lint(activeChapter?.human_final_draft || '', ruleDocs),
+    [activeChapter?.human_final_draft, ruleDocs],
+  );
+
+  const persistChapter = useCallback(async (updated: ChapterRecord) => {
+    setChapters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    if (adapterRef.current) {
+      await adapterRef.current.saveChapter(updated);
+    }
+  }, []);
+
+  const upsertRun = useCallback((run: PipelineRunRecord) => {
+    setPipelineRuns((prev) => {
+      const exists = prev.some((r) => r.id === run.id);
+      return exists ? prev.map((r) => (r.id === run.id ? run : r)) : [run, ...prev];
+    });
+  }, []);
+
+  const handleChangeContent = useCallback(
+    (nextContent: string) => {
+      if (!activeChapter) return;
+      const updated: ChapterRecord = {
+        ...activeChapter,
+        human_final_draft: nextContent,
+        word_count: countWords(nextContent),
+        bridge_excerpt: computeBridgeExcerpt(nextContent),
+      };
+      setChapters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setSaveState('unsaved');
+
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = window.setTimeout(async () => {
+        setSaveState('saving');
+        try {
+          if (adapterRef.current) {
+            await adapterRef.current.saveChapter(updated);
+          }
+          setSaveState('saved');
+        } catch {
+          setSaveState('unsaved');
+        }
+      }, 500);
+    },
+    [activeChapter],
+  );
+
+  const handleApplySingleFix = useCallback(
+    async (match: LintMatch, replacement: string) => {
+      if (!activeChapter) return;
+      const { applySinglePatch } = await import('./engines/codePatcher');
+      const patched = applySinglePatch(activeChapter.human_final_draft || '', match, replacement);
+      const updated: ChapterRecord = {
+        ...activeChapter,
+        human_final_draft: patched.patchedText,
+        word_count: countWords(patched.patchedText),
+        bridge_excerpt: computeBridgeExcerpt(patched.patchedText),
+      };
+      await persistChapter(updated);
+      showToast(`Đã vá "${match.matchedText}" → "${replacement}"`);
+    },
+    [activeChapter, persistChapter, showToast],
+  );
+
+  const handleApplyAllDeterministicFixes = useCallback(async () => {
+    if (!activeChapter || !project || !adapterRef.current) return;
+    const [{ createAtomicBackupSnapshot }, { applyDeterministicPatches }] = await Promise.all([
+      import('./engines/backupVault'),
+      import('./engines/codePatcher'),
+    ]);
+    const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+      projectId: project.id,
+      triggerReason: `pre_patch_ch${activeChapter.chapter_num}`,
+      chapterNum: activeChapter.chapter_num,
+      codexEntries,
+      knowledgeMatrix,
+      rpgStates,
+      activeArcOutline: activeArc,
+      chapter: activeChapter,
+    });
+    setBackupSnapshots((prev) => [snap, ...prev]);
+
+    const res = applyDeterministicPatches(
+      activeChapter.human_final_draft || '',
+      lintReport.matches,
+    );
+    const updated: ChapterRecord = {
+      ...activeChapter,
+      human_final_draft: res.patchedText,
+      word_count: countWords(res.patchedText),
+      bridge_excerpt: computeBridgeExcerpt(res.patchedText),
+    };
+    await persistChapter(updated);
+    showToast(`Đã vá ${res.appliedCount} cụm 00d→00c (0 token · đã chụp Vault).`);
+  }, [
+    activeChapter,
+    project,
+    codexEntries,
+    knowledgeMatrix,
+    rpgStates,
+    activeArc,
+    lintReport.matches,
+    persistChapter,
+    showToast,
+  ]);
+
+  // Step 6 Per-Span Undo for soft-green Hard Fixes
+  const handleUndoHardPatch = useCallback(
+    async (span: AppliedHardPatchSpan) => {
+      if (!activeChapter || !activeRun || !adapterRef.current) return;
+      const { undoHardPatchSpan } = await import('./engines/codePatcher');
+      const restoredText = undoHardPatchSpan(activeChapter.human_final_draft || '', span);
+      await persistChapter({
+        ...activeChapter,
+        human_final_draft: restoredText,
+        word_count: countWords(restoredText),
+        bridge_excerpt: computeBridgeExcerpt(restoredText),
+      });
+      const updatedRun: PipelineRunRecord = {
+        ...activeRun,
+        checkpoint_data: {
+          ...activeRun.checkpoint_data,
+          applied_hard_patches: (activeRun.checkpoint_data.applied_hard_patches ?? []).map((s) =>
+            s.id === span.id ? { ...s, undone: true } : s,
+          ),
+        },
+        updated_at: new Date().toISOString(),
+      };
+      await adapterRef.current.savePipelineRun(updatedRun);
+      upsertRun(updatedRun);
+      showToast(`Đã hoàn tác bản vá "${span.before}".`);
+    },
+    [activeChapter, activeRun, persistChapter, upsertRun, showToast],
+  );
+
+  // Step 6 Interactive Soft Fix Accept/Reject (0 Tokens)
+  const handleRespondSoftFix = useCallback(
+    async (card: InteractiveSoftFixCard, decision: 'accepted' | 'rejected') => {
+      if (!activeChapter || !activeRun || !adapterRef.current) return;
+      if (decision === 'accepted') {
+        const { applySoftFixCard } = await import('./engines/codePatcher');
+        const res = applySoftFixCard(activeChapter.human_final_draft || '', card);
+        if (res.applied) {
+          await persistChapter({
+            ...activeChapter,
+            human_final_draft: res.patchedText,
+            ai_clean_draft: res.patchedText,
+            word_count: countWords(res.patchedText),
+            bridge_excerpt: computeBridgeExcerpt(res.patchedText),
+          });
+        }
+      }
+      const updatedRun: PipelineRunRecord = {
+        ...activeRun,
+        checkpoint_data: {
+          ...activeRun.checkpoint_data,
+          soft_fix_cards: (activeRun.checkpoint_data.soft_fix_cards ?? []).map((c) =>
+            c.id === card.id ? { ...c, status: decision } : c,
+          ),
+        },
+        updated_at: new Date().toISOString(),
+      };
+      await adapterRef.current.savePipelineRun(updatedRun);
+      upsertRun(updatedRun);
+      showToast(decision === 'accepted' ? `Đã áp dụng ${card.badge} (0 tok).` : `Đã bỏ qua ${card.badge}.`);
+    },
+    [activeChapter, activeRun, persistChapter, upsertRun, showToast],
+  );
+
+  const handleAcceptAllSoftFixes = useCallback(async () => {
+    if (!activeChapter || !activeRun || !adapterRef.current) return;
+    const { applyAllSoftFixCards } = await import('./engines/codePatcher');
+    const cards = activeRun.checkpoint_data.soft_fix_cards ?? [];
+    const res = applyAllSoftFixCards(activeChapter.human_final_draft || '', cards);
+    await persistChapter({
+      ...activeChapter,
+      human_final_draft: res.patchedText,
+      ai_clean_draft: res.patchedText,
+      word_count: countWords(res.patchedText),
+      bridge_excerpt: computeBridgeExcerpt(res.patchedText),
+    });
+    const updatedRun: PipelineRunRecord = {
+      ...activeRun,
+      checkpoint_data: {
+        ...activeRun.checkpoint_data,
+        soft_fix_cards: res.updatedCards,
+      },
+      updated_at: new Date().toISOString(),
+    };
+    await adapterRef.current.savePipelineRun(updatedRun);
+    upsertRun(updatedRun);
+    showToast(`Đã áp dụng ${res.appliedCount} thẻ Soft Fix (0 tok).`);
+  }, [activeChapter, activeRun, persistChapter, upsertRun, showToast]);
+
+  // ArcSheet handlers
+  const handleCreateChapter = useCallback(
+    async (arcCode: string) => {
+      if (!project || !adapterRef.current) return;
+      const maxNum = chapters.reduce((acc, c) => Math.max(acc, c.chapter_num), 136);
+      const nextNum = maxNum + 1;
+      const created: ChapterRecord = {
+        id: createUuid(),
+        project_id: project.id,
+        arc_code: arcCode,
+        chapter_num: nextNum,
+        title: `Chương mới ${nextNum}`,
+        status: 'outlining',
+        outline_json: {
+          pov_code: 'CHAR_RYAN',
+          tone: 'tone_1',
+          premise: 'Khởi tạo nhịp mới từ đề cương V2.',
+          cliffhanger_goal: 'Mở móc xích sang chương kế tiếp.',
+          scene_cards: [],
+        },
+        scenes_json: [],
+        ai_clean_draft: '',
+        human_final_draft: '',
+        summary_short: '',
+        no_repeat_checklist: '',
+        bridge_excerpt: '',
+        delta_log: [],
+        word_count: 0,
+        locked_at: null,
+      };
+      await adapterRef.current.saveChapter(created);
+      setChapters((prev) => [...prev, created]);
+      setActiveChapterId(created.id);
+      setActiveSheet(null);
+      showToast(`Đã tạo Chương ${nextNum}.`);
+    },
+    [project, chapters, showToast],
+  );
+
+  const handleUploadArcMarkdown = useCallback(
+    async (updatedArc: ArcOutlineRecord, _parsedWarnings: string[]) => {
+      if (!project || !adapterRef.current) return;
+      const prevArc = arcs.find((a) => a.id === updatedArc.id) ?? activeArc;
+      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+      const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+        projectId: project.id,
+        triggerReason: `pre_upload_${updatedArc.arc_code}`,
+        chapterNum: activeChapter?.chapter_num ?? null,
+        codexEntries,
+        knowledgeMatrix,
+        rpgStates,
+        activeArcOutline: prevArc,
+        chapter: activeChapter,
+      });
+      setBackupSnapshots((prev) => [snap, ...prev]);
+      await adapterRef.current.saveArcOutline(updatedArc);
+      setArcs((prev) => prev.map((a) => (a.id === updatedArc.id ? updatedArc : a)));
+      showToast(`Đã sao lưu pre_upload_${updatedArc.arc_code} & cập nhật raw_md.`);
+    },
+    [project, arcs, activeArc, activeChapter, codexEntries, knowledgeMatrix, rpgStates, showToast],
+  );
+
+  const handleSyncSection1ToCodex = useCallback(
+    async (arc: ArcOutlineRecord) => {
+      if (!project || !adapterRef.current) {
+        return { codexCount: 0, knowledgeCount: 0 };
+      }
+      const { buildSection1SyncPayload } = await import('./engines/markdownArcParser');
+      const { codexToUpsert, knowledgeToUpsert } = buildSection1SyncPayload({
+        arc,
+        projectId: project.id,
+        existingCodex: codexEntries,
+        existingKnowledge: knowledgeMatrix,
+      });
+
+      for (const entry of codexToUpsert) {
+        await adapterRef.current.saveCodexEntry(entry);
+      }
+      for (const km of knowledgeToUpsert) {
+        await adapterRef.current.saveKnowledgeEntry(km);
+      }
+
+      if (codexToUpsert.length > 0) {
+        setCodexEntries((prev) => {
+          const next = [...prev];
+          for (const entry of codexToUpsert) {
+            const idx = next.findIndex((c) => c.id === entry.id || c.code === entry.code);
+            if (idx >= 0) next[idx] = entry;
+            else next.unshift(entry);
+          }
+          return next;
+        });
+      }
+
+      if (knowledgeToUpsert.length > 0) {
+        setKnowledgeMatrix((prev) => {
+          const next = [...prev];
+          for (const km of knowledgeToUpsert) {
+            const idx = next.findIndex(
+              (k) => k.id === km.id || k.secret_code === km.secret_code,
+            );
+            if (idx >= 0) next[idx] = km;
+            else next.unshift(km);
+          }
+          return next;
+        });
+      }
+
+      showToast(
+        `Đồng bộ Section I (${arc.arc_code}): +${codexToUpsert.length} Codex · +${knowledgeToUpsert.length} Knowledge Matrix.`,
+      );
+      return {
+        codexCount: codexToUpsert.length,
+        knowledgeCount: knowledgeToUpsert.length,
+      };
+    },
+    [project, codexEntries, knowledgeMatrix, showToast],
+  );
+
+  const handleCreateArc = useCallback(
+    async (input: {
+      arc_code: string;
+      title: string;
+      era: ArcEra;
+      map_mode: ArcMapMode;
+    }): Promise<ArcOutlineRecord | null> => {
+      if (!project || !adapterRef.current) return null;
+      const templateMd = `# ${input.arc_code} ${input.title}
+Era: ${input.era}
+MapMode: ${input.map_mode}
+
+## I. Phục bút & Ma trận Tri thức (Foreshadowing & Knowledge Matrix)
+### Bảng Phục Bút (F-xxx)
+| Mã | Nội dung Phục bút | Trạng thái | Điểm nổ dự kiến |
+| :--- | :--- | :--- | :--- |
+| F-101 | Phục bút mở đầu cho ${input.title}. | open | Ch.TBD |
+
+### Ma Trận Tri Thức (ĐÃ BIẾT / CHƯA BIẾT)
+| Mã bí mật | Sự thật cốt lõi | ĐÃ BIẾT | CHƯA BIẾT (CẤM LỘ) |
+| :--- | :--- | :--- | :--- |
+| SEC_NEW | Ghi chú sự thật cốt lõi của chặng. | CHAR_LILITH (Ch.1) | CHAR_RYAN |
+
+## II. Biến động nhân vật (Character Delta)
+- CHAR_RYAN: Trạng thái mục tiêu mới tại ${input.title}.
+
+## III. Cụm diễn biến (Beat Clusters)
+| Cụm | Nhịp & Diễn biến cốt lõi | Tông | Hook & Điểm mù POV |
+| :--- | :--- | :--- | :--- |
+| Cụm 1 | [»] Mở màn chặng ${input.arc_code}. | T2 | Hook: Mồi câu cuối cụm 1. |
+
+## IV. Bản đồ & Quy luật đặc thù (Map Summary & Exclusive Laws)
+Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
+- [W1] Quy Luật Đặc Thù 1 — Ràng buộc cứng của bản đồ mới.`;
+
+      const { parseV2ArcMarkdown } = await import('./engines/markdownArcParser');
+      const parsed = parseV2ArcMarkdown(templateMd, input);
+      const created: ArcOutlineRecord = {
+        id: createUuid(),
+        project_id: project.id,
+        era: input.era,
+        arc_code: input.arc_code,
+        title: input.title,
+        map_mode: input.map_mode,
+        status: 'upcoming',
+        raw_md: templateMd,
+        parsed_sections: parsed.parsed_sections,
+        updated_at: new Date().toISOString(),
+      };
+      await adapterRef.current.saveArcOutline(created);
+      setArcs((prev) => [...prev, created]);
+      showToast(`Đã tạo Sub-Arc độc lập ${created.arc_code}.`);
+      return created;
+    },
+    [project, showToast],
+  );
+
+  // Codex / Knowledge / RPG / Vault handlers
+  const handleSaveCodexEntry = useCallback(
+    async (entry: CodexEntry) => {
+      if (!adapterRef.current) return;
+      await adapterRef.current.saveCodexEntry(entry);
+      setCodexEntries((prev) => {
+        const exists = prev.some((c) => c.id === entry.id);
+        return exists ? prev.map((c) => (c.id === entry.id ? entry : c)) : [entry, ...prev];
+      });
+      showToast(`Đã lưu Codex ${entry.code}.`);
+    },
+    [showToast],
+  );
+
+  const handleSaveKnowledgeEntry = useCallback(
+    async (entry: KnowledgeMatrixEntry) => {
+      if (!adapterRef.current) return;
+      await adapterRef.current.saveKnowledgeEntry(entry);
+      setKnowledgeMatrix((prev) => {
+        const exists = prev.some((k) => k.id === entry.id);
+        return exists ? prev.map((k) => (k.id === entry.id ? entry : k)) : [entry, ...prev];
+      });
+      showToast(`Đã cập nhật Knowledge Matrix ${entry.secret_code}.`);
+    },
+    [showToast],
+  );
+
+  const handleSaveRpgState = useCallback(
+    async (state: RpgStateRecord) => {
+      if (!adapterRef.current) return;
+      await adapterRef.current.saveRpgState(state);
+      setRpgStates((prev) => prev.map((r) => (r.id === state.id ? state : r)));
+      showToast(`Đã lưu RPG ${state.entity_code}.`);
+    },
+    [showToast],
+  );
+
+  const handleCreateManualBackup = useCallback(async () => {
+    if (!project || !adapterRef.current) return;
+    const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+    const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+      projectId: project.id,
+      triggerReason: `manual_backup_ch${activeChapter?.chapter_num ?? project.current_chapter}`,
+      chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
+      codexEntries,
+      knowledgeMatrix,
+      rpgStates,
+      activeArcOutline: activeArc,
+      chapter: activeChapter,
+      ruleDocs,
+    });
+    setBackupSnapshots((prev) => [snap, ...prev]);
+    showToast('Đã chụp Backup Vault thành công.');
+  }, [
+    project,
+    activeChapter,
+    codexEntries,
+    knowledgeMatrix,
+    rpgStates,
+    activeArc,
+    ruleDocs,
+    showToast,
+  ]);
+
+  const handleRestoreBackup = useCallback(
+    async (snapshot: BackupSnapshotRecord) => {
+      if (!adapterRef.current) return;
+      const { restoreBackupSnapshot } = await import('./engines/backupVault');
+      const restored = await restoreBackupSnapshot(adapterRef.current, snapshot);
+      setCodexEntries(restored.codexEntries);
+      setKnowledgeMatrix(restored.knowledgeMatrix);
+      setRpgStates(restored.rpgStates);
+      if (restored.activeArcOutline) {
+        const arc = restored.activeArcOutline;
+        setArcs((prev) => prev.map((a) => (a.id === arc.id ? arc : a)));
+      }
+      if (restored.chapter) {
+        const ch = restored.chapter;
+        setChapters((prev) => prev.map((c) => (c.id === ch.id ? ch : c)));
+      }
+      if (restored.ruleDocs && restored.ruleDocs.length > 0) {
+        setRuleDocs(restored.ruleDocs);
+      }
+      showToast(`Đã khôi phục toàn bộ trạng thái từ ${snapshot.trigger_reason}.`);
+    },
+    [showToast],
+  );
+
+  // ReviewLockSheet handlers
+  const handleApplyDeltaItem = useCallback(
+    async (delta: ChapterDeltaItem) => {
+      if (!activeChapter || !project || !adapterRef.current) return;
+      const targetCodex = codexEntries.find((c) => c.code === delta.entity_code);
+      const beforeSnapshot = targetCodex
+        ? { current_state: targetCodex.current_state, status: targetCodex.status }
+        : null;
+
+      if (targetCodex) {
+        const updatedCodex: CodexEntry = {
+          ...targetCodex,
+          current_state: delta.after_state,
+          status: delta.change_type === 'archived' ? 'archived' : targetCodex.status,
+          updated_at: new Date().toISOString(),
+        };
+        await adapterRef.current.saveCodexEntry(updatedCodex);
+        setCodexEntries((prev) => prev.map((c) => (c.id === updatedCodex.id ? updatedCodex : c)));
+      }
+
+      const historyRec: CodexHistoryRecord = {
+        id: createUuid(),
+        project_id: project.id,
+        chapter_num: activeChapter.chapter_num,
+        entity_code: delta.entity_code,
+        change_type: delta.change_type,
+        before_snapshot: beforeSnapshot,
+        after_snapshot: { current_state: delta.after_state, summary: delta.summary },
+        created_at: new Date().toISOString(),
+      };
+      await adapterRef.current.saveCodexHistory(historyRec);
+      setCodexHistory((prev) => [historyRec, ...prev]);
+
+      const updatedChapter: ChapterRecord = {
+        ...activeChapter,
+        delta_log: activeChapter.delta_log.map((d) =>
+          d.id === delta.id ? { ...d, applied: true } : d,
+        ),
+      };
+      await persistChapter(updatedChapter);
+      showToast(`Đã ghi nhận Delta ${delta.entity_code} vào Codex & History.`);
+    },
+    [activeChapter, project, codexEntries, persistChapter, showToast],
+  );
+
+  const handleUpdateChapterMeta = useCallback(
+    async (patch: Partial<ChapterRecord>) => {
+      if (!activeChapter) return;
+      await persistChapter({ ...activeChapter, ...patch });
+    },
+    [activeChapter, persistChapter],
+  );
+
+  // Section 5.3 Step 7 — 4-Step Atomic Commit Sequence (after Checkpoint 2 Preview)
+  const handleCommitLockinDelta = useCallback(
+    async (delta: LockinDelta) => {
+      if (!activeChapter || !project || !adapterRef.current) return;
+      const { commitAtomicLockinDelta } = await import('./engines/pipelineEngine');
+      const result = await commitAtomicLockinDelta(delta, {
+        adapter: adapterRef.current,
+        project,
+        settings,
+        ruleDocs,
+        codexEntries,
+        knowledgeMatrix,
+        rpgState: activeRpgState,
+        activeArc,
+        chapter: activeChapter,
+        allChapters: chapters,
+      });
+
+      setBackupSnapshots((prev) => [result.snapshot, ...prev]);
+      setCodexEntries(result.updatedCodex);
+      setKnowledgeMatrix(result.updatedKnowledge);
+      if (result.updatedRpg) {
+        const uRpg = result.updatedRpg;
+        setRpgStates((prev) => prev.map((r) => (r.id === uRpg.id ? uRpg : r)));
+      }
+      if (result.updatedArc) {
+        const uArc = result.updatedArc;
+        setArcs((prev) => prev.map((a) => (a.id === uArc.id ? uArc : a)));
+      }
+      setChapters((prev) =>
+        prev.map((c) => (c.id === result.lockedChapter.id ? result.lockedChapter : c)),
+      );
+      if (result.newHistory.length > 0) {
+        setCodexHistory((prev) => [...result.newHistory, ...prev]);
+      }
+      setHumanEditDiffs((prev) => [
+        result.diffRecord,
+        ...prev.filter((d) => d.chapter_num !== activeChapter.chapter_num),
+      ]);
+
+      if (activeRun) {
+        const doneRun: PipelineRunRecord = {
+          ...activeRun,
+          status: 'completed',
+          checkpoint_data: {
+            ...activeRun.checkpoint_data,
+            awaiting_checkpoint: null,
+          },
+          updated_at: new Date().toISOString(),
+        };
+        await adapterRef.current.savePipelineRun(doneRun);
+        upsertRun(doneRun);
+      }
+
+      if (activeChapter.chapter_num >= project.current_chapter) {
+        const nextProject: ProjectRecord = {
+          ...project,
+          current_chapter: activeChapter.chapter_num + 1,
+        };
+        await adapterRef.current.saveProject(nextProject);
+        setProject(nextProject);
+      }
+
+      showToast(
+        `Atomic Commit hoàn tất · Ch.${activeChapter.chapter_num} đã Khóa Sổ (Diff ${result.diffRecord.retention_rate}%).`,
+      );
+    },
+    [
+      activeChapter,
+      project,
+      settings,
+      ruleDocs,
+      codexEntries,
+      knowledgeMatrix,
+      activeRpgState,
+      activeArc,
+      chapters,
+      activeRun,
+      upsertRun,
+      showToast,
+    ],
+  );
+
+  const handleLockChapter = useCallback(async () => {
+    if (!activeChapter || !project || !adapterRef.current) return;
+    const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+    const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+      projectId: project.id,
+      triggerReason: `pre_lockin_ch${activeChapter.chapter_num}`,
+      chapterNum: activeChapter.chapter_num,
+      codexEntries,
+      knowledgeMatrix,
+      rpgStates,
+      activeArcOutline: activeArc,
+      chapter: activeChapter,
+    });
+    setBackupSnapshots((prev) => [snap, ...prev]);
+
+    const humanText = activeChapter.human_final_draft || '';
+    const aiText = activeChapter.ai_clean_draft || humanText;
+    const bridge = computeBridgeExcerpt(humanText);
+    const retention = computeRetentionRate(aiText, humanText);
+
+    const diffRecord: HumanEditDiffRecord = {
+      id: createUuid(),
+      project_id: project.id,
+      chapter_num: activeChapter.chapter_num,
+      ai_text: aiText.slice(0, 600),
+      human_text: humanText.slice(0, 600),
+      retention_rate: retention,
+      analyzed_in_batch_id: null,
+      created_at: new Date().toISOString(),
+    };
+    await adapterRef.current.saveHumanEditDiff(diffRecord);
+    setHumanEditDiffs((prev) => [
+      diffRecord,
+      ...prev.filter((d) => d.chapter_num !== activeChapter.chapter_num),
+    ]);
+
+    const lockedChapter: ChapterRecord = {
+      ...activeChapter,
+      status: 'locked',
+      word_count: countWords(humanText),
+      bridge_excerpt: bridge,
+      locked_at: new Date().toISOString(),
+    };
+    await persistChapter(lockedChapter);
+
+    if (activeChapter.chapter_num >= project.current_chapter) {
+      const nextProject: ProjectRecord = {
+        ...project,
+        current_chapter: activeChapter.chapter_num + 1,
+      };
+      await adapterRef.current.saveProject(nextProject);
+      setProject(nextProject);
+    }
+
+    showToast(`Đã chốt Ch.${activeChapter.chapter_num} · Vault & Diff (${retention}%) đã lưu.`);
+  }, [
+    activeChapter,
+    project,
+    codexEntries,
+    knowledgeMatrix,
+    rpgStates,
+    activeArc,
+    persistChapter,
+    showToast,
+  ]);
+
+  // 7-Step Pipeline handlers
+  const ensureRunForChapter = useCallback(async (): Promise<PipelineRunRecord | null> => {
+    if (!project || !activeChapter || !adapterRef.current) return null;
+    if (activeRun) return activeRun;
+    const { createPipelineRun } = await import('./engines/pipelineEngine');
+    const created = createPipelineRun(project.id, activeChapter.chapter_num, settings.pipelineMode);
+    await adapterRef.current.savePipelineRun(created);
+    upsertRun(created);
+    return created;
+  }, [project, activeChapter, activeRun, settings.pipelineMode, upsertRun]);
+
+  const handleRunSingleStep = useCallback(
+    async (stepKey: PipelineStepKey, sceneNo?: number) => {
+      if (!project || !activeChapter || !adapterRef.current) return;
+      const run = await ensureRunForChapter();
+      if (!run) return;
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setIsPipelineRunning(true);
+      try {
+        const { executePipelineStep } = await import('./engines/pipelineEngine');
+        const res = await executePipelineStep(
+          run,
+          stepKey,
+          {
+            adapter: adapterRef.current,
+            project,
+            settings,
+            ruleDocs,
+            codexEntries,
+            knowledgeMatrix,
+            rpgState: activeRpgState,
+            activeArc,
+            chapter: activeChapter,
+            allChapters: chapters,
+            sceneNo,
+          },
+          controller.signal,
+        );
+        upsertRun(res.run);
+        if (res.updatedChapter) {
+          setChapters((prev) =>
+            prev.map((c) => (c.id === res.updatedChapter!.id ? res.updatedChapter! : c)),
+          );
+        }
+        showToast(`Hoàn tất ${stepKey} (${res.stepLog.duration_ms}ms).`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Step execution paused.';
+        showToast(msg);
+      } finally {
+        setIsPipelineRunning(false);
+        abortRef.current = null;
+      }
+    },
+    [
+      project,
+      activeChapter,
+      chapters,
+      ensureRunForChapter,
+      settings,
+      ruleDocs,
+      codexEntries,
+      knowledgeMatrix,
+      activeRpgState,
+      activeArc,
+      upsertRun,
+      showToast,
+    ],
+  );
+
+  const handleRunOrResume = useCallback(async () => {
+    if (!project || !activeChapter || !adapterRef.current) return;
+    const initialRun = await ensureRunForChapter();
+    if (!initialRun) return;
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsPipelineRunning(true);
+
+    try {
+      const { executePipelineStep, getNextStepKey, ORDERED_STEP_KEYS } = await import(
+        './engines/pipelineEngine'
+      );
+      let currentRun: PipelineRunRecord = initialRun;
+      let stepToRun: PipelineStepKey | null =
+        ORDERED_STEP_KEYS.find((k) => currentRun.checkpoint_data.step_statuses[k] !== 'completed') ??
+        currentRun.current_step;
+
+      while (stepToRun && !controller.signal.aborted) {
+        const res = await executePipelineStep(
+          currentRun,
+          stepToRun,
+          {
+            adapter: adapterRef.current,
+            project,
+            settings,
+            ruleDocs,
+            codexEntries,
+            knowledgeMatrix,
+            rpgState: activeRpgState,
+            activeArc,
+            chapter: activeChapter,
+            allChapters: chapters,
+          },
+          controller.signal,
+        );
+        currentRun = res.run;
+        upsertRun(currentRun);
+        if (res.updatedChapter) {
+          setChapters((prev) =>
+            prev.map((c) => (c.id === res.updatedChapter!.id ? res.updatedChapter! : c)),
+          );
+        }
+        // Respect Optional Checkpoint 1 & Mandatory Checkpoint 2 pauses
+        if (currentRun.checkpoint_data.awaiting_checkpoint) {
+          showToast(
+            currentRun.checkpoint_data.awaiting_checkpoint === 'checkpoint1_outline'
+              ? 'Tạm dừng tại Checkpoint 1 · Duyệt Dàn Ý trước Step 3.'
+              : 'Tạm dừng tại Checkpoint 2 · Xem trước LockinDelta trước khi Khóa Sổ.',
+          );
+          break;
+        }
+        stepToRun = getNextStepKey(stepToRun);
+      }
+      if (!controller.signal.aborted && !currentRun.checkpoint_data.awaiting_checkpoint) {
+        showToast('Đã chạy hoàn tất 7-Step Pipeline.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Đã tạm dừng tại checkpoint.';
+      showToast(msg);
+    } finally {
+      setIsPipelineRunning(false);
+      abortRef.current = null;
+    }
+  }, [
+    project,
+    activeChapter,
+    chapters,
+    ensureRunForChapter,
+    settings,
+    ruleDocs,
+    codexEntries,
+    knowledgeMatrix,
+    activeRpgState,
+    activeArc,
+    upsertRun,
+    showToast,
+  ]);
+
+  // Section 5.1 Hybrid Manual Paste-Back handler
+  const handlePasteExternalOutput = useCallback(
+    async (stepKey: PipelineStepKey, pastedText: string) => {
+      if (!project || !activeChapter || !adapterRef.current) return;
+      const run = await ensureRunForChapter();
+      if (!run) return;
+      const { commitExternalStepOutput } = await import('./engines/pipelineEngine');
+      const updatedRun = await commitExternalStepOutput(run, stepKey, pastedText, {
+        adapter: adapterRef.current,
+        project,
+        settings,
+        ruleDocs,
+        codexEntries,
+        knowledgeMatrix,
+        rpgState: activeRpgState,
+        activeArc,
+        chapter: activeChapter,
+        allChapters: chapters,
+      });
+      upsertRun(updatedRun);
+      showToast(`Đã nạp kết quả Hybrid cho ${stepKey} ($0).`);
+    },
+    [
+      project,
+      activeChapter,
+      chapters,
+      ensureRunForChapter,
+      settings,
+      ruleDocs,
+      codexEntries,
+      knowledgeMatrix,
+      activeRpgState,
+      activeArc,
+      upsertRun,
+      showToast,
+    ],
+  );
+
+  const handlePauseRun = useCallback(() => {
+    abortRef.current?.abort();
+    setIsPipelineRunning(false);
+    showToast('Đã tạm dừng an toàn tại checkpoint hiện tại.');
+  }, [showToast]);
+
+  const handleResetRun = useCallback(async () => {
+    if (!project || !activeChapter || !adapterRef.current) return;
+    const { createPipelineRun } = await import('./engines/pipelineEngine');
+    const fresh = createPipelineRun(project.id, activeChapter.chapter_num, settings.pipelineMode);
+    await adapterRef.current.savePipelineRun(fresh);
+    upsertRun(fresh);
+    showToast('Đã khởi tạo lại Pipeline Run mới.');
+  }, [project, activeChapter, settings.pipelineMode, upsertRun, showToast]);
+
+  const handleCommitProseToCanvas = useCallback(
+    async (text: string) => {
+      if (!activeChapter) return;
+      const updated: ChapterRecord = {
+        ...activeChapter,
+        ai_clean_draft: text,
+        human_final_draft: text,
+        word_count: countWords(text),
+        bridge_excerpt: computeBridgeExcerpt(text),
+        status: 'drafting',
+      };
+      await persistChapter(updated);
+      setActiveSheet(null);
+      showToast('Đã đưa bản thảo lên Canvas & lưu ai_clean_draft.');
+    },
+    [activeChapter, persistChapter, showToast],
+  );
+
+  const handleSaveSettings = useCallback(
+    async (next: StudioSettings) => {
+      setSettings(next);
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      const storageChanged =
+        next.storageMode !== settings.storageMode ||
+        (next.storageMode === 'cloud' &&
+          (next.supabase.url !== settings.supabase.url ||
+            next.supabase.anonKey !== settings.supabase.anonKey));
+      if (storageChanged) {
+        await hydrateWorkspace(next);
+      }
+    },
+    [settings.storageMode, settings.supabase.url, settings.supabase.anonKey, hydrateWorkspace],
+  );
+
+  const handleSaveRuleDoc = useCallback(async (doc: RuleDocRecord) => {
+    if (!adapterRef.current) return;
+    await adapterRef.current.saveRuleDoc(doc);
+    setRuleDocs((prev) => prev.map((d) => (d.id === doc.id ? doc : d)));
+  }, []);
+
+  const handleImportRuleDocFromDrive = useCallback(
+    async (doc: RuleDocRecord, sourceName: string) => {
+      if (!project || !adapterRef.current) return;
+      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+      const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+        projectId: project.id,
+        triggerReason: `pre_drive_rule_${doc.doc_key}`,
+        chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
+        codexEntries,
+        knowledgeMatrix,
+        rpgStates,
+        activeArcOutline: activeArc,
+        chapter: activeChapter,
+        ruleDocs,
+      });
+      setBackupSnapshots((prev) => [snap, ...prev]);
+      await adapterRef.current.saveRuleDoc(doc);
+      setRuleDocs((prev) => prev.map((d) => (d.id === doc.id ? doc : d)));
+      showToast(
+        `Đã chụp Vault (pre_drive_rule_${doc.doc_key}) & nạp "${sourceName}" vào ${doc.doc_key.toUpperCase()}.`,
+      );
+    },
+    [
+      project,
+      activeChapter,
+      codexEntries,
+      knowledgeMatrix,
+      rpgStates,
+      activeArc,
+      ruleDocs,
+      showToast,
+    ],
+  );
+
+  const handlePushBackupToDrive = useCallback(
+    async (config: DriveBridgeConfig) => {
+      if (!adapterRef.current || !activeChapter) {
+        throw new Error('Workspace chưa sẵn sàng để sao lưu.');
+      }
+      const dump = await adapterRef.current.exportAll();
+      const { saveDriveBackup } = await import('./engines/driveSyncClient');
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const filename = `novelforge-backup-ch${activeChapter.chapter_num}-${stamp}.json`;
+      const res = await saveDriveBackup(config, {
+        filename,
+        content: JSON.stringify(dump, null, 2),
+        mimeType: 'application/json',
+      });
+      showToast(`Đã lưu backup "${res.name}" lên Google Drive.`);
+      return { name: res.name, url: res.url };
+    },
+    [activeChapter, showToast],
+  );
+
+  const handleCommitBatchDocs = useCallback(
+    async (docs: DriveDocMarkdownResult[]) => {
+      if (!project || !adapterRef.current) {
+        throw new Error('Workspace chưa sẵn sàng.');
+      }
+
+      const snapshotReason = `pre_drive_batch_ch${activeChapter?.chapter_num ?? project.current_chapter}`;
+      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+      const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+        projectId: project.id,
+        triggerReason: snapshotReason,
+        chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
+        codexEntries,
+        knowledgeMatrix,
+        rpgStates,
+        activeArcOutline: activeArc,
+        chapter: activeChapter,
+        ruleDocs,
+      });
+      setBackupSnapshots((prev) => [snap, ...prev]);
+
+      let updatedRules = 0;
+      let updatedArcs = 0;
+      const codexDocs: typeof docs = [];
+      const nextRules = [...ruleDocs];
+      const nextArcs = [...arcs];
+
+      for (const doc of docs) {
+        if (doc.docType === 'rule_doc' && doc.suggestedKey) {
+          const idx = nextRules.findIndex((r) => r.doc_key === doc.suggestedKey);
+          if (idx >= 0) {
+            const updated: RuleDocRecord = {
+              ...nextRules[idx],
+              content_md: doc.markdown,
+              updated_at: new Date().toISOString(),
+            };
+            await adapterRef.current.saveRuleDoc(updated);
+            nextRules[idx] = updated;
+            updatedRules += 1;
+          }
+        } else if (doc.docType === 'arc_outline') {
+          const { parseV2ArcMarkdown } = await import('./engines/markdownArcParser');
+          const key = doc.suggestedKey || '03.';
+          const existingIdx = nextArcs.findIndex((a) => a.arc_code === key);
+          const fallbackMeta =
+            existingIdx >= 0
+              ? {
+                  title: nextArcs[existingIdx].title,
+                  arc_code: nextArcs[existingIdx].arc_code,
+                  era: nextArcs[existingIdx].era,
+                  map_mode: nextArcs[existingIdx].map_mode,
+                }
+              : {
+                  title: doc.name.replace(/\.(md|markdown|txt)$/i, ''),
+                  arc_code: key,
+                  era: 'Kỷ Nguyên II' as ArcEra,
+                  map_mode: 'SAME_MAP' as ArcMapMode,
+                };
+          const parsed = parseV2ArcMarkdown(doc.markdown, fallbackMeta);
+          const savedArc: ArcOutlineRecord =
+            existingIdx >= 0
+              ? {
+                  ...nextArcs[existingIdx],
+                  title: parsed.title,
+                  arc_code: parsed.arc_code,
+                  era: parsed.era,
+                  map_mode: parsed.map_mode,
+                  raw_md: doc.markdown,
+                  parsed_sections: parsed.parsed_sections,
+                  updated_at: new Date().toISOString(),
+                }
+              : {
+                  id: createUuid(),
+                  project_id: project.id,
+                  title: parsed.title,
+                  arc_code: parsed.arc_code,
+                  era: parsed.era,
+                  map_mode: parsed.map_mode,
+                  status: 'upcoming',
+                  raw_md: doc.markdown,
+                  parsed_sections: parsed.parsed_sections,
+                  updated_at: new Date().toISOString(),
+                };
+          await adapterRef.current.saveArcOutline(savedArc);
+          if (existingIdx >= 0) nextArcs[existingIdx] = savedArc;
+          else nextArcs.push(savedArc);
+          updatedArcs += 1;
+        } else if (doc.docType === 'codex_01') {
+          codexDocs.push(doc);
+        }
+      }
+
+      if (updatedRules > 0) setRuleDocs(nextRules);
+      if (updatedArcs > 0) setArcs(nextArcs);
+      showToast(
+        `Đồng bộ Drive xong: ${updatedRules} Rule Docs · ${updatedArcs} Sub-Arc (đã chụp ${snapshotReason}).`,
+      );
+      return { updatedRules, updatedArcs, codexDocs, snapshotReason };
+    },
+    [
+      project,
+      activeChapter,
+      codexEntries,
+      knowledgeMatrix,
+      rpgStates,
+      activeArc,
+      ruleDocs,
+      arcs,
+      showToast,
+    ],
+  );
+
+  const handleImportCodex01Items = useCallback(
+    async (
+      items: Array<{ code: string; name: string; current_state: string }>,
+      sourceName: string,
+    ) => {
+      if (!project || !adapterRef.current || items.length === 0) return 0;
+      const nextCodex = [...codexEntries];
+      const now = new Date().toISOString();
+      let count = 0;
+
+      for (const it of items) {
+        const idx = nextCodex.findIndex((c) => c.code.toUpperCase() === it.code.toUpperCase());
+        if (idx >= 0) {
+          const updated: CodexEntry = {
+            ...nextCodex[idx],
+            name: it.name || nextCodex[idx].name,
+            current_state: it.current_state || nextCodex[idx].current_state,
+            updated_at: now,
+          };
+          await adapterRef.current.saveCodexEntry(updated);
+          nextCodex[idx] = updated;
+        } else {
+          const category = it.code.startsWith('LOC_')
+            ? 'location'
+            : it.code.startsWith('ITEM_')
+              ? 'item'
+              : it.code.startsWith('LAW_') || it.code.startsWith('W')
+                ? 'mechanic_law'
+                : it.code.startsWith('F-')
+                  ? 'foreshadowing'
+                  : it.code.startsWith('FAC_')
+                    ? 'faction'
+                    : 'character';
+          const created: CodexEntry = {
+            id: createUuid(),
+            project_id: project.id,
+            code: it.code,
+            category,
+            name: it.name || it.code,
+            aliases: [],
+            status: 'active',
+            one_line_index: (it.current_state || it.name).slice(0, 90),
+            public_layer: it.current_state || '',
+            secret_layer: '',
+            voice_speech: '',
+            current_state: it.current_state || '',
+            metadata: { source: sourceName },
+            updated_at: now,
+          };
+          await adapterRef.current.saveCodexEntry(created);
+          nextCodex.unshift(created);
+        }
+        count += 1;
+      }
+      setCodexEntries(nextCodex);
+      showToast(`Đã nạp ${count} mục từ "${sourceName}" vào Codex.`);
+      return count;
+    },
+    [project, codexEntries, showToast],
+  );
+
+  const handleSyncLocalToCloud = useCallback(async (url: string, anonKey: string) => {
+    if (!localAdapterRef.current) return;
+    const { SupabaseAdapter } = await import('./storage/SupabaseAdapter');
+    const cloud = new SupabaseAdapter({ url, anonKey });
+    await cloud.init();
+    await cloud.syncFromLocal(localAdapterRef.current, setSyncProgress);
+  }, []);
+
+  if (loading || !pinChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8F7F4] dark:bg-[#0E1014] text-neutral-600 dark:text-[#A6ADB9] text-sm font-display">
+        Đang khởi tạo kho bản thảo Ch.137...
+      </div>
+    );
+  }
+
+  if (pinLocked) {
+    return (
+      <Suspense fallback={null}>
+        <PinLockScreen onUnlocked={() => setPinLocked(false)} />
+      </Suspense>
+    );
+  }
+
+  if (loadError || !project || !activeChapter) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F8F7F4] dark:bg-[#0E1014] text-center">
+        <div className="max-w-sm space-y-3">
+          <h1 className="font-display text-lg font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+            Không thể mở NovelForge
+          </h1>
+          <p className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+            {loadError || 'Thiếu dữ liệu khởi tạo.'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const sheetConfig: Record<SheetTabId, { title: string; subtitle: string }> = {
+    arc: {
+      title: 'Chặng & Đề Cương V2',
+      subtitle: `${project.title} · ${arcs.length} chặng · ${chapters.length} chương`,
+    },
+    codex: {
+      title: 'Codex, RPG & Vault',
+      subtitle: `${codexEntries.filter((e) => e.status !== 'archived').length} Active · ${knowledgeMatrix.length} Fog-of-War · ${backupSnapshots.length} Snapshots`,
+    },
+    agent: {
+      title: 'Agent 7-Step Pipeline',
+      subtitle: `Ch.${activeChapter.chapter_num} · Checkpoints, JSON Contracts & Hybrid Fallback`,
+    },
+    review: {
+      title: 'Duyệt, Khóa Sổ & 5-Ch Diff',
+      subtitle: `Tier-1 Linter · Step 6 Patcher · Atomic Lock-In`,
+    },
+  };
+
+  return (
+    <div className="min-h-screen nf-canvas-bg selection:bg-[#C89B54]/30">
+      <TopMicroBar
+        project={project}
+        chapter={activeChapter}
+        wordCount={lintReport.wordCount}
+        lintIssueCount={lintReport.matches.length}
+        saveState={saveState}
+        storageMode={settings.storageMode}
+        isPipelineRunning={isPipelineRunning}
+        hidden={hideTopBar}
+        theme={settings.theme}
+        readerFont={settings.readerFont}
+        readerFontSize={settings.readerFontSize}
+        onOpenArcSheet={() => setActiveSheet('arc')}
+        onOpenReviewSheet={() => setActiveSheet('review')}
+        onChangeTheme={(theme) => handleSaveSettings({ ...settings, theme })}
+        onChangeReaderFont={(readerFont) => handleSaveSettings({ ...settings, readerFont })}
+        onChangeReaderFontSize={(readerFontSize) =>
+          handleSaveSettings({ ...settings, readerFontSize })
+        }
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      <main>
+        <ManuscriptEditor
+          project={project}
+          chapter={activeChapter}
+          arc={activeArc ?? undefined}
+          povCharacter={povCharacter}
+          rpgState={activeRpgState}
+          lintReport={lintReport}
+          readerFont={settings.readerFont}
+          readerFontSize={settings.readerFontSize}
+          onChangeContent={handleChangeContent}
+          onApplySingleFix={handleApplySingleFix}
+          onApplyAllDeterministicFixes={handleApplyAllDeterministicFixes}
+          onScrollDirectionChange={setHideTopBar}
+          onVirtualKeyboardChange={setIsKeyboardOpen}
+          onOpenAgentSheet={() => setActiveSheet('agent')}
+          onOpenReviewSheet={() => setActiveSheet('review')}
+          onOpenCodexRpg={() => {
+            setCodexInitialTab('rpg');
+            setActiveSheet('codex');
+          }}
+        />
+      </main>
+
+      <BottomPill
+        activeSheet={activeSheet}
+        lintCount={lintReport.matches.length}
+        isPipelineRunning={isPipelineRunning}
+        hidden={isKeyboardOpen}
+        onSelectSheet={(sheet) => {
+          if (sheet === 'codex') setCodexInitialTab('active');
+          setActiveSheet((prev) => (prev === sheet ? null : sheet));
+        }}
+      />
+
+      {activeSheet && (
+        <Suspense fallback={null}>
+          <BottomSheet
+            open={Boolean(activeSheet)}
+            title={sheetConfig[activeSheet].title}
+            subtitle={sheetConfig[activeSheet].subtitle}
+            onClose={() => setActiveSheet(null)}
+          >
+          <Suspense fallback={<SheetSuspenseFallback />}>
+            {activeSheet === 'arc' && (
+              <ArcSheet
+                arcs={arcs}
+                chapters={chapters}
+                activeChapterId={activeChapter.id}
+                driveBridge={settings.driveBridge}
+                onSelectChapter={(id) => {
+                  setActiveChapterId(id);
+                  setActiveSheet(null);
+                }}
+                onCreateChapter={handleCreateChapter}
+                onUploadArcMarkdown={handleUploadArcMarkdown}
+                onSyncSection1ToCodex={handleSyncSection1ToCodex}
+                onCreateArc={handleCreateArc}
+              />
+            )}
+
+            {activeSheet === 'codex' && (
+              <CodexSheet
+                projectId={project.id}
+                currentChapterNum={activeChapter.chapter_num}
+                codexEntries={codexEntries}
+                knowledgeMatrix={knowledgeMatrix}
+                rpgState={activeRpgState}
+                codexHistory={codexHistory}
+                backupSnapshots={backupSnapshots}
+                initialSubTab={codexInitialTab}
+                onSaveCodexEntry={handleSaveCodexEntry}
+                onSaveKnowledgeEntry={handleSaveKnowledgeEntry}
+                onSaveRpgState={handleSaveRpgState}
+                onCreateManualBackup={handleCreateManualBackup}
+                onRestoreBackup={handleRestoreBackup}
+                onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
+              />
+            )}
+
+            {activeSheet === 'agent' && (
+              <AgentSheet
+                project={project}
+                chapter={activeChapter}
+                allChapters={chapters}
+                activeArc={activeArc}
+                ruleDocs={ruleDocs}
+                codexEntries={codexEntries}
+                knowledgeMatrix={knowledgeMatrix}
+                rpgState={activeRpgState}
+                settings={settings}
+                activeRun={activeRun}
+                isRunning={isPipelineRunning}
+                onChangeMode={(mode: PipelineRunMode) =>
+                  handleSaveSettings({ ...settings, pipelineMode: mode })
+                }
+                onToggleFogOfWar={() =>
+                  handleSaveSettings({ ...settings, fogOfWarEnabled: !settings.fogOfWarEnabled })
+                }
+                onToggleCheckpoint1={() =>
+                  handleSaveSettings({
+                    ...settings,
+                    checkpoint1PauseEnabled: !settings.checkpoint1PauseEnabled,
+                  })
+                }
+                onUpdateSettings={handleSaveSettings}
+                onRunOrResume={handleRunOrResume}
+                onRunSingleStep={handleRunSingleStep}
+                onPasteExternalOutput={handlePasteExternalOutput}
+                onPauseRun={handlePauseRun}
+                onResetRun={handleResetRun}
+                onCommitProseToCanvas={handleCommitProseToCanvas}
+                onUndoHardPatch={handleUndoHardPatch}
+                onRespondSoftFix={handleRespondSoftFix}
+                onAcceptAllSoftFixes={handleAcceptAllSoftFixes}
+                onCommitLockinDelta={handleCommitLockinDelta}
+              />
+            )}
+
+            {activeSheet === 'review' && (
+              <ReviewLockSheet
+                chapter={activeChapter}
+                ruleDocs={ruleDocs}
+                lintReport={lintReport}
+                humanEditDiffs={humanEditDiffs}
+                activeRun={activeRun}
+                isPipelineRunning={isPipelineRunning}
+                onApplySingleFix={handleApplySingleFix}
+                onApplyAllDeterministicFixes={handleApplyAllDeterministicFixes}
+                onUndoHardPatch={handleUndoHardPatch}
+                onRespondSoftFix={handleRespondSoftFix}
+                onAcceptAllSoftFixes={handleAcceptAllSoftFixes}
+                onApplyDeltaItem={handleApplyDeltaItem}
+                onUpdateChapterMeta={handleUpdateChapterMeta}
+                onRunStep7ExtractDelta={() => handleRunSingleStep('step7_lockin')}
+                onCommitLockinDelta={handleCommitLockinDelta}
+                onLockChapter={handleLockChapter}
+                onSaveRuleDoc={handleSaveRuleDoc}
+                onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
+              />
+            )}
+          </Suspense>
+          </BottomSheet>
+        </Suspense>
+      )}
+
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            settings={settings}
+            ruleDocs={ruleDocs}
+            syncProgress={syncProgress}
+            pinRequired={pinRequired}
+            onLockApp={() => {
+              clearStoredAppPin();
+              setSettingsOpen(false);
+              setPinLocked(true);
+            }}
+            onClose={() => setSettingsOpen(false)}
+            onSaveSettings={handleSaveSettings}
+            onSaveRuleDoc={handleSaveRuleDoc}
+            onImportRuleDocFromDrive={handleImportRuleDocFromDrive}
+            onOpenDriveBatchDrawer={(cfg) => setDriveBatchConfig(cfg)}
+            onPushBackupToDrive={handlePushBackupToDrive}
+            onSyncLocalToCloud={handleSyncLocalToCloud}
+          />
+        </Suspense>
+      )}
+
+      {driveBatchConfig && (
+        <Suspense fallback={null}>
+          <DriveBatchSyncDrawer
+            open={Boolean(driveBatchConfig)}
+            driveBridge={driveBatchConfig}
+            onClose={() => setDriveBatchConfig(null)}
+            onCommitBatchDocs={handleCommitBatchDocs}
+            onImportCodex01Items={handleImportCodex01Items}
+          />
+        </Suspense>
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-neutral-900 dark:bg-[#1E2330] text-[#F7F4EC] border border-[#C89B54]/40 text-xs shadow-lg max-w-[90vw] truncate"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

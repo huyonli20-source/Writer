@@ -1,0 +1,902 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  CloudDownload,
+  Code2,
+  Download,
+  EyeOff,
+  FilePlus2,
+  FolderPlus,
+  FolderTree,
+  Layers,
+  Lock,
+  RefreshCw,
+  Save,
+  ShieldAlert,
+  Upload,
+} from 'lucide-react';
+import {
+  getExactRawMarkdownForExport,
+  parseV2ArcMarkdown,
+} from '../../engines/markdownArcParser';
+import type {
+  ArcEra,
+  ArcMapMode,
+  ArcOutlineRecord,
+  ChapterRecord,
+  DriveBridgeConfig,
+} from '../../types/database';
+import { DriveFilePickerPanel } from './DriveFilePickerPanel';
+
+interface ArcSheetProps {
+  arcs: ArcOutlineRecord[];
+  chapters: ChapterRecord[];
+  activeChapterId: string;
+  driveBridge: DriveBridgeConfig;
+  onSelectChapter: (chapterId: string) => void;
+  onCreateChapter: (arcCode: string) => Promise<void>;
+  onUploadArcMarkdown: (arc: ArcOutlineRecord, parsedWarnings: string[]) => Promise<void>;
+  onSyncSection1ToCodex: (arc: ArcOutlineRecord) => Promise<{
+    codexCount: number;
+    knowledgeCount: number;
+  }>;
+  onCreateArc: (input: {
+    arc_code: string;
+    title: string;
+    era: ArcEra;
+    map_mode: ArcMapMode;
+  }) => Promise<ArcOutlineRecord | null>;
+}
+
+const ERA_ORDER: ArcEra[] = ['Kỷ Nguyên I', 'Kỷ Nguyên II', 'Kỷ Nguyên III'];
+
+export const ArcSheet: React.FC<ArcSheetProps> = ({
+  arcs,
+  chapters,
+  activeChapterId,
+  driveBridge,
+  onSelectChapter,
+  onCreateChapter,
+  onUploadArcMarkdown,
+  onSyncSection1ToCodex,
+  onCreateArc,
+}) => {
+  const [selectedArcId, setSelectedArcId] = useState<string>(
+    arcs.find((a) => a.status === 'active')?.id ?? arcs[0]?.id ?? '',
+  );
+  const [expandedSection, setExpandedSection] = useState<1 | 2 | 3 | 4 | null>(1);
+  const [viewMode, setViewMode] = useState<'structured' | 'raw_md'>('structured');
+  const [rawDraft, setRawDraft] = useState<string>('');
+  const [isSyncingSec1, setIsSyncingSec1] = useState(false);
+  const [showNewArcForm, setShowNewArcForm] = useState(false);
+  const [showDrivePicker, setShowDrivePicker] = useState(false);
+  const [newArcCode, setNewArcCode] = useState('05.2');
+  const [newArcTitle, setNewArcTitle] = useState('');
+  const [newArcEra, setNewArcEra] = useState<ArcEra>('Kỷ Nguyên III');
+  const [newArcMapMode, setNewArcMapMode] = useState<ArcMapMode>('CHANGE_MAP');
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const selectedArc = useMemo(
+    () => arcs.find((a) => a.id === selectedArcId) ?? arcs[0] ?? null,
+    [arcs, selectedArcId],
+  );
+
+  const erasWithArcs = useMemo(() => {
+    return ERA_ORDER.map((era) => ({
+      era,
+      items: arcs.filter((a) => a.era === era),
+    })).filter((group) => group.items.length > 0);
+  }, [arcs]);
+
+  const handleSelectArc = (arc: ArcOutlineRecord) => {
+    setSelectedArcId(arc.id);
+    setRawDraft(arc.raw_md);
+    setImportNotice(null);
+  };
+
+  const handleOpenRawMode = () => {
+    if (selectedArc) {
+      setRawDraft(selectedArc.raw_md);
+    }
+    setViewMode('raw_md');
+  };
+
+  /**
+   * Section 6 Export .md: Downloads exact `raw_md` verbatim directly to device storage.
+   */
+  const handleDownloadMd = (arc: ArcOutlineRecord) => {
+    const exactMd = getExactRawMarkdownForExport(arc);
+    const blob = new Blob([exactMd], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const safeCode = arc.arc_code.replace(/\.$/, '').replace(/[^a-z0-9.]+/gi, '_');
+    const safeTitle = arc.title
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, '-')
+      .replace(/^-+|-+$/g, '');
+    link.download = `${safeCode}_${safeTitle || 'sub-arc'}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  /**
+   * Section 6 Import / Overwrite .md:
+   * 1. Auto-creates `backup_snapshots` (`pre_upload_{arc_code}`) containing previous `raw_md` (handled in App).
+   * 2. Overwrites `raw_md` verbatim.
+   * 3. Runs resilient V2 4-section Markdown parser.
+   * 4. Parser Fallback Guarantee: even on deviated structure, `raw_md` remains 100% intact for Layer 1 Cache.
+   */
+  const commitRawMarkdown = async (rawMd: string, sourceLabel: string) => {
+    if (!selectedArc) return;
+    const parsed = parseV2ArcMarkdown(rawMd, {
+      title: selectedArc.title,
+      arc_code: selectedArc.arc_code,
+      era: selectedArc.era,
+      map_mode: selectedArc.map_mode,
+    });
+
+    const updatedArc: ArcOutlineRecord = {
+      ...selectedArc,
+      title: parsed.title,
+      arc_code: parsed.arc_code,
+      era: parsed.era,
+      map_mode: parsed.map_mode,
+      raw_md: rawMd,
+      parsed_sections: parsed.parsed_sections,
+      updated_at: new Date().toISOString(),
+    };
+
+    await onUploadArcMarkdown(updatedArc, parsed.warnings);
+    setRawDraft(rawMd);
+    if (parsed.fallbackUsed) {
+      setImportNotice(
+        `Đã chụp bản sao lưu trước khi tải lên (${selectedArc.arc_code}) & lưu nguyên vẹn bản gốc từ ${sourceLabel}. Cấu trúc tự do — Bộ nhớ đệm vẫn hoạt động 100% bình thường.`,
+      );
+    } else if (parsed.warnings.length > 0) {
+      setImportNotice(
+        `Đã chụp bản sao lưu (${selectedArc.arc_code}) & nạp ${sourceLabel}. Lưu ý: ${parsed.warnings.join(' ')}`,
+      );
+    } else {
+      setImportNotice(
+        `Đã chụp bản sao lưu (${selectedArc.arc_code}) & tách gọn 4 mục từ ${sourceLabel}.`,
+      );
+    }
+  };
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedArc) return;
+    const rawMd = await file.text();
+    await commitRawMarkdown(rawMd, file.name);
+    e.target.value = '';
+  };
+
+  const handleSaveRawInline = async () => {
+    if (!selectedArc) return;
+    await commitRawMarkdown(rawDraft, 'Khung sửa văn bản gốc');
+    setViewMode('structured');
+  };
+
+  const handleSyncSec1 = async () => {
+    if (!selectedArc || isSyncingSec1) return;
+    setIsSyncingSec1(true);
+    try {
+      const res = await onSyncSection1ToCodex(selectedArc);
+      setImportNotice(
+        `Đã đồng bộ Mục I (${selectedArc.arc_code}): ${res.codexCount} Phục bút → Hồ sơ truyện · ${res.knowledgeCount} mục → Ma trận nhận thức.`,
+      );
+    } finally {
+      setIsSyncingSec1(false);
+    }
+  };
+
+  const handleCreateNewArcSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newArcCode.trim() || !newArcTitle.trim()) return;
+    const created = await onCreateArc({
+      arc_code: newArcCode.trim(),
+      title: newArcTitle.trim(),
+      era: newArcEra,
+      map_mode: newArcMapMode,
+    });
+    if (created) {
+      setSelectedArcId(created.id);
+      setRawDraft(created.raw_md);
+      setShowNewArcForm(false);
+      setNewArcTitle('');
+      setImportNotice(`Đã tạo tiểu chặng độc lập ${created.arc_code} (${created.era}).`);
+    }
+  };
+
+  const parsed = selectedArc?.parsed_sections;
+  const foreshadowRows = parsed?.foreshadowing_table ?? [];
+  const knowledgeRows = parsed?.knowledge_matrix_table ?? [];
+  const charDeltaItems = parsed?.char_delta_list ?? [];
+  const beatRows = parsed?.beat_cluster_table ?? [];
+  const exclusiveLaws = parsed?.exclusive_laws ?? [];
+  const mapSummary = parsed?.map_summary ?? '';
+  const hasSyncableSec1 = foreshadowRows.length > 0 || knowledgeRows.length > 0;
+  const hasFallbackWarning =
+    Boolean(parsed?.parser_fallback_used) || (parsed?.parse_warnings?.length ?? 0) > 0;
+  const mapModeLabel = (m: ArcMapMode) => (m === 'CHANGE_MAP' ? 'Đổi bản đồ' : 'Cùng bản đồ');
+
+  return (
+    <div className="space-y-5">
+      {/* Era Tree & Sub-Arc Switcher */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-medium text-neutral-500 dark:text-[#8E95A2]">
+            <FolderTree className="w-3.5 h-3.5 text-[#C89B54]" />
+            <span>Đại cương Chặng &amp; Tiểu chặng · 03. / 05.1a / 05.1b / 10.</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowNewArcForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] transition-colors cursor-pointer"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              <span>Tiểu chặng mới</span>
+            </button>
+            {selectedArc && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".md,.markdown,text/markdown,text/plain"
+                  onChange={handleFileSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowDrivePicker((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                    showDrivePicker
+                      ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
+                      : 'border-neutral-200 dark:border-[#272D3B] text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54]'
+                  }`}
+                  title="Kéo tệp .md hoặc Google Docs từ Google Drive (tự chụp bản sao lưu trước khi ghi đè)"
+                >
+                  <CloudDownload className="w-3.5 h-3.5" />
+                  <span>Kéo từ Drive</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] transition-colors cursor-pointer"
+                  title="Tự chụp bản sao lưu vào Kho sao lưu trước khi tải tệp .md lên ghi đè"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Tải lên .md</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadMd(selectedArc)}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] transition-colors cursor-pointer"
+                  title="Tải nguyên văn tệp đại cương .md về thiết bị"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Tải xuống .md</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Google Drive Sync Picker */}
+        {selectedArc && (
+          <DriveFilePickerPanel
+            open={showDrivePicker}
+            driveBridge={driveBridge}
+            title={`Kéo đại cương ${selectedArc.arc_code} từ Google Drive`}
+            confirmHint={`Tự động chụp bản sao lưu vào Kho sao lưu trước khi ghi đè đại cương ${selectedArc.arc_code}.`}
+            onClose={() => setShowDrivePicker(false)}
+            onSelectMarkdown={async (file) => {
+              await commitRawMarkdown(file.markdown, `Google Drive: ${file.name}`);
+            }}
+          />
+        )}
+
+        {/* Create new independent Sub-Arc */}
+        {showNewArcForm && (
+          <form
+            onSubmit={handleCreateNewArcSubmit}
+            className="rounded-2xl border border-[#C89B54]/40 bg-[#C89B54]/5 p-3.5 space-y-3"
+          >
+            <div className="text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+              Tạo Tiểu chặng độc lập (khung chuẩn 4 mục)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                value={newArcCode}
+                onChange={(e) => setNewArcCode(e.target.value)}
+                placeholder="Mã tiểu chặng (VD: 05.1c, 05.2a)"
+                className="min-h-[42px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-white dark:bg-[#0E1014] text-xs font-mono text-neutral-900 dark:text-[#F3F0E8]"
+                required
+              />
+              <input
+                type="text"
+                value={newArcTitle}
+                onChange={(e) => setNewArcTitle(e.target.value)}
+                placeholder="Tên tiểu chặng (VD: Chặng 5C — Hầm Ngục Hắc Vụ)"
+                className="min-h-[42px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-white dark:bg-[#0E1014] text-xs text-neutral-900 dark:text-[#F3F0E8]"
+                required
+              />
+              <select
+                value={newArcEra}
+                onChange={(e) => setNewArcEra(e.target.value as ArcEra)}
+                className="min-h-[42px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-white dark:bg-[#0E1014] text-xs text-neutral-900 dark:text-[#F3F0E8]"
+              >
+                {ERA_ORDER.map((era) => (
+                  <option key={era} value={era}>
+                    {era}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={newArcMapMode}
+                onChange={(e) => setNewArcMapMode(e.target.value as ArcMapMode)}
+                className="min-h-[42px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-white dark:bg-[#0E1014] text-xs text-neutral-900 dark:text-[#F3F0E8]"
+              >
+                <option value="SAME_MAP">Cùng bản đồ (Giữ nguyên bối cảnh)</option>
+                <option value="CHANGE_MAP">Đổi bản đồ (Sang vùng đất mới)</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowNewArcForm(false)}
+                className="min-h-[38px] px-3 rounded-xl text-xs text-neutral-500 hover:text-neutral-800 dark:text-[#8E95A2] cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="min-h-[38px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#D4A359] transition-colors cursor-pointer"
+              >
+                Tạo Tiểu chặng
+              </button>
+            </div>
+          </form>
+        )}
+
+        {importNotice && (
+          <div className="rounded-xl border border-[#C89B54]/40 bg-[#C89B54]/10 px-3.5 py-2.5 text-xs text-neutral-800 dark:text-[#EAE6DD]">
+            {importNotice}
+          </div>
+        )}
+
+        <div className="space-y-3">
+          {erasWithArcs.map((group) => (
+            <div key={group.era} className="space-y-1.5">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-neutral-400 dark:text-[#7E8594]">
+                {group.era}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {group.items.map((arc) => {
+                  const isSelected = selectedArc?.id === arc.id;
+                  const arcChapters = chapters.filter((c) => c.arc_code === arc.arc_code);
+                  return (
+                    <button
+                      key={arc.id}
+                      type="button"
+                      onClick={() => handleSelectArc(arc)}
+                      className={`text-left rounded-2xl border p-3.5 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'border-[#C89B54] bg-[#C89B54]/10'
+                          : 'border-neutral-200 dark:border-[#232836] bg-neutral-50/70 dark:bg-[#12151D] hover:border-neutral-300 dark:hover:border-[#343B4D]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                        <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                          {arc.arc_code}
+                        </span>
+                        <span className="tabular-nums">
+                          {mapModeLabel(arc.map_mode)} · {arcChapters.length} chương
+                        </span>
+                      </div>
+                      <div className="mt-1 font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
+                        {arc.title}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Selected Arc Header + Mode Switcher */}
+      {selectedArc && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                {selectedArc.arc_code} {selectedArc.title}
+              </h3>
+              <div className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                {selectedArc.era} · {mapModeLabel(selectedArc.map_mode)} ·{' '}
+                {selectedArc.raw_md.length.toLocaleString('vi-VN')} ký tự
+              </div>
+            </div>
+            <div className="inline-flex rounded-xl border border-neutral-200 dark:border-[#272D3B] p-0.5 bg-neutral-100/70 dark:bg-[#12151D]">
+              <button
+                type="button"
+                onClick={() => setViewMode('structured')}
+                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  viewMode === 'structured'
+                    ? 'bg-white dark:bg-[#1C212E] text-neutral-900 dark:text-[#F3F0E8] shadow-xs'
+                    : 'text-neutral-500 dark:text-[#8E95A2]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Khung 4 mục</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenRawMode}
+                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  viewMode === 'raw_md'
+                    ? 'bg-white dark:bg-[#1C212E] text-neutral-900 dark:text-[#F3F0E8] shadow-xs'
+                    : 'text-neutral-500 dark:text-[#8E95A2]'
+                }`}
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                <span>Bản gốc .md</span>
+              </button>
+            </div>
+          </div>
+
+          {hasFallbackWarning && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <div className="space-y-0.5">
+                <div className="font-semibold">
+                  Bảo toàn văn bản gốc · Nội dung giữ nguyên 100% cho Bộ nhớ đệm
+                </div>
+                <div className="opacity-90">
+                  {(parsed?.parse_warnings ?? []).join(' ')}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {viewMode === 'raw_md' ? (
+            <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                <span>
+                  Chỉnh sửa trực tiếp văn bản đại cương gốc — tự động chụp bản sao lưu vào Kho sao lưu trước khi ghi đè.
+                </span>
+              </div>
+              <textarea
+                value={rawDraft}
+                onChange={(e) => setRawDraft(e.target.value)}
+                rows={16}
+                spellCheck={false}
+                className="w-full rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-neutral-50 dark:bg-[#0E1014] p-3 font-mono text-xs leading-relaxed text-neutral-800 dark:text-[#E5E2D9] focus:outline-none focus:border-[#C89B54]"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('structured')}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-600 dark:text-[#A6ADB9] cursor-pointer"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveRawInline}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#D4A359] transition-colors cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Sao lưu &amp; Lưu bản gốc</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {/* SECTION I: Foreshadowing Table + Knowledge Matrix Table + 1-Tap Sync */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setExpandedSection(expandedSection === 1 ? null : 1)}
+                  className="w-full min-h-[46px] px-4 py-2.5 flex items-center justify-between text-left cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-neutral-900 dark:text-[#EAE6DD]">
+                      I. Sổ Phục Bút (F-xxx) &amp; Ma Trận Nhận Thức
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-[#8E95A2]">
+                      {foreshadowRows.length} phục bút · {knowledgeRows.length} mục nhận thức
+                    </div>
+                  </div>
+                  {expandedSection === 1 ? (
+                    <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                  )}
+                </button>
+
+                {expandedSection === 1 && (
+                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#1E222E] space-y-3.5">
+                    {hasSyncableSec1 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C89B54]/30 bg-[#C89B54]/8 px-3 py-2">
+                        <span className="text-[11px] text-neutral-700 dark:text-[#D5D0C5]">
+                          Đồng bộ 1 chạm bảng Mục I vào Hồ sơ truyện &amp; Ma trận nhận thức (không ghi đè dữ liệu cũ).
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleSyncSec1}
+                          disabled={isSyncingSec1}
+                          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#D4A359] disabled:opacity-60 transition-colors cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSec1 ? 'animate-spin' : ''}`} />
+                          <span>
+                            Đồng bộ {foreshadowRows.length} phục bút · {knowledgeRows.length} nhận thức
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Foreshadowing Table */}
+                    {foreshadowRows.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-[#7E8594]">
+                          Bảng Phục Bút (F-xxx)
+                        </div>
+                        <div className="overflow-x-auto rounded-xl border border-neutral-200 dark:border-[#232836]">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead className="bg-neutral-50 dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                              <tr>
+                                <th className="px-3 py-2 font-mono font-medium">Mã</th>
+                                <th className="px-3 py-2 font-medium">Nội dung</th>
+                                <th className="px-3 py-2 font-mono font-medium">Trạng thái</th>
+                                <th className="px-3 py-2 font-mono font-medium">Mốc giải</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-neutral-100 dark:divide-[#1E222E]">
+                              {foreshadowRows.map((row, idx) => (
+                                <tr key={`${row.code}-${idx}`}>
+                                  <td className="px-3 py-2 font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359] whitespace-nowrap align-top">
+                                    {row.code}
+                                  </td>
+                                  <td className="px-3 py-2 text-neutral-700 dark:text-[#D5D0C5] align-top">
+                                    {row.summary}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono text-[11px] text-neutral-500 dark:text-[#8E95A2] whitespace-nowrap align-top">
+                                    {row.status}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono text-[11px] text-neutral-500 dark:text-[#8E95A2] whitespace-nowrap align-top">
+                                    {row.target || '—'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Knowledge Matrix Table */}
+                    {knowledgeRows.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-[#7E8594]">
+                          Ma Trận Nhận Thức (Ai biết / Chưa biết)
+                        </div>
+                        <div className="overflow-x-auto rounded-xl border border-neutral-200 dark:border-[#232836]">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead className="bg-neutral-50 dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                              <tr>
+                                <th className="px-3 py-2 font-mono font-medium">Đối tượng / Mã</th>
+                                <th className="px-3 py-2 font-medium">Sự thật cốt lõi</th>
+                                <th className="px-3 py-2 font-medium text-emerald-700 dark:text-emerald-400">
+                                  ĐÃ BIẾT
+                                </th>
+                                <th className="px-3 py-2 font-medium text-amber-700 dark:text-amber-400">
+                                  CHƯA BIẾT / CẤM LỘ
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-neutral-100 dark:divide-[#1E222E]">
+                              {knowledgeRows.map((row, idx) => (
+                                <tr key={`${row.secret_code}-${idx}`}>
+                                  <td className="px-3 py-2 font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359] whitespace-nowrap align-top">
+                                    {row.secret_code}
+                                  </td>
+                                  <td className="px-3 py-2 text-neutral-700 dark:text-[#D5D0C5] align-top">
+                                    {row.fact_summary}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono text-[11px] text-emerald-700 dark:text-emerald-400 align-top">
+                                    {row.known_by_raw}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono text-[11px] text-amber-700 dark:text-amber-400 align-top">
+                                    {row.unknown_to_raw}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {foreshadowRows.length === 0 && knowledgeRows.length === 0 && (
+                      <div className="text-xs leading-relaxed text-neutral-600 dark:text-[#A6ADB9] whitespace-pre-wrap">
+                        {parsed?.sec1_foreshadowing || '—'}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* SECTION II: Character Delta List */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setExpandedSection(expandedSection === 2 ? null : 2)}
+                  className="w-full min-h-[46px] px-4 py-2.5 flex items-center justify-between text-left cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-neutral-900 dark:text-[#EAE6DD]">
+                      II. Biến động nhân vật trong chặng
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-[#8E95A2]">
+                      {charDeltaItems.length} nhân vật hoạt động
+                    </div>
+                  </div>
+                  {expandedSection === 2 ? (
+                    <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                  )}
+                </button>
+                {expandedSection === 2 && (
+                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#1E222E] space-y-2">
+                    {charDeltaItems.length > 0 ? (
+                      charDeltaItems.map((item, idx) => (
+                        <div
+                          key={`${item.entity_code}-${idx}`}
+                          className="rounded-xl border border-neutral-100 dark:border-[#1E222E] bg-neutral-50/60 dark:bg-[#161A24] px-3 py-2 text-xs leading-relaxed"
+                        >
+                          <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359] mr-2">
+                            {item.entity_code === 'NOTE' ? '•' : item.entity_code}
+                          </span>
+                          <span className="text-neutral-700 dark:text-[#D5D0C5]">{item.delta}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-xs text-neutral-600 dark:text-[#A6ADB9] whitespace-pre-wrap">
+                        {parsed?.sec2_char_delta || '—'}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* SECTION III: 4-Column Beat Cluster Table */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setExpandedSection(expandedSection === 3 ? null : 3)}
+                  className="w-full min-h-[46px] px-4 py-2.5 flex items-center justify-between text-left cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-neutral-900 dark:text-[#EAE6DD]">
+                      III. Bảng Cụm Nhịp Chi Tiết (4 cột)
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-[#8E95A2]">
+                      {beatRows.length} cụm nhịp · ký hiệu [»] [◎] || · T1–T4 · Móc câu · [MC CHƯA BIẾT]
+                    </div>
+                  </div>
+                  {expandedSection === 3 ? (
+                    <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                  )}
+                </button>
+                {expandedSection === 3 && (
+                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#1E222E]">
+                    {beatRows.length > 0 ? (
+                      <div className="overflow-x-auto rounded-xl border border-neutral-200 dark:border-[#232836]">
+                        <table className="w-full text-left text-xs border-collapse">
+                          <thead className="bg-neutral-50 dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                            <tr>
+                              <th className="px-3 py-2 font-mono font-medium">Cụm nhịp</th>
+                              <th className="px-3 py-2 font-medium">Chuỗi diễn biến</th>
+                              <th className="px-3 py-2 font-mono font-medium">Kết quả &amp; Móc câu</th>
+                              <th className="px-3 py-2 font-medium">Neo luật &amp; Cấm lộ</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-neutral-100 dark:divide-[#1E222E]">
+                            {beatRows.map((row, idx) => (
+                              <tr key={`${row.cluster_id}-${idx}`}>
+                                <td className="px-3 py-2.5 align-top">
+                                  <div className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                                    {row.cluster_id}
+                                  </div>
+                                  {row.status && (
+                                    <div className="mt-1 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                                      {row.status}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5 align-top text-neutral-700 dark:text-[#D5D0C5] leading-relaxed">
+                                  {row.pacing_markers.length > 0 && (
+                                    <span className="font-mono text-[11px] font-semibold text-[#9A6B26] dark:text-[#D4A359] mr-1.5">
+                                      {row.pacing_markers.join(' ')}
+                                    </span>
+                                  )}
+                                  <span>{row.summary}</span>
+                                </td>
+                                <td className="px-3 py-2.5 align-top text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
+                                  {row.tone_tags.length > 0 ? row.tone_tags.join(' · ') : '—'}
+                                </td>
+                                <td className="px-3 py-2.5 align-top space-y-1.5">
+                                  {row.hook && (
+                                    <div className="text-neutral-700 dark:text-[#D5D0C5]">
+                                      {row.hook}
+                                    </div>
+                                  )}
+                                  {row.pov_blindspot && (
+                                    <div className="inline-flex items-center gap-1 font-mono text-[11px] text-amber-700 dark:text-amber-400">
+                                      <EyeOff className="w-3 h-3 shrink-0" />
+                                      <span>{row.pov_blindspot}</span>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-neutral-500">—</div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* SECTION IV: Map Summary (4-6 lines) + Exclusive Laws ([W1], [W2]...) */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setExpandedSection(expandedSection === 4 ? null : 4)}
+                  className="w-full min-h-[46px] px-4 py-2.5 flex items-center justify-between text-left cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-neutral-900 dark:text-[#EAE6DD]">
+                      IV. Tóm tắt Bản đồ &amp; Kho Luật Độc Quyền Chặng ([W1], [W2]...)
+                    </div>
+                    <div className="text-[11px] tabular-nums text-neutral-500 dark:text-[#8E95A2]">
+                      {exclusiveLaws.length} quy luật đặc thù · {mapModeLabel(selectedArc.map_mode)}
+                    </div>
+                  </div>
+                  {expandedSection === 4 ? (
+                    <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                  )}
+                </button>
+                {expandedSection === 4 && (
+                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#1E222E] space-y-3">
+                    {mapSummary && (
+                      <div className="rounded-xl border border-neutral-100 dark:border-[#1E222E] bg-neutral-50/70 dark:bg-[#161A24] p-3 text-xs leading-relaxed text-neutral-700 dark:text-[#D5D0C5] whitespace-pre-line">
+                        {mapSummary}
+                      </div>
+                    )}
+                    {exclusiveLaws.length > 0 ? (
+                      <div className="space-y-2">
+                        {exclusiveLaws.map((law, idx) => (
+                          <div
+                            key={`${law.code}-${idx}`}
+                            className="rounded-xl border border-neutral-200/80 dark:border-[#252B3A] px-3 py-2.5 text-xs space-y-0.5"
+                          >
+                            <div className="flex items-center gap-2">
+                              <ShieldAlert className="w-3.5 h-3.5 text-[#C89B54] shrink-0" />
+                              <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                                [{law.code}]
+                              </span>
+                              <span className="font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                                {law.title}
+                              </span>
+                            </div>
+                            <p className="text-neutral-600 dark:text-[#A6ADB9] pl-5.5 leading-relaxed">
+                              {law.rule}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <ul className="space-y-1.5 list-disc pl-4 text-xs text-neutral-600 dark:text-[#A6ADB9]">
+                        {(parsed?.sec4_map_and_laws ?? []).map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Chapters inside Selected Arc */}
+      {selectedArc && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+              Danh Sách Chương ({selectedArc.arc_code})
+            </h3>
+            <button
+              type="button"
+              onClick={() => onCreateChapter(selectedArc.arc_code)}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#D4A359] text-xs font-medium hover:bg-[#C89B54]/25 transition-colors cursor-pointer"
+            >
+              <FilePlus2 className="w-3.5 h-3.5" />
+              <span>Chương mới</span>
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {chapters
+              .filter((c) => c.arc_code === selectedArc.arc_code)
+              .sort((a, b) => b.chapter_num - a.chapter_num)
+              .map((ch) => {
+                const isActive = ch.id === activeChapterId;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => onSelectChapter(ch.id)}
+                    className={`w-full text-left rounded-2xl border p-3.5 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'border-[#C89B54] bg-[#C89B54]/10'
+                        : 'border-neutral-200 dark:border-[#232836] bg-neutral-50/70 dark:bg-[#12151D] hover:border-neutral-300 dark:hover:border-[#343B4D]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono tabular-nums text-xs font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                          Ch.{ch.chapter_num}
+                        </span>
+                        <span className="text-sm font-medium text-neutral-900 dark:text-[#F3F0E8] truncate">
+                          {ch.title}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-neutral-500 dark:text-[#8E95A2] shrink-0">
+                        {ch.status === 'locked' && <Lock className="w-3 h-3 text-emerald-500" />}
+                        <span className="font-mono tabular-nums">
+                          {ch.word_count.toLocaleString('vi-VN')} chữ
+                        </span>
+                      </div>
+                    </div>
+                    {ch.summary_short && (
+                      <p className="mt-1.5 text-xs text-neutral-500 dark:text-[#8E95A2] line-clamp-2">
+                        {ch.summary_short}
+                      </p>
+                    )}
+                  </button>
+                );
+              })}
+            {chapters.filter((c) => c.arc_code === selectedArc.arc_code).length === 0 && (
+              <div className="rounded-2xl border border-dashed border-neutral-200 dark:border-[#232836] p-4 text-center text-xs text-neutral-500 dark:text-[#8E95A2]">
+                Chưa có chương nào trong chặng {selectedArc.arc_code}. Nhấn &ldquo;Chương mới&rdquo; để khởi tạo.
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};
