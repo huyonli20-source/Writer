@@ -5,6 +5,7 @@ import type {
   SceneClicheAlert,
   Tier1LintReport,
 } from '../types/linter';
+import { compileStructuredRulesForDoc } from './ruleDocParser';
 
 export function countWords(text: string): number {
   const trimmed = text.trim();
@@ -101,8 +102,11 @@ export function computeRetentionRate(aiText: string, humanText: string): number 
 
 function getStructuredRules(ruleDocs: RuleDocRecord[], docKey: '00c' | '00d'): StructuredRuleItem[] {
   const doc = ruleDocs.find((d) => d.doc_key === docKey);
-  if (!doc || !Array.isArray(doc.structured_json)) return [];
-  return doc.structured_json;
+  if (!doc) return [];
+  if (Array.isArray(doc.structured_json) && doc.structured_json.length > 0) {
+    return doc.structured_json;
+  }
+  return compileStructuredRulesForDoc(docKey, doc.content_md) ?? [];
 }
 
 // Section 5.3 Step 5 Tier-1 AI Cliché Frequency Counter (> 2 occurrences per scene)

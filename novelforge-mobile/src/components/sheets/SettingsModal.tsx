@@ -18,10 +18,12 @@ import {
   LogOut,
   Save,
   ShieldCheck,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { fetchProxyHealth, type ProxyHealthStatus } from '../../engines/aiClient';
 import { runDeadlockTest } from '../../engines/deadlockTester';
+import { compileStructuredRulesForDoc } from '../../engines/ruleDocParser';
 import {
   getEffectiveOAuthClientId,
   getGoogleDriveAuthState,
@@ -58,6 +60,7 @@ interface SettingsModalProps {
   onClose: () => void;
   onSaveSettings: (next: StudioSettings) => Promise<void>;
   onSaveRuleDoc: (doc: RuleDocRecord) => Promise<void>;
+  onSeedDefaultSkills?: (overwrite?: boolean) => Promise<number>;
   onImportRuleDocFromDrive?: (doc: RuleDocRecord, sourceName: string) => Promise<void>;
   onOpenDriveBatchDrawer?: (config: DriveBridgeConfig) => void;
   onPushBackupToDrive?: (
@@ -80,6 +83,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onSaveSettings,
   onSaveRuleDoc,
+  onSeedDefaultSkills,
   onImportRuleDocFromDrive,
   onOpenDriveBatchDrawer,
   onPushBackupToDrive,
@@ -122,8 +126,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Section 5.3 Step 5 — Live Deadlock Unit Test inside Rule Editor on every edit to 00d / 00c / tone_1-4
   const liveDeadlockReport = useMemo(() => {
+    const compiled = compileStructuredRulesForDoc(selectedDocKey, docContentDraft);
     const simulatedDocs = ruleDocs.map((d) =>
-      d.doc_key === selectedDocKey ? { ...d, content_md: docContentDraft } : d,
+      d.doc_key === selectedDocKey
+        ? { ...d, content_md: docContentDraft, structured_json: compiled ?? d.structured_json }
+        : d,
     );
     return runDeadlockTest(simulatedDocs);
   }, [ruleDocs, selectedDocKey, docContentDraft]);
@@ -138,20 +145,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const buildRuleDocPayload = (key: RuleDocKey, contentMd: string, titleOverride?: string): RuleDocRecord => {
     const existing = ruleDocs.find((d) => d.doc_key === key);
+    const compiled = compileStructuredRulesForDoc(key, contentMd);
     if (existing) {
       return {
         ...existing,
         content_md: contentMd,
+        structured_json: compiled ?? existing.structured_json,
         updated_at: new Date().toISOString(),
       };
     }
+    const meta = ALL_RULE_DOC_OPTIONS.find((opt) => opt.key === key);
     return {
       id: createUuid(),
       project_id: projectId ?? ruleDocs[0]?.project_id ?? DEFAULT_PROJECT_ID,
       doc_key: key,
-      title: titleOverride ?? key.toUpperCase(),
+      title: titleOverride ?? meta?.label ?? key.toUpperCase(),
       content_md: contentMd,
-      structured_json: null,
+      structured_json: compiled,
       updated_at: new Date().toISOString(),
     };
   };
@@ -1072,19 +1082,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     );
                   })}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowRuleDrivePicker((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                    showRuleDrivePicker
-                      ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
-                      : 'border-neutral-200 dark:border-[#272D3B] text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54]'
-                  }`}
-                  title="Tự lưu bản dự phòng trước khi ghi đè tài liệu luật"
-                >
-                  <CloudDownload className="w-3.5 h-3.5" />
-                  <span>Kéo từ Drive</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {onSeedDefaultSkills && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const count = await onSeedDefaultSkills(false);
+                        setSavedNotice(
+                          count > 0
+                            ? `Đã nạp ${count} Skill bản App vào Tài liệu luật (bạn có thể sửa tự do ngay tại đây).`
+                            : 'Cả 10 Skill đều đã có dữ liệu — bạn có thể chỉnh sửa trực tiếp từng mục.',
+                        );
+                        setTimeout(() => setSavedNotice(null), 3000);
+                      }}
+                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-[#C89B54]/45 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-xs font-medium hover:bg-[#C89B54]/20 cursor-pointer"
+                      title="Nạp 10 Skill mẫu vào các ô đang trống (không ghi đè skill bạn đã tự sửa)"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Nạp 10 Skill mẫu</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowRuleDrivePicker((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                      showRuleDrivePicker
+                        ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
+                        : 'border-neutral-200 dark:border-[#272D3B] text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54]'
+                    }`}
+                    title="Tự lưu bản dự phòng trước khi ghi đè tài liệu luật"
+                  >
+                    <CloudDownload className="w-3.5 h-3.5" />
+                    <span>Kéo từ Drive</span>
+                  </button>
+                </div>
               </div>
 
               <DriveFilePickerPanel

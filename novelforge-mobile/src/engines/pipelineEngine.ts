@@ -189,7 +189,23 @@ function applyParsedArtifactsToCheckpoint(
         cp.selected_codex_codes = Array.from(codes);
       }
     }
-    if (stepKey === 'step2_outline_audit' && ctx.settings.checkpoint1PauseEnabled) {
+    if (stepKey === 'step1_outline' && ctx.settings.fastOutlineMode) {
+      if (cp.outline_spec) {
+        const missed = scanAliasesInOutline(cp.outline_spec, ctx.codexEntries);
+        cp.alias_detected_codes = missed;
+        if (missed.length > 0) {
+          cp.selected_codex_codes = Array.from(
+            new Set([...(cp.selected_codex_codes ?? []), ...missed]),
+          );
+        }
+      }
+      cp.step_statuses.step2_outline_audit = 'completed';
+      cp.step_outputs.step2_outline_audit =
+        'Đã gộp vào Bước 1 (Chế độ Dàn ý 1 lượt: tự nạp 00b./00c. & quét alias tự động).';
+      if (ctx.settings.checkpoint1PauseEnabled) {
+        pauseAtCheckpoint = 'checkpoint1_outline';
+      }
+    } else if (stepKey === 'step2_outline_audit' && ctx.settings.checkpoint1PauseEnabled) {
       pauseAtCheckpoint = 'checkpoint1_outline';
     }
   } else if (stepKey === 'step4_logic_audit') {
@@ -540,7 +556,10 @@ export async function executePipelineStep(
     }
 
     const parsedRes = applyParsedArtifactsToCheckpoint(nextRunBase, stepKey, outputText, ctx);
-    const nextStep = getNextStepKey(stepKey);
+    const nextStep =
+      stepKey === 'step1_outline' && ctx.settings.fastOutlineMode
+        ? 'step3_draft'
+        : getNextStepKey(stepKey);
 
     const completedRun: PipelineRunRecord = {
       ...nextRunBase,

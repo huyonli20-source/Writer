@@ -1,5 +1,6 @@
 import type { RuleDocRecord, ToneKey } from '../types/database';
 import type { DeadlockIssue, DeadlockReport } from '../types/linter';
+import { compileStructuredRulesForDoc } from './ruleDocParser';
 
 export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
   const doc00d = ruleDocs.find((d) => d.doc_key === '00d');
@@ -12,8 +13,18 @@ export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
       d.doc_key === 'tone_4',
   );
 
-  const blacklist = Array.isArray(doc00d?.structured_json) ? doc00d.structured_json : [];
-  const replacements = Array.isArray(doc00c?.structured_json) ? doc00c.structured_json : [];
+  const blacklist =
+    Array.isArray(doc00d?.structured_json) && doc00d.structured_json.length > 0
+      ? doc00d.structured_json
+      : doc00d
+        ? (compileStructuredRulesForDoc('00d', doc00d.content_md) ?? [])
+        : [];
+  const replacements =
+    Array.isArray(doc00c?.structured_json) && doc00c.structured_json.length > 0
+      ? doc00c.structured_json
+      : doc00c
+        ? (compileStructuredRulesForDoc('00c', doc00c.content_md) ?? [])
+        : [];
 
   const issues: DeadlockIssue[] = [];
   let checkedRules = blacklist.length + replacements.length + toneDocs.length;

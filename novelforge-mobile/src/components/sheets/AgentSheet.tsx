@@ -60,6 +60,7 @@ interface AgentSheetProps {
   onChangeMode: (mode: PipelineRunMode) => void;
   onToggleFogOfWar: () => void;
   onToggleCheckpoint1: () => void;
+  onToggleFastOutline?: () => void;
   onUpdateSettings: (next: StudioSettings) => Promise<void>;
   onRunOrResume: () => Promise<void>;
   onRunSingleStep: (stepKey: PipelineStepKey, sceneNo?: number) => Promise<void>;
@@ -88,6 +89,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
   onChangeMode,
   onToggleFogOfWar,
   onToggleCheckpoint1,
+  onToggleFastOutline,
   onUpdateSettings,
   onRunOrResume,
   onRunSingleStep,
@@ -250,6 +252,21 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
             <Flag className="w-3.5 h-3.5" />
             <span>Trạm dừng 1: {settings.checkpoint1PauseEnabled ? 'Bật' : 'Tắt'}</span>
           </button>
+
+          {onToggleFastOutline && (
+            <button
+              type="button"
+              onClick={onToggleFastOutline}
+              className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                settings.fastOutlineMode
+                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-neutral-200 dark:border-[#272D3B] text-neutral-500 dark:text-[#8E95A2]'
+              }`}
+              title="Gộp Bước 1 + Bước 2 thành 1 lượt gọi AI (tự nạp nhánh 00b., 00c. và quét alias bằng code)"
+            >
+              <span>Dàn ý 1 lượt: {settings.fastOutlineMode ? 'Bật' : 'Tắt'}</span>
+            </button>
+          )}
 
           <button
             type="button"

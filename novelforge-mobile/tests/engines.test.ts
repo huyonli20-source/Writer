@@ -52,6 +52,15 @@ import { MOCK_STUDIO_FIXTURE } from './mockFixture';
 import type { RuleDocRecord } from '../src/types/database';
 import type { LintMatch } from '../src/types/linter';
 import { commitAtomicLockinDelta } from '../src/engines/pipelineEngine';
+import {
+  extractRelevant00bBranches,
+  extractSemantic00dMarkdown,
+  parse00cMarkdownToRules,
+  parse00dMarkdownToRules,
+} from '../src/engines/ruleDocParser';
+import { parseHotProfile01Markdown } from '../src/engines/codex01Parser';
+import { compileMaintenancePrompt } from '../src/engines/maintenanceEngine';
+import { buildDefaultSkillRuleDocs } from '../src/storage/defaultAppSkills';
 import type { StorageAdapter } from '../src/storage/StorageAdapter';
 import type { LockinDelta, LogicErrorCard, OutlineSpec, StyleErrorCard } from '../src/types/pipeline';
 
@@ -526,9 +535,9 @@ describe('contextCompiler Cache Hit prefix ordering & Fog-of-War', () => {
     assert.equal(sc1.prefixCacheKey, sc2.prefixCacheKey);
     assert.equal(sc2.prefixCacheKey, full.prefixCacheKey);
 
-    const idxSkill = sc1.layer1FrozenCachePrefix.indexOf('[SKILL_DRAFT');
     const idx00a = sc1.layer1FrozenCachePrefix.indexOf('[00A');
-    assert.ok(idxSkill >= 0 && idx00a > idxSkill);
+    const idxSkill = sc1.layer1FrozenCachePrefix.indexOf('[SKILL_DRAFT');
+    assert.ok(idx00a >= 0 && idxSkill > idx00a);
 
     assert.ok(sc1.layer2RoleOrTone.includes('TONE_1'));
     assert.ok(sc2.layer2RoleOrTone.includes('TONE_3'));
@@ -1063,6 +1072,209 @@ describe('Google Drive Direct OAuth client', () => {
       signOutGoogleDrive();
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('Data-driven parsers, Step 3 Tầng A injection, and Maintenance runners', () => {
+  it('dynamically compiles 00d/00c Markdown into Tier-1 rules with zero hardcoded terms', () => {
+    const md00d = [
+      '## Mục 0 · Top Lỗi Đỏ',
+      '| Cụm cấm | Thay thế | Ghi chú |',
+      '| --- | --- | --- |',
+      '| "rãnh khắc ma pháp" | mạch trận | Thuật ngữ sai |',
+      '- "bỗng chốc" -> thoắt cái',
+      '## Mục 6 · Lỗi ngữ nghĩa & Văn phong',
+      '- Không viết câu kết kiểu trailer phim.',
+    ].join('\n');
+    const md00c = [
+      '## Thuật ngữ chuẩn',
+      '| Từ cũ | Từ chuẩn |',
+      '| --- | --- |',
+      '| rãnh khắc ma pháp | mạch trận, đường trận |',
+    ].join('\n');
+
+    const rules00d = parse00dMarkdownToRules(md00d);
+    const rules00c = parse00cMarkdownToRules(md00c);
+    assert.ok(rules00d.length >= 2);
+    assert.ok(rules00c.length >= 1);
+
+    const fakeDocs: RuleDocRecord[] = [
+      {
+        id: 'd00d',
+        project_id: 'p1',
+        doc_key: '00d',
+        title: '00d',
+        content_md: md00d,
+        structured_json: null,
+        updated_at: new Date().toISOString(),
+      },
+      {
+        id: 'd00c',
+        project_id: 'p1',
+        doc_key: '00c',
+        title: '00c',
+        content_md: md00c,
+        structured_json: null,
+        updated_at: new Date().toISOString(),
+      },
+    ];
+    const report = runTier1Lint('Ryan nhìn rãnh khắc ma pháp rồi bỗng chốc lùi lại.', fakeDocs);
+    assert.equal(report.matches.length, 2);
+    assert.ok(report.matches[0].suggestions.includes('mạch trận'));
+
+    const semanticOnly = extractSemantic00dMarkdown(md00d);
+    assert.ok(semanticOnly.includes('Mục 6'));
+    assert.ok(!semanticOnly.includes('rãnh khắc ma pháp'));
+  });
+
+  it('dynamically extracts only relevant 00b branches from headings without hardcoded lore', () => {
+    const sample00b = [
+      '## Mục I · Hệ thống Linh Hoàn',
+      'Trần tối đa 2-3 viên mỗi ngày, cần bảo quản chống xói mòn.',
+      'Lorem ipsum dolor sit amet '.repeat(35),
+      '## Mục II · Hệ thống Trận Pháp & Phù Văn',
+      'Mạch trận nối Trận Kỳ, trần <= 5 phù văn trên mỗi linh kiện.',
+      'Lorem ipsum dolor sit amet '.repeat(35),
+      '## Mục III · Cơ chế Tinh Cầu Huyết Nguyệt Mới',
+      'Cơ chế hoàn toàn mới tác giả mới thêm sau này: khi Huyết Nguyệt mọc thì mana tăng gấp đôi.',
+      'Lorem ipsum dolor sit amet '.repeat(35),
+    ].join('\n');
+
+    const res = extractRelevant00bBranches(
+      sample00b,
+      'Chương 200: Cả nhóm đối mặt Tinh Cầu Huyết Nguyệt vừa mọc trên đỉnh tháp.',
+    );
+    assert.equal(res.totalBranches, 3);
+    assert.equal(res.matchedHeadings.length, 1);
+    assert.ok(res.text.includes('Huyết Nguyệt mọc'));
+    assert.ok(!res.text.includes('Linh Hoàn'));
+    assert.ok(res.reductionPct > 50);
+  });
+
+  it('parses real Mục I–VI 01. HỒ SƠ NÓNG markdown into characters, dormant tier, locations, F-xxx, guardrails, and Mục VI', () => {
+    const sample01 = `
+## Mục I · Rào chắn bí mật
+- Cấm lộ danh tính thật của Lilith trước người ngoài.
+
+## Mục II · Nhân vật chính: Ryan
+- Định danh: Mạo hiểm giả Bậc 3.
+- Khẩu khí: Điềm tĩnh, hay độc thoại hài.
+- Trạng thái hiện tại: Đang ở Tầng 40.
+
+## Mục III · Nhân vật đang hoạt động
+### Mia
+- Định danh: Trinh sát tổ đội.
+- Khẩu khí: Hoạt bát, gọi Ryan bằng tên.
+- Ranh giới nhận thức: Chưa biết bí mật máy chủ Offline.
+- Trạng thái hiện tại: Đang canh cửa hầm.
+
+### Tầng Tạm Khuất Tuyến
+- **Elena** — Học giả hoàng gia tạm rời đoàn về thủ đô nghiên cứu.
+
+## Mục IV · Bản đồ hiện hành
+- Tầng 40 Hầm Ngục — Dưới tháp đá — Chỉ có 1 lối vào duy nhất.
+
+## Mục V · Phục bút nóng
+- [F-012] Con dấu thứ bảy — [CHƯA TRẢ] Chưa rõ chủ nhân.
+
+## Mục VI · Cửa sổ trượt & Đoạn nối
+- Ch.136: Ryan và Mia phá giải cơ quan cửa đá.
+- Đã hoàn tất ở cảnh cuối Ch.136 (CẤM LẶP ở Ch.137): Đã kiểm kho dược, đã quét AI hành lang.
+- Đoạn nối cuối chương:
+Cánh cửa đá khép lại sau lưng hai người. Ryan đặt tay lên chuôi kiếm, lắng nghe tiếng nước nhỏ giọt trong bóng tối.
+`;
+    const parsed = parseHotProfile01Markdown(sample01);
+    assert.ok(parsed.items.some((i) => i.name === 'Ryan' && i.category === 'character'));
+    assert.ok(parsed.items.some((i) => i.name === 'Mia' && i.voice_speech?.includes('Hoạt bát')));
+    assert.ok(parsed.items.some((i) => i.name === 'Elena' && i.status === 'dormant'));
+    assert.ok(parsed.items.some((i) => i.category === 'location' && i.name.includes('Tầng 40')));
+    assert.ok(parsed.items.some((i) => i.code === 'F-012' && i.category === 'foreshadowing'));
+    assert.equal(parsed.guardrails.length, 1);
+    assert.ok(parsed.noRepeatChecklist.includes('kiểm kho dược'));
+    assert.ok(parsed.bridgeExcerpt.includes('Cánh cửa đá khép lại'));
+  });
+
+  it('injects chapter_laws, guardrails, and prevChapter no_repeat_checklist into Step 3 draft context', () => {
+    const seed = cloneSeed();
+    const project = seed.projects[0];
+    const activeArc = seed.arc_outlines[0] ?? null;
+    const ch137 = seed.chapters.find((c) => c.chapter_num === 137)!;
+    const ch136 = seed.chapters.find((c) => c.chapter_num === 136);
+    if (ch136) {
+      ch136.no_repeat_checklist = 'Đã kiểm tra xong túi đồ và quét cảm biến hành lang.';
+    }
+
+    const compiled = compileThreeLayerContext({
+      project,
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc,
+      chapter: ch137,
+      allChapters: seed.chapters,
+      stepKey: 'step3_draft',
+      fogOfWarEnabled: true,
+      mode: 'scene_by_scene',
+      sceneNo: 1,
+      outlineSpec: {
+        chapter_goal: 'Mở cửa Tầng 40',
+        guardrails: ['Cấm lộ cơ chế Hook Ch.138'],
+        chapter_laws: ['Linh Hoàn trần tối đa 2-3 viên/ngày (luật ngầm — không nhắc ra mặt chữ)'],
+        scenes: [
+          {
+            scene_no: 1,
+            tone_key: 'tone_1',
+            pov_code: 'CHAR_RYAN',
+            codex_codes: ['CHAR_RYAN'],
+            law_codes: [],
+            beats: [{ speed: 'Trọng tâm', text: 'Ryan mở chốt khóa.' }],
+            scene_end_hook: 'Đèn đỏ bật sáng.',
+          },
+        ],
+      },
+    });
+
+    assert.ok(compiled.layer3SurgicalDynamicPayload.includes('NEO LUẬT CHƯƠNG'));
+    assert.ok(compiled.layer3SurgicalDynamicPayload.includes('Linh Hoàn trần tối đa 2-3 viên/ngày'));
+    assert.ok(compiled.layer3SurgicalDynamicPayload.includes('Cấm lộ cơ chế Hook Ch.138'));
+    if (ch136) {
+      assert.ok(compiled.layer3SurgicalDynamicPayload.includes('Đã kiểm tra xong túi đồ'));
+    }
+  });
+
+  it('seeds all 10 editable skill templates without overwriting user edits and compiles maintenance prompts', () => {
+    const seed = cloneSeed();
+    const customSkill: RuleDocRecord = {
+      id: 'custom-1',
+      project_id: seed.projects[0].id,
+      doc_key: 'skill_draft',
+      title: 'Custom Draft Skill',
+      content_md: 'CUSTOM USER RULE',
+      structured_json: null,
+      updated_at: new Date().toISOString(),
+    };
+    const toSave = buildDefaultSkillRuleDocs(seed.projects[0].id, [customSkill], false);
+    assert.equal(toSave.length, 9);
+    assert.ok(!toSave.some((d) => d.doc_key === 'skill_draft'));
+
+    const prompt = compileMaintenancePrompt({
+      taskKey: 'skill_canon_maint',
+      settings: {
+        aiProvider: 'deepseek',
+        geminiModel: 'gemini-helium',
+        deepseekModel: 'deepseek-chat',
+        thinkingLevel: 'off',
+      } as never,
+      ruleDocs: [...seed.rule_docs, ...toSave],
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapters: seed.chapters,
+      humanEditDiffs: [],
+    });
+    assert.ok(prompt.layer1.includes('SKILL_CANON_MAINT'));
+    assert.ok(prompt.layer3.includes('CHỈ SỐ SỨC KHỎE BỘ 3 LÕI'));
   });
 });
 

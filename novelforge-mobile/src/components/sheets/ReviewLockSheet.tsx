@@ -16,15 +16,25 @@ import {
   X,
 } from 'lucide-react';
 import { runDeadlockTest } from '../../engines/deadlockTester';
+import { compileStructuredRulesForDoc } from '../../engines/ruleDocParser';
+import {
+  MAINTENANCE_TASKS,
+  runMaintenanceSkill,
+  type MaintenanceTaskKey,
+} from '../../engines/maintenanceEngine';
 import { computeBridgeExcerpt, computeRetentionRate, countWords } from '../../engines/tier1Linter';
 import { ALL_RULE_DOC_OPTIONS } from '../../storage/pipelineMeta';
 import { createUuid } from '../../utils/uuid';
 import type {
+  ArcOutlineRecord,
   ChapterDeltaItem,
   ChapterRecord,
+  CodexEntry,
   HumanEditDiffRecord,
+  KnowledgeMatrixEntry,
   RuleDocKey,
   RuleDocRecord,
+  StudioSettings,
 } from '../../types/database';
 import type { LintMatch, Tier1LintReport } from '../../types/linter';
 import type {
@@ -36,6 +46,11 @@ import type {
 
 interface ReviewLockSheetProps {
   chapter: ChapterRecord;
+  allChapters?: ChapterRecord[];
+  activeArc?: ArcOutlineRecord | null;
+  codexEntries?: CodexEntry[];
+  knowledgeMatrix?: KnowledgeMatrixEntry[];
+  settings?: StudioSettings;
   ruleDocs: RuleDocRecord[];
   lintReport: Tier1LintReport;
   humanEditDiffs: HumanEditDiffRecord[];
@@ -57,6 +72,11 @@ interface ReviewLockSheetProps {
 
 export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   chapter,
+  allChapters = [],
+  activeArc = null,
+  codexEntries = [],
+  knowledgeMatrix = [],
+  settings,
   ruleDocs,
   lintReport,
   humanEditDiffs,
@@ -91,6 +111,16 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
     trendLabel: string;
     suggestions: string[];
   } | null>(null);
+  const [selectedMaintTask, setSelectedMaintTask] = useState<MaintenanceTaskKey>('skill_evolve');
+  const [maintNote, setMaintNote] = useState('');
+  const [maintBusy, setMaintBusy] = useState(false);
+  const [maintError, setMaintError] = useState<string | null>(null);
+  const [maintOutput, setMaintOutput] = useState<{
+    taskTitle: string;
+    text: string;
+    costUsd: number;
+    tokens: number;
+  } | null>(null);
 
   useEffect(() => {
     const target = ruleDocs.find((d) => d.doc_key === selectedRuleKey);
@@ -98,8 +128,11 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   }, [selectedRuleKey, ruleDocs]);
 
   const deadlockReport = useMemo(() => {
+    const compiled = compileStructuredRulesForDoc(selectedRuleKey, ruleDraft);
     const simulated = ruleDocs.map((d) =>
-      d.doc_key === selectedRuleKey ? { ...d, content_md: ruleDraft } : d,
+      d.doc_key === selectedRuleKey
+        ? { ...d, content_md: ruleDraft, structured_json: compiled ?? d.structured_json }
+        : d,
     );
     return runDeadlockTest(simulated);
   }, [ruleDocs, selectedRuleKey, ruleDraft]);
@@ -763,6 +796,126 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   Tinh chỉnh Tông 2
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* 4 SKILL BẢO TRÌ & TIẾN HÓA AI (ĐỌC TRỰC TIẾP TỪ TÀI LIỆU LUẬT) */}
+          {settings && (
+            <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                  <Wand2 className="w-4 h-4 text-[#C89B54]" />
+                  <span>Trợ lý Bảo trì &amp; Tiến hóa (4 Skill)</span>
+                </div>
+                <span className="text-[10px] font-mono text-neutral-400">
+                  {settings.aiProvider}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {MAINTENANCE_TASKS.map((task) => {
+                  const hasSkill = ruleDocs.some(
+                    (d) => d.doc_key === task.key && d.content_md.trim().length > 0,
+                  );
+                  return (
+                    <button
+                      key={task.key}
+                      type="button"
+                      onClick={() => setSelectedMaintTask(task.key)}
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                        selectedMaintTask === task.key
+                          ? 'border-[#C89B54] bg-[#C89B54]/12 text-[#8E5E1E] dark:text-[#E2B467]'
+                          : 'border-neutral-200 dark:border-[#242936] text-neutral-600 dark:text-[#A6ADB9]'
+                      }`}
+                    >
+                      <div className="font-semibold text-[11px] truncate">{task.shortLabel}</div>
+                      <div className="text-[10px] opacity-75 truncate">
+                        {hasSkill ? 'Đã nạp Skill' : 'Dùng mặc định'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2] leading-relaxed">
+                {MAINTENANCE_TASKS.find((t) => t.key === selectedMaintTask)?.description}
+              </p>
+
+              <input
+                value={maintNote}
+                onChange={(e) => setMaintNote(e.target.value)}
+                placeholder="Ghi chú trọng tâm (tùy chọn — vd: tập trung lỗi lặp từ cảnh đánh nhau)..."
+                className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs"
+              />
+
+              <button
+                type="button"
+                disabled={maintBusy}
+                onClick={async () => {
+                  setMaintBusy(true);
+                  setMaintError(null);
+                  try {
+                    const res = await runMaintenanceSkill({
+                      taskKey: selectedMaintTask,
+                      settings,
+                      ruleDocs,
+                      codexEntries,
+                      knowledgeMatrix,
+                      activeArc,
+                      chapters: allChapters.length > 0 ? allChapters : [chapter],
+                      humanEditDiffs,
+                      userNote: maintNote,
+                    });
+                    const activeMeta = MAINTENANCE_TASKS.find((t) => t.key === selectedMaintTask)!;
+                    setMaintOutput({
+                      taskTitle: activeMeta.title,
+                      text: res.text,
+                      costUsd: res.log.est_cost_usd,
+                      tokens: res.log.input_tokens + res.log.output_tokens,
+                    });
+                  } catch (err) {
+                    setMaintError(
+                      err instanceof Error ? err.message : 'Chạy Skill bảo trì thất bại.',
+                    );
+                  } finally {
+                    setMaintBusy(false);
+                  }
+                }}
+                className="w-full min-h-[42px] rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#d5a962] disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {maintBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                <span>
+                  {maintBusy
+                    ? 'Đang chạy AI kiểm toán...'
+                    : `Chạy ${MAINTENANCE_TASKS.find((t) => t.key === selectedMaintTask)?.shortLabel}`}
+                </span>
+              </button>
+
+              {maintError && (
+                <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-[11px] text-red-700 dark:text-red-300">
+                  {maintError}
+                </div>
+              )}
+
+              {maintOutput && (
+                <div className="rounded-xl border border-[#C89B54]/40 bg-neutral-50 dark:bg-[#0F1218] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
+                      {maintOutput.taskTitle}
+                    </span>
+                    <span className="font-mono text-[#9A6B26] dark:text-[#D4A359] shrink-0">
+                      {maintOutput.tokens} tok · ${maintOutput.costUsd.toFixed(4)}
+                    </span>
+                  </div>
+                  <pre className="whitespace-pre-wrap font-sans text-xs text-neutral-800 dark:text-[#E5E0D5] max-h-72 overflow-y-auto leading-relaxed">
+                    {maintOutput.text}
+                  </pre>
+                </div>
+              )}
             </div>
           )}
 

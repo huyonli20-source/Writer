@@ -18,12 +18,13 @@ import {
   type DriveFileItem,
 } from '../../engines/driveSyncClient';
 import type { DriveBridgeConfig } from '../../types/database';
+import {
+  parseHotProfile01Markdown,
+  type ParsedCodex01Item,
+  type ParsedHotProfile01,
+} from '../../engines/codex01Parser';
 
-export interface ParsedCodex01Item {
-  code: string;
-  name: string;
-  current_state: string;
-}
+export type { ParsedCodex01Item, ParsedHotProfile01 };
 
 interface DriveBatchSyncDrawerProps {
   open: boolean;
@@ -35,12 +36,16 @@ interface DriveBatchSyncDrawerProps {
     codexDocs: DriveDocMarkdownResult[];
     snapshotReason: string;
   }>;
-  onImportCodex01Items?: (items: ParsedCodex01Item[], sourceName: string) => Promise<number>;
+  onImportCodex01Items?: (
+    items: ParsedCodex01Item[],
+    sourceName: string,
+    parsedProfile?: ParsedHotProfile01,
+  ) => Promise<number>;
 }
 
 const FILTER_OPTIONS: Array<{ id: 'all' | DriveDocType; label: string }> = [
   { id: 'all', label: 'Tất cả' },
-  { id: 'rule_doc', label: 'Kho luật 00a–00d / Tông' },
+  { id: 'rule_doc', label: 'Kho luật & Skill' },
   { id: 'arc_outline', label: 'Đại cương 03./05.x' },
   { id: 'codex_01', label: '01. Hồ sơ truyện' },
 ];
@@ -70,56 +75,6 @@ function badgeForDoc(file: DriveFileItem): { label: string; className: string } 
   };
 }
 
-/**
- * Lightweight parser extracting `CODE | Name | State` rows or `- CODE: State` bullets from 01. Markdown.
- */
-function parseCodex01Markdown(markdown: string): ParsedCodex01Item[] {
-  const results: ParsedCodex01Item[] = [];
-  const seen = new Set<string>();
-
-  for (const rawLine of markdown.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || /^\|?\s*:?-{2,}/.test(line)) continue;
-
-    if (line.startsWith('|') && line.includes('|')) {
-      const cells = line
-        .replace(/^\|/, '')
-        .replace(/\|$/, '')
-        .split('|')
-        .map((c) => c.trim());
-      if (cells.length >= 2 && /^(CHAR|LOC|ITEM|LAW|FAC|F-\d|W\d)/i.test(cells[0])) {
-        const code = cells[0].toUpperCase();
-        if (!seen.has(code)) {
-          seen.add(code);
-          results.push({
-            code,
-            name: cells[1] || code,
-            current_state: cells.slice(2).join(' · ') || cells[1] || '',
-          });
-        }
-      }
-      continue;
-    }
-
-    const bullet = line.match(/^[-*•]\s*(?:\*\*)?((?:CHAR|LOC|ITEM|LAW|FAC)_[A-Z0-9_]+|F-\d+|W\d+)(?:\*\*)?\s*(?:[—–:-]|·)\s*(.+)$/i);
-    if (bullet) {
-      const code = bullet[1].toUpperCase();
-      if (!seen.has(code)) {
-        seen.add(code);
-        const rest = bullet[2].trim();
-        const splitIdx = rest.search(/\s*[—–:]\s*/);
-        results.push({
-          code,
-          name: splitIdx > 0 ? rest.slice(0, splitIdx).trim() : code,
-          current_state: splitIdx > 0 ? rest.slice(splitIdx + 1).replace(/^[—–:\s]+/, '').trim() : rest,
-        });
-      }
-    }
-  }
-
-  return results;
-}
-
 export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
   open,
   driveBridge,
@@ -135,7 +90,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
   const [codexQueue, setCodexQueue] = useState<
-    Array<{ doc: DriveDocMarkdownResult; items: ParsedCodex01Item[] }>
+    Array<{ doc: DriveDocMarkdownResult; parsed: ParsedHotProfile01 }>
   >([]);
 
   const configured = isDriveBridgeConfigured(driveBridge);
@@ -211,7 +166,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
       const res = await onCommitBatchDocs(batch.docs);
       const parsedCodex = res.codexDocs.map((doc) => ({
         doc,
-        items: parseCodex01Markdown(doc.markdown),
+        parsed: parseHotProfile01Markdown(doc.markdown),
       }));
       setCodexQueue(parsedCodex);
       setSelectedIds(new Set());
@@ -325,7 +280,9 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
               <div className="font-semibold text-emerald-800 dark:text-emerald-300">
                 Trình tách tệp 01. → Hồ sơ truyện
               </div>
-              {codexQueue.map(({ doc, items }) => (
+              {codexQueue.map(({ doc, parsed }) => {
+                const items = parsed.items;
+                return (
                 <div
                   key={doc.fileId}
                   className="rounded-xl bg-white dark:bg-[#121620] border border-emerald-500/20 p-3 space-y-2"
@@ -333,10 +290,10 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium truncate">{doc.name}</span>
                     <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0">
-                      {items.length} mục
+                      {items.length} hồ sơ{parsed.guardrails.length > 0 ? ` · ${parsed.guardrails.length} rào chắn` : ''}{parsed.bridgeExcerpt ? ' · có Đoạn nối' : ''}
                     </span>
                   </div>
-                  {items.length > 0 && (
+                  {(items.length > 0 || parsed.guardrails.length > 0 || parsed.bridgeExcerpt) && (
                     <>
                       <div className="max-h-28 overflow-y-auto space-y-1 text-[11px] font-mono text-neutral-600 dark:text-[#A6ADB9]">
                         {items.slice(0, 8).map((it) => (
@@ -349,19 +306,20 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            const count = await onImportCodex01Items(items, doc.name);
+                            const count = await onImportCodex01Items(items, doc.name, parsed);
                             setSummary(`Đã tách & cập nhật ${count} mục từ "${doc.name}" vào Hồ sơ truyện.`);
                             setCodexQueue((q) => q.filter((x) => x.doc.fileId !== doc.fileId));
                           }}
                           className="w-full min-h-[38px] rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-500 cursor-pointer"
                         >
-                          Nạp {items.length} mục vào Hồ sơ truyện
+                          Nạp {items.length} hồ sơ vào Hồ sơ truyện
                         </button>
                       )}
                     </>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

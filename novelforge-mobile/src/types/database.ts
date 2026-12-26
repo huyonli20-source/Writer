@@ -18,7 +18,11 @@ export type RuleDocKey =
   | 'skill_draft'
   | 'skill_logic'
   | 'skill_style'
-  | 'skill_lockin';
+  | 'skill_lockin'
+  | 'skill_evolve'
+  | 'skill_workflow_audit'
+  | 'skill_canon_maint'
+  | 'skill_story_bible';
 
 export type ToneKey = 'tone_1' | 'tone_2' | 'tone_3' | 'tone_4';
 
@@ -72,6 +76,7 @@ export interface StudioSettings {
   thinkingLevel: ThinkingLevel;
   executionMode: ExecutionMode;
   pipelineMode: 'scene_by_scene' | 'full_chapter';
+  fastOutlineMode?: boolean;
   checkpoint1PauseEnabled: boolean;
   fogOfWarEnabled: boolean;
   explicitGeminiCacheEnabled: boolean;

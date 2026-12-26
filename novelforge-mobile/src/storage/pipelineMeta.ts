@@ -18,6 +18,10 @@ export const ALL_RULE_DOC_OPTIONS: Array<{ key: RuleDocKey; label: string }> = [
   { key: 'skill_logic', label: 'Bước 4 · Soi logic' },
   { key: 'skill_style', label: 'Bước 5 · Soi văn' },
   { key: 'skill_lockin', label: 'Bước 7 · Khóa sổ' },
+  { key: 'skill_evolve', label: 'Bảo trì · Tiến hóa hệ thống' },
+  { key: 'skill_workflow_audit', label: 'Bảo trì · Kiểm toán Workflow' },
+  { key: 'skill_canon_maint', label: 'Bảo trì · Canon 3 lõi' },
+  { key: 'skill_story_bible', label: 'Bảo trì · Kiến trúc Story Bible' },
 ];
 
 export const PIPELINE_STEPS_META: Array<{

@@ -1111,6 +1111,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         './engines/pipelineEngine'
       );
       let currentRun: PipelineRunRecord = initialRun;
+      let workingChapter: ChapterRecord = activeChapter;
       let stepToRun: PipelineStepKey | null =
         ORDERED_STEP_KEYS.find((k) => currentRun.checkpoint_data.step_statuses[k] !== 'completed') ??
         currentRun.current_step;
@@ -1128,7 +1129,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             knowledgeMatrix,
             rpgState: activeRpgState,
             activeArc,
-            chapter: activeChapter,
+            chapter: workingChapter,
             allChapters: chapters,
           },
           controller.signal,
@@ -1136,6 +1137,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         currentRun = res.run;
         upsertRun(currentRun);
         if (res.updatedChapter) {
+          workingChapter = res.updatedChapter;
           setChapters((prev) =>
             prev.map((c) => (c.id === res.updatedChapter!.id ? res.updatedChapter! : c)),
           );
@@ -1149,7 +1151,10 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
           );
           break;
         }
-        stepToRun = getNextStepKey(stepToRun);
+        stepToRun =
+          stepToRun === 'step1_outline' && settings.fastOutlineMode
+            ? 'step3_draft'
+            : getNextStepKey(stepToRun);
       }
       if (!controller.signal.aborted && !currentRun.checkpoint_data.awaiting_checkpoint) {
         showToast('Đã chạy hoàn tất quy trình 7 bước.');
@@ -1265,19 +1270,50 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
   const handleSaveRuleDoc = useCallback(async (doc: RuleDocRecord) => {
     if (!adapterRef.current) return;
-    await adapterRef.current.saveRuleDoc(doc);
+    const { compileStructuredRulesForDoc } = await import('./engines/ruleDocParser');
+    const compiled = compileStructuredRulesForDoc(doc.doc_key, doc.content_md);
+    const normalizedDoc: RuleDocRecord = {
+      ...doc,
+      structured_json: compiled ?? doc.structured_json,
+    };
+    await adapterRef.current.saveRuleDoc(normalizedDoc);
     setRuleDocs((prev) => {
-      const idx = prev.findIndex((d) => d.id === doc.id || d.doc_key === doc.doc_key);
+      const idx = prev.findIndex(
+        (d) => d.id === normalizedDoc.id || d.doc_key === normalizedDoc.doc_key,
+      );
       const next =
-        idx >= 0 ? prev.map((d, i) => (i === idx ? doc : d)) : [...prev, doc];
+        idx >= 0 ? prev.map((d, i) => (i === idx ? normalizedDoc : d)) : [...prev, normalizedDoc];
       return next.sort((a, b) => a.doc_key.localeCompare(b.doc_key));
     });
   }, []);
 
+  const handleSeedDefaultSkills = useCallback(
+    async (overwrite = false): Promise<number> => {
+      if (!project || !adapterRef.current) return 0;
+      const { buildDefaultSkillRuleDocs } = await import('./storage/defaultAppSkills');
+      const toSave = buildDefaultSkillRuleDocs(project.id, ruleDocs, overwrite);
+      if (toSave.length === 0) return 0;
+      const nextRules = [...ruleDocs];
+      for (const doc of toSave) {
+        await adapterRef.current.saveRuleDoc(doc);
+        const idx = nextRules.findIndex((d) => d.doc_key === doc.doc_key);
+        if (idx >= 0) nextRules[idx] = doc;
+        else nextRules.push(doc);
+      }
+      setRuleDocs(nextRules.sort((a, b) => a.doc_key.localeCompare(b.doc_key)));
+      showToast(`Đã nạp ${toSave.length} Skill mẫu vào Tài liệu luật (sửa tự do không cần sửa code).`);
+      return toSave.length;
+    },
+    [project, ruleDocs, showToast],
+  );
+
   const handleImportRuleDocFromDrive = useCallback(
     async (doc: RuleDocRecord, sourceName: string) => {
       if (!project || !adapterRef.current) return;
-      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+      const [{ createAtomicBackupSnapshot }, { compileStructuredRulesForDoc }] = await Promise.all([
+        import('./engines/backupVault'),
+        import('./engines/ruleDocParser'),
+      ]);
       const snap = await createAtomicBackupSnapshot(adapterRef.current, {
         projectId: project.id,
         triggerReason: `pre_drive_rule_${doc.doc_key}`,
@@ -1290,8 +1326,20 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         ruleDocs,
       });
       setBackupSnapshots((prev) => [snap, ...prev]);
-      await adapterRef.current.saveRuleDoc(doc);
-      setRuleDocs((prev) => prev.map((d) => (d.id === doc.id ? doc : d)));
+      const compiled = compileStructuredRulesForDoc(doc.doc_key, doc.content_md);
+      const normalizedDoc: RuleDocRecord = {
+        ...doc,
+        structured_json: compiled ?? doc.structured_json,
+      };
+      await adapterRef.current.saveRuleDoc(normalizedDoc);
+      setRuleDocs((prev) => {
+        const idx = prev.findIndex(
+          (d) => d.id === normalizedDoc.id || d.doc_key === normalizedDoc.doc_key,
+        );
+        const next =
+          idx >= 0 ? prev.map((d, i) => (i === idx ? normalizedDoc : d)) : [...prev, normalizedDoc];
+        return next.sort((a, b) => a.doc_key.localeCompare(b.doc_key));
+      });
       showToast(
         `Đã chụp Vault (pre_drive_rule_${doc.doc_key}) & nạp "${sourceName}" vào ${doc.doc_key.toUpperCase()}.`,
       );
@@ -1335,7 +1383,10 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       }
 
       const snapshotReason = `pre_drive_batch_ch${activeChapter?.chapter_num ?? project.current_chapter}`;
-      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+      const [{ createAtomicBackupSnapshot }, { compileStructuredRulesForDoc }] = await Promise.all([
+        import('./engines/backupVault'),
+        import('./engines/ruleDocParser'),
+      ]);
       const snap = await createAtomicBackupSnapshot(adapterRef.current, {
         projectId: project.id,
         triggerReason: snapshotReason,
@@ -1357,12 +1408,15 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
       for (const doc of docs) {
         if (doc.docType === 'rule_doc' && doc.suggestedKey) {
-          const idx = nextRules.findIndex((r) => r.doc_key === doc.suggestedKey);
+          const docKey = doc.suggestedKey as RuleDocRecord['doc_key'];
+          const idx = nextRules.findIndex((r) => r.doc_key === docKey);
           const now = new Date().toISOString();
+          const compiled = compileStructuredRulesForDoc(docKey, doc.markdown);
           if (idx >= 0) {
             const updated: RuleDocRecord = {
               ...nextRules[idx],
               content_md: doc.markdown,
+              structured_json: compiled ?? nextRules[idx].structured_json,
               updated_at: now,
             };
             await adapterRef.current.saveRuleDoc(updated);
@@ -1371,10 +1425,10 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             const created: RuleDocRecord = {
               id: createUuid(),
               project_id: project.id,
-              doc_key: doc.suggestedKey as RuleDocRecord['doc_key'],
+              doc_key: docKey,
               title: doc.name,
               content_md: doc.markdown,
-              structured_json: null,
+              structured_json: compiled,
               updated_at: now,
             };
             await adapterRef.current.saveRuleDoc(created);
@@ -1455,10 +1509,27 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
   const handleImportCodex01Items = useCallback(
     async (
-      items: Array<{ code: string; name: string; current_state: string }>,
+      items: Array<{
+        code: string;
+        name: string;
+        category?: CodexEntry['category'];
+        status?: CodexEntry['status'];
+        one_line_index?: string;
+        public_layer?: string;
+        secret_layer?: string;
+        voice_speech?: string;
+        current_state: string;
+        aliases?: string[];
+      }>,
       sourceName: string,
+      parsedProfile?: {
+        guardrails: Array<{ secret_code: string; fact_summary: string; hard_guardrail: boolean }>;
+        noRepeatChecklist: string;
+        bridgeExcerpt: string;
+        latestChapterSummary: string;
+      },
     ) => {
-      if (!project || !adapterRef.current || items.length === 0) return 0;
+      if (!project || !adapterRef.current) return 0;
       const nextCodex = [...codexEntries];
       const now = new Date().toISOString();
       let count = 0;
@@ -1466,38 +1537,50 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       for (const it of items) {
         const idx = nextCodex.findIndex((c) => c.code.toUpperCase() === it.code.toUpperCase());
         if (idx >= 0) {
+          const prev = nextCodex[idx];
           const updated: CodexEntry = {
-            ...nextCodex[idx],
-            name: it.name || nextCodex[idx].name,
-            current_state: it.current_state || nextCodex[idx].current_state,
+            ...prev,
+            name: it.name || prev.name,
+            category: it.category || prev.category,
+            status: it.status || prev.status,
+            one_line_index: it.one_line_index || prev.one_line_index,
+            public_layer: it.public_layer || prev.public_layer,
+            secret_layer: it.secret_layer || prev.secret_layer,
+            voice_speech: it.voice_speech || prev.voice_speech,
+            current_state: it.current_state || prev.current_state,
+            aliases: it.aliases?.length
+              ? Array.from(new Set([...prev.aliases, ...it.aliases]))
+              : prev.aliases,
             updated_at: now,
           };
           await adapterRef.current.saveCodexEntry(updated);
           nextCodex[idx] = updated;
         } else {
-          const category = it.code.startsWith('LOC_')
-            ? 'location'
-            : it.code.startsWith('ITEM_')
-              ? 'item'
-              : it.code.startsWith('LAW_') || it.code.startsWith('W')
-                ? 'mechanic_law'
-                : it.code.startsWith('F-')
-                  ? 'foreshadowing'
-                  : it.code.startsWith('FAC_')
-                    ? 'faction'
-                    : 'character';
+          const category =
+            it.category ??
+            (it.code.startsWith('LOC_')
+              ? 'location'
+              : it.code.startsWith('ITEM_')
+                ? 'item'
+                : it.code.startsWith('LAW_') || it.code.startsWith('W')
+                  ? 'mechanic_law'
+                  : it.code.startsWith('F-')
+                    ? 'foreshadowing'
+                    : it.code.startsWith('FAC_')
+                      ? 'faction'
+                      : 'character');
           const created: CodexEntry = {
             id: createUuid(),
             project_id: project.id,
             code: it.code,
             category,
             name: it.name || it.code,
-            aliases: [],
-            status: 'active',
-            one_line_index: (it.current_state || it.name).slice(0, 90),
-            public_layer: it.current_state || '',
-            secret_layer: '',
-            voice_speech: '',
+            aliases: it.aliases ?? [it.name || it.code],
+            status: it.status ?? 'active',
+            one_line_index: (it.one_line_index || it.current_state || it.name).slice(0, 110),
+            public_layer: it.public_layer || it.current_state || '',
+            secret_layer: it.secret_layer || '',
+            voice_speech: it.voice_speech || '',
             current_state: it.current_state || '',
             metadata: { source: sourceName },
             updated_at: now,
@@ -1507,11 +1590,58 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         }
         count += 1;
       }
-      setCodexEntries(nextCodex);
+      if (count > 0) setCodexEntries(nextCodex);
+
+      // Import Mục I guardrails into knowledge_matrix
+      if (parsedProfile?.guardrails?.length) {
+        const nextKm = [...knowledgeMatrix];
+        for (const g of parsedProfile.guardrails) {
+          const exists = nextKm.some(
+            (k) =>
+              k.secret_code === g.secret_code ||
+              k.fact_summary.toLowerCase() === g.fact_summary.toLowerCase(),
+          );
+          if (!exists) {
+            const entry: KnowledgeMatrixEntry = {
+              id: createUuid(),
+              project_id: project.id,
+              secret_code: g.secret_code,
+              fact_summary: g.fact_summary,
+              known_by: [],
+              unknown_to: [],
+              hard_guardrail: g.hard_guardrail,
+              updated_at: now,
+            };
+            await adapterRef.current.saveKnowledgeEntry(entry);
+            nextKm.push(entry);
+            count += 1;
+          }
+        }
+        setKnowledgeMatrix(nextKm);
+      }
+
+      // Import Mục VI no_repeat_checklist & bridge_excerpt onto the latest chapter before activeChapter (or activeChapter if Ch.1)
+      if (parsedProfile && (parsedProfile.noRepeatChecklist || parsedProfile.bridgeExcerpt)) {
+        const prevChapters = chapters
+          .filter((c) => activeChapter && c.chapter_num < activeChapter.chapter_num)
+          .sort((a, b) => b.chapter_num - a.chapter_num);
+        const targetCh = prevChapters[0] ?? activeChapter;
+        if (targetCh) {
+          const updatedCh: ChapterRecord = {
+            ...targetCh,
+            no_repeat_checklist: parsedProfile.noRepeatChecklist || targetCh.no_repeat_checklist,
+            bridge_excerpt: parsedProfile.bridgeExcerpt || targetCh.bridge_excerpt,
+            summary_short: parsedProfile.latestChapterSummary || targetCh.summary_short,
+          };
+          await adapterRef.current.saveChapter(updatedCh);
+          setChapters((prev) => prev.map((c) => (c.id === updatedCh.id ? updatedCh : c)));
+        }
+      }
+
       showToast(`Đã nạp ${count} mục từ "${sourceName}" vào Hồ sơ.`);
       return count;
     },
-    [project, codexEntries, showToast],
+    [project, codexEntries, knowledgeMatrix, chapters, activeChapter, showToast],
   );
 
   const handleSyncLocalToCloud = useCallback(async (url: string, anonKey: string) => {
@@ -1710,6 +1840,12 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                     checkpoint1PauseEnabled: !settings.checkpoint1PauseEnabled,
                   })
                 }
+                onToggleFastOutline={() =>
+                  handleSaveSettings({
+                    ...settings,
+                    fastOutlineMode: !settings.fastOutlineMode,
+                  })
+                }
                 onUpdateSettings={handleSaveSettings}
                 onRunOrResume={handleRunOrResume}
                 onRunSingleStep={handleRunSingleStep}
@@ -1727,6 +1863,11 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             {activeSheet === 'review' && (
               <ReviewLockSheet
                 chapter={activeChapter}
+                allChapters={chapters}
+                activeArc={activeArc}
+                codexEntries={codexEntries}
+                knowledgeMatrix={knowledgeMatrix}
+                settings={settings}
                 ruleDocs={ruleDocs}
                 lintReport={lintReport}
                 humanEditDiffs={humanEditDiffs}
@@ -1768,6 +1909,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             onClose={() => setSettingsOpen(false)}
             onSaveSettings={handleSaveSettings}
             onSaveRuleDoc={handleSaveRuleDoc}
+            onSeedDefaultSkills={handleSeedDefaultSkills}
             onImportRuleDocFromDrive={handleImportRuleDocFromDrive}
             onOpenDriveBatchDrawer={(cfg) => setDriveBatchConfig(cfg)}
             onPushBackupToDrive={handlePushBackupToDrive}
