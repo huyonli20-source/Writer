@@ -111,6 +111,8 @@ function getDefaultSettings(): StudioSettings {
       anonKey: envSupabaseAnonKey,
     },
     driveBridge: {
+      mode: 'oauth',
+      oauthClientId: (import.meta.env.VITE_GOOGLE_DRIVE_CLIENT_ID as string | undefined) ?? '',
       bridgeUrl: '',
       bridgeSecret: '',
       folderId: '',
@@ -1674,9 +1676,18 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 settings={settings}
                 activeRun={activeRun}
                 isRunning={isPipelineRunning}
-                onChangeMode={(mode: PipelineRunMode) =>
-                  handleSaveSettings({ ...settings, pipelineMode: mode })
-                }
+                onChangeMode={async (mode: PipelineRunMode) => {
+                  await handleSaveSettings({ ...settings, pipelineMode: mode });
+                  if (activeRun && activeRun.mode !== mode && adapterRef.current) {
+                    const updatedRun: PipelineRunRecord = {
+                      ...activeRun,
+                      mode,
+                      updated_at: new Date().toISOString(),
+                    };
+                    await adapterRef.current.savePipelineRun(updatedRun);
+                    upsertRun(updatedRun);
+                  }
+                }}
                 onToggleFogOfWar={() =>
                   handleSaveSettings({ ...settings, fogOfWarEnabled: !settings.fogOfWarEnabled })
                 }

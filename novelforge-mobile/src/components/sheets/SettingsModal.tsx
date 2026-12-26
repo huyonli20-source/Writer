@@ -5,6 +5,7 @@ import {
   Cloud,
   CloudDownload,
   CloudUpload,
+  Copy,
   Cpu,
   Database,
   Eye,
@@ -13,13 +14,24 @@ import {
   HardDrive,
   Loader2,
   Lock,
+  LogIn,
+  LogOut,
   Save,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import { fetchProxyHealth, type ProxyHealthStatus } from '../../engines/aiClient';
 import { runDeadlockTest } from '../../engines/deadlockTester';
-import { isDriveBridgeConfigured, pingDriveBridge } from '../../engines/driveSyncClient';
+import {
+  getEffectiveOAuthClientId,
+  getGoogleDriveAuthState,
+  isDriveBridgeConfigured,
+  pingDriveBridge,
+  resolveDriveSyncMode,
+  signInGoogleDrive,
+  signOutGoogleDrive,
+  type GoogleDriveAuthState,
+} from '../../engines/driveSyncClient';
 import { ALL_RULE_DOC_OPTIONS, DEFAULT_PROJECT_ID, PIPELINE_STEPS_META } from '../../storage/pipelineMeta';
 import { createUuid } from '../../utils/uuid';
 import type {
@@ -92,10 +104,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }>({ busy: false });
   const [driveBackupBusy, setDriveBackupBusy] = useState(false);
   const [showRuleDrivePicker, setShowRuleDrivePicker] = useState(false);
+  const [driveAuth, setDriveAuth] = useState<GoogleDriveAuthState>(() => getGoogleDriveAuthState());
+  const [driveAuthBusy, setDriveAuthBusy] = useState(false);
+  const [copiedOrigin, setCopiedOrigin] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setDraft(settings);
+    setDriveAuth(getGoogleDriveAuthState());
     fetchProxyHealth().then(setHealth);
   }, [open, settings]);
 
@@ -654,154 +670,368 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Đồng bộ Google Drive */}
-              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
-                <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F3F0E8]">
-                  <HardDrive className="w-4 h-4 text-[#C89B54]" />
-                  <span>Đồng bộ Google Drive (Cầu nối Apps Script)</span>
-                </div>
-                <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2] leading-relaxed">
-                  Dán URL Web App (<span className="font-mono">/exec</span>) và{' '}
-                  <span className="font-mono">BRIDGE_SECRET</span> triển khai từ{' '}
-                  <span className="font-mono">scripts/google_apps_script_bridge.gs</span>. Gọi qua
-                  proxy <span className="font-mono">/api/drive-sync</span>.
-                </p>
-                <input
-                  value={draft.driveBridge.bridgeUrl}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      driveBridge: { ...draft.driveBridge, bridgeUrl: e.target.value },
-                    })
-                  }
-                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
-                  className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
-                />
-                <div className="relative flex items-center">
-                  <input
-                    type={showDriveSecret ? 'text' : 'password'}
-                    value={draft.driveBridge.bridgeSecret}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        driveBridge: { ...draft.driveBridge, bridgeSecret: e.target.value },
-                      })
-                    }
-                    placeholder="BRIDGE_SECRET (Script Properties)"
-                    className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] pl-3 pr-10 font-mono text-[11px]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowDriveSecret((v) => !v)}
-                    aria-label={showDriveSecret ? 'Ẩn BRIDGE_SECRET' : 'Hiện BRIDGE_SECRET'}
-                    className="absolute right-1 min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
-                  >
-                    {showDriveSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-                <input
-                  value={draft.driveBridge.folderId}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      driveBridge: { ...draft.driveBridge, folderId: e.target.value },
-                    })
-                  }
-                  placeholder="ID thư mục gốc trên Drive (tùy chọn — bỏ trống để tìm toàn Drive)"
-                  className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
-                />
+              {(() => {
+                const driveMode = resolveDriveSyncMode(draft.driveBridge);
+                const effectiveClientId = getEffectiveOAuthClientId(draft.driveBridge);
+                const driveReady = isDriveBridgeConfigured(draft.driveBridge);
+                const currentOrigin =
+                  typeof window !== 'undefined' ? window.location.origin : '';
 
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={!isDriveBridgeConfigured(draft.driveBridge) || driveTestState.busy}
-                    onClick={async () => {
-                      setDriveTestState({ busy: true });
-                      try {
-                        const res = await pingDriveBridge(draft.driveBridge);
-                        setDriveTestState({
-                          busy: false,
-                          ok: true,
-                          message: `Ping thành công (${res.service || 'Apps Script Bridge'}) · RootFolder: ${
-                            res.hasRootFolder ? 'OK' : 'Auto-search'
-                          }. Nhấn Lưu cấu hình để ghi nhớ.`,
-                        });
-                      } catch (err) {
-                        setDriveTestState({
-                          busy: false,
-                          ok: false,
-                          message: err instanceof Error ? err.message : 'Ping thất bại.',
-                        });
-                      }
-                    }}
-                    className="flex-1 min-h-[40px] px-3 rounded-xl border border-[#C89B54]/40 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#C89B54]/20 disabled:opacity-40 whitespace-nowrap cursor-pointer"
-                  >
-                    {driveTestState.busy ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                return (
+                  <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                        <HardDrive className="w-4 h-4 text-[#C89B54]" />
+                        <span>Đồng bộ Google Drive</span>
+                      </div>
+                      <div className="flex items-center p-0.5 rounded-xl bg-neutral-100 dark:bg-[#0F1218] border border-neutral-200 dark:border-[#262B38]">
+                        {(
+                          [
+                            { id: 'oauth', label: 'Đăng nhập Google' },
+                            { id: 'apps_script', label: 'Apps Script' },
+                          ] as const
+                        ).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() =>
+                              setDraft({
+                                ...draft,
+                                driveBridge: { ...draft.driveBridge, mode: m.id },
+                              })
+                            }
+                            className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                              driveMode === m.id
+                                ? 'bg-white dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-xs'
+                                : 'text-neutral-500 dark:text-[#8E95A2]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {driveMode === 'oauth' ? (
+                      <>
+                        <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2] leading-relaxed">
+                          Kết nối trực tiếp Google Drive API bằng <strong>OAuth 2.0</strong> ngay
+                          trên điện thoại — không cần Google Apps Script. Đọc trực tiếp Google Docs
+                          (xuất Markdown) &amp; đẩy Backup lên Drive.
+                        </p>
+
+                        <input
+                          value={draft.driveBridge.oauthClientId ?? ''}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              driveBridge: {
+                                ...draft.driveBridge,
+                                mode: 'oauth',
+                                oauthClientId: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder={
+                            effectiveClientId && !draft.driveBridge.oauthClientId
+                              ? 'Đang dùng VITE_GOOGLE_DRIVE_CLIENT_ID từ máy chủ'
+                              : 'Google OAuth Client ID (xxx.apps.googleusercontent.com)'
+                          }
+                          className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                        />
+
+                        <input
+                          value={draft.driveBridge.folderId}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              driveBridge: { ...draft.driveBridge, folderId: e.target.value },
+                            })
+                          }
+                          placeholder="Dán link hoặc ID thư mục Drive (tùy chọn — bỏ trống để tìm toàn Drive)"
+                          className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                        />
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {driveAuth.connected ? (
+                            <>
+                              <div className="flex-1 min-w-[180px] min-h-[40px] px-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 text-[11px] font-medium truncate">
+                                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                <span className="truncate">
+                                  Đã kết nối: {driveAuth.email || 'Google Drive'}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  signOutGoogleDrive();
+                                  setDriveAuth(getGoogleDriveAuthState());
+                                  setDriveTestState({
+                                    busy: false,
+                                    ok: true,
+                                    message: 'Đã đăng xuất Google Drive.',
+                                  });
+                                }}
+                                className="min-h-[40px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-neutral-600 dark:text-[#A6ADB9] hover:text-red-500 flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+                              >
+                                <LogOut className="w-3.5 h-3.5" />
+                                <span>Đăng xuất</span>
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!effectiveClientId || driveAuthBusy}
+                              onClick={async () => {
+                                setDriveAuthBusy(true);
+                                setDriveTestState({ busy: false });
+                                try {
+                                  const nextAuth = await signInGoogleDrive(effectiveClientId);
+                                  setDriveAuth(nextAuth);
+                                  await onSaveSettings({
+                                    ...draft,
+                                    driveBridge: { ...draft.driveBridge, mode: 'oauth' },
+                                  });
+                                  setDriveTestState({
+                                    busy: false,
+                                    ok: true,
+                                    message: `Đăng nhập thành công (${nextAuth.email || 'Google Drive'}). Đã sẵn sàng tải & đồng bộ tệp!`,
+                                  });
+                                } catch (err) {
+                                  setDriveTestState({
+                                    busy: false,
+                                    ok: false,
+                                    message:
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Đăng nhập Google Drive thất bại.',
+                                  });
+                                } finally {
+                                  setDriveAuthBusy(false);
+                                }
+                              }}
+                              className="w-full min-h-[42px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] font-semibold flex items-center justify-center gap-2 hover:bg-[#d5a962] disabled:opacity-40 cursor-pointer"
+                            >
+                              {driveAuthBusy ? (
+                                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                              ) : (
+                                <LogIn className="w-4 h-4 shrink-0" />
+                              )}
+                              <span>Đăng nhập Google Drive</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <details className="rounded-xl border border-neutral-200 dark:border-[#242936] bg-neutral-50 dark:bg-[#0F1218] px-3 py-2 text-[11px] text-neutral-600 dark:text-[#9DA3AE]">
+                          <summary className="cursor-pointer font-medium text-neutral-800 dark:text-[#E5E0D5]">
+                            Hướng dẫn tạo OAuth Client ID (chỉ làm 1 lần)
+                          </summary>
+                          <ol className="list-decimal pl-4 mt-2 space-y-1.5 leading-relaxed">
+                            <li>
+                              Mở <span className="font-mono">console.cloud.google.com</span> → tạo
+                              Project mới → bật <strong>Google Drive API</strong>.
+                            </li>
+                            <li>
+                              Vào <strong>OAuth consent screen</strong> → chọn{' '}
+                              <strong>External</strong> → thêm Gmail của bạn vào mục{' '}
+                              <strong>Test users</strong>.
+                            </li>
+                            <li>
+                              Vào <strong>Credentials</strong> → <strong>Create OAuth client ID</strong>{' '}
+                              → chọn <strong>Web application</strong>.
+                            </li>
+                            <li>
+                              Ở mục <strong>Authorized JavaScript origins</strong>, thêm đúng địa chỉ
+                              này:
+                              {currentOrigin && (
+                                <div className="mt-1 flex items-center gap-1.5">
+                                  <code className="flex-1 truncate rounded-lg bg-white dark:bg-[#151822] border border-neutral-200 dark:border-[#262B38] px-2 py-1 font-mono text-[10px]">
+                                    {currentOrigin}
+                                  </code>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await navigator.clipboard.writeText(currentOrigin);
+                                        setCopiedOrigin(true);
+                                        setTimeout(() => setCopiedOrigin(false), 1600);
+                                      } catch {
+                                        // ignore clipboard error
+                                      }
+                                    }}
+                                    className="min-h-[28px] px-2 rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                    <span>{copiedOrigin ? 'Đã chép' : 'Chép'}</span>
+                                  </button>
+                                </div>
+                              )}
+                            </li>
+                            <li>
+                              Copy <strong>Client ID</strong> dán vào ô phía trên và nhấn{' '}
+                              <strong>Đăng nhập Google Drive</strong>.
+                            </li>
+                          </ol>
+                        </details>
+                      </>
                     ) : (
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <>
+                        <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2] leading-relaxed">
+                          Dán URL Web App (<span className="font-mono">/exec</span>) và{' '}
+                          <span className="font-mono">BRIDGE_SECRET</span> triển khai từ{' '}
+                          <span className="font-mono">scripts/google_apps_script_bridge.gs</span>.
+                          Gọi qua proxy <span className="font-mono">/api/drive-sync</span>.
+                        </p>
+                        <input
+                          value={draft.driveBridge.bridgeUrl}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              driveBridge: { ...draft.driveBridge, bridgeUrl: e.target.value },
+                            })
+                          }
+                          placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                          className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                        />
+                        <div className="relative flex items-center">
+                          <input
+                            type={showDriveSecret ? 'text' : 'password'}
+                            value={draft.driveBridge.bridgeSecret}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                driveBridge: {
+                                  ...draft.driveBridge,
+                                  bridgeSecret: e.target.value,
+                                },
+                              })
+                            }
+                            placeholder="BRIDGE_SECRET (Script Properties)"
+                            className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] pl-3 pr-10 font-mono text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowDriveSecret((v) => !v)}
+                            aria-label={showDriveSecret ? 'Ẩn BRIDGE_SECRET' : 'Hiện BRIDGE_SECRET'}
+                            className="absolute right-1 min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
+                          >
+                            {showDriveSecret ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                        <input
+                          value={draft.driveBridge.folderId}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              driveBridge: { ...draft.driveBridge, folderId: e.target.value },
+                            })
+                          }
+                          placeholder="ID thư mục gốc trên Drive (tùy chọn — bỏ trống để tìm toàn Drive)"
+                          className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                        />
+                      </>
                     )}
-                    <span>Test kết nối (ping)</span>
-                  </button>
-                  {onOpenDriveBatchDrawer && (
-                    <button
-                      type="button"
-                      disabled={!isDriveBridgeConfigured(draft.driveBridge)}
-                      onClick={() => onOpenDriveBatchDrawer(draft.driveBridge)}
-                      className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#d5a962] disabled:opacity-40 whitespace-nowrap cursor-pointer"
-                    >
-                      <CloudDownload className="w-3.5 h-3.5 shrink-0" />
-                      <span>Đồng bộ nhiều tệp</span>
-                    </button>
-                  )}
-                  {onPushBackupToDrive && (
-                    <button
-                      type="button"
-                      disabled={!isDriveBridgeConfigured(draft.driveBridge) || driveBackupBusy}
-                      onClick={async () => {
-                        setDriveBackupBusy(true);
-                        setDriveTestState({ busy: false });
-                        try {
-                          const saved = await onPushBackupToDrive(draft.driveBridge);
-                          setDriveTestState({
-                            busy: false,
-                            ok: true,
-                            message: `Đã lưu backup "${saved.name}" lên Google Drive.`,
-                          });
-                        } catch (err) {
-                          setDriveTestState({
-                            busy: false,
-                            ok: false,
-                            message:
-                              err instanceof Error ? err.message : 'Lưu backup lên Drive thất bại.',
-                          });
-                        } finally {
-                          setDriveBackupBusy(false);
-                        }
-                      }}
-                      className="flex-1 min-h-[40px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-neutral-50 dark:bg-[#0F1218] text-neutral-800 dark:text-[#E5E0D5] font-medium flex items-center justify-center gap-1.5 hover:border-[#C89B54] disabled:opacity-40 whitespace-nowrap cursor-pointer"
-                    >
-                      {driveBackupBusy ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      ) : (
-                        <CloudUpload className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span>Đẩy Backup lên Drive</span>
-                    </button>
-                  )}
-                </div>
 
-                {driveTestState.message && (
-                  <div
-                    className={`rounded-xl px-3 py-2 text-[11px] border ${
-                      driveTestState.ok
-                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                        : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300'
-                    }`}
-                  >
-                    {driveTestState.message}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={!driveReady || driveTestState.busy}
+                        onClick={async () => {
+                          setDriveTestState({ busy: true });
+                          try {
+                            const res = await pingDriveBridge(draft.driveBridge);
+                            setDriveTestState({
+                              busy: false,
+                              ok: true,
+                              message: `Kết nối thành công (${res.service || 'Google Drive'}) · Thư mục gốc: ${
+                                res.hasRootFolder ? 'OK' : 'Tìm toàn Drive'
+                              }. Nhấn Lưu cấu hình để ghi nhớ.`,
+                            });
+                          } catch (err) {
+                            setDriveTestState({
+                              busy: false,
+                              ok: false,
+                              message: err instanceof Error ? err.message : 'Kiểm tra kết nối thất bại.',
+                            });
+                          }
+                        }}
+                        className="flex-1 min-h-[40px] px-3 rounded-xl border border-[#C89B54]/40 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#C89B54]/20 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                      >
+                        {driveTestState.busy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>Test kết nối</span>
+                      </button>
+                      {onOpenDriveBatchDrawer && (
+                        <button
+                          type="button"
+                          disabled={!driveReady}
+                          onClick={() => onOpenDriveBatchDrawer(draft.driveBridge)}
+                          className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#d5a962] disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                        >
+                          <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                          <span>Đồng bộ nhiều tệp</span>
+                        </button>
+                      )}
+                      {onPushBackupToDrive && (
+                        <button
+                          type="button"
+                          disabled={!driveReady || driveBackupBusy}
+                          onClick={async () => {
+                            setDriveBackupBusy(true);
+                            setDriveTestState({ busy: false });
+                            try {
+                              const saved = await onPushBackupToDrive(draft.driveBridge);
+                              setDriveTestState({
+                                busy: false,
+                                ok: true,
+                                message: `Đã lưu backup "${saved.name}" lên Google Drive.`,
+                              });
+                            } catch (err) {
+                              setDriveTestState({
+                                busy: false,
+                                ok: false,
+                                message:
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Lưu backup lên Drive thất bại.',
+                              });
+                            } finally {
+                              setDriveBackupBusy(false);
+                            }
+                          }}
+                          className="flex-1 min-h-[40px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-neutral-50 dark:bg-[#0F1218] text-neutral-800 dark:text-[#E5E0D5] font-medium flex items-center justify-center gap-1.5 hover:border-[#C89B54] disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                        >
+                          {driveBackupBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>Đẩy Backup lên Drive</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {driveTestState.message && (
+                      <div
+                        className={`rounded-xl px-3 py-2 text-[11px] border ${
+                          driveTestState.ok
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300'
+                        }`}
+                      >
+                        {driveTestState.message}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
 
               <div className="flex items-center justify-between rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4">
                 <div className="text-xs">

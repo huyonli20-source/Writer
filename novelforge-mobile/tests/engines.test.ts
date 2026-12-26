@@ -18,7 +18,17 @@ import {
   splitArcStaticAndProgress,
 } from '../src/engines/contextCompiler';
 import { formatVnd } from '../src/engines/aiClient';
-import { classifyDriveFileName } from '../src/engines/driveSyncClient';
+import {
+  classifyDriveFileName,
+  extractDriveFolderId,
+  isDriveBridgeConfigured,
+  listDriveFiles,
+  readDriveDocMarkdown,
+  resolveDriveSyncMode,
+  saveDriveBackup,
+  setGoogleDriveSession,
+  signOutGoogleDrive,
+} from '../src/engines/driveSyncClient';
 import { formatForPublish } from '../src/utils/publishFormat';
 import {
   computeBridgeExcerpt,
@@ -939,6 +949,114 @@ describe('Malformed AI payload guards', () => {
     });
 
     assert.equal(result.lockedChapter.status, 'locked');
+  });
+});
+
+describe('Google Drive Direct OAuth client', () => {
+  it('extracts folder IDs from Drive URLs and resolves sync modes accurately', () => {
+    assert.equal(
+      extractDriveFolderId('https://drive.google.com/drive/folders/1AbCdEf_12345?usp=sharing'),
+      '1AbCdEf_12345',
+    );
+    assert.equal(extractDriveFolderId('1RawFolderId_99'), '1RawFolderId_99');
+    assert.equal(resolveDriveSyncMode({ bridgeUrl: '', bridgeSecret: '', folderId: '' }), 'oauth');
+    assert.equal(
+      resolveDriveSyncMode({
+        bridgeUrl: 'https://script.google.com/macros/s/abc/exec',
+        bridgeSecret: 'sec',
+        folderId: '',
+      }),
+      'apps_script',
+    );
+    assert.equal(
+      resolveDriveSyncMode({
+        mode: 'oauth',
+        bridgeUrl: 'https://script.google.com/macros/s/abc/exec',
+        bridgeSecret: 'sec',
+        folderId: '',
+      }),
+      'oauth',
+    );
+  });
+
+  it('lists files, exports Google Docs as Markdown, and saves backups via Drive API v3', async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method: string; auth: string | null }> = [];
+    setGoogleDriveSession('test-oauth-token', 3600, 'writer@example.com');
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const headers = new Headers(init?.headers ?? {});
+      calls.push({ url, method: init?.method ?? 'GET', auth: headers.get('Authorization') });
+
+      if (url.includes('/upload/drive/v3/files')) {
+        return new Response(
+          JSON.stringify({
+            id: 'bak-1',
+            name: 'backup.json',
+            webViewLink: 'https://drive.google.com/file/d/bak-1/view',
+            parents: ['folder-99'],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/drive/v3/files?')) {
+        return new Response(
+          JSON.stringify({
+            files: [
+              {
+                id: 'doc-1',
+                name: '00a Luật cứng',
+                mimeType: 'application/vnd.google-apps.document',
+                modifiedTime: '2026-12-26T00:00:00.000Z',
+                webViewLink: 'https://docs.google.com/document/d/doc-1/edit',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/drive/v3/files/doc-1/export')) {
+        return new Response('# Luật cứng\n\nKhông phá vỡ quy tắc.', { status: 200 });
+      }
+      if (url.includes('/drive/v3/files/doc-1?fields=')) {
+        return new Response(
+          JSON.stringify({
+            id: 'doc-1',
+            name: '00a Luật cứng',
+            mimeType: 'application/vnd.google-apps.document',
+            modifiedTime: '2026-12-26T00:00:00.000Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const cfg = { mode: 'oauth' as const, oauthClientId: 'cid', bridgeUrl: '', bridgeSecret: '', folderId: 'folder-99' };
+      assert.equal(isDriveBridgeConfigured(cfg), true);
+
+      const list = await listDriveFiles(cfg);
+      assert.equal(list.count, 1);
+      assert.equal(list.files[0].docType, 'rule_doc');
+      assert.equal(list.files[0].suggestedKey, '00a');
+
+      const doc = await readDriveDocMarkdown(cfg, 'doc-1');
+      assert.equal(doc.isGoogleDoc, true);
+      assert.match(doc.markdown, /Luật cứng/);
+
+      const saved = await saveDriveBackup(cfg, {
+        filename: 'backup.json',
+        content: '{"ok":true}',
+      });
+      assert.equal(saved.fileId, 'bak-1');
+      assert.equal(saved.folderId, 'folder-99');
+      assert.ok(calls.every((c) => c.auth === 'Bearer test-oauth-token'));
+    } finally {
+      signOutGoogleDrive();
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 

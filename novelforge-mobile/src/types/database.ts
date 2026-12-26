@@ -43,7 +43,11 @@ export interface SupabaseConfig {
   anonKey: string;
 }
 
+export type DriveSyncMode = 'oauth' | 'apps_script';
+
 export interface DriveBridgeConfig {
+  mode?: DriveSyncMode;
+  oauthClientId?: string;
   bridgeUrl: string;
   bridgeSecret: string;
   folderId: string;

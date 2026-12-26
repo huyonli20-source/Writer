@@ -142,7 +142,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
 
   const loadFiles = useCallback(async () => {
     if (!configured) {
-      setError('Chưa cấu hình cầu nối Google Drive trong mục Cài đặt.');
+      setError('Chưa kết nối Google Drive. Vào Cài đặt → Nơi lưu dữ liệu & Đồng bộ để đăng nhập Google Drive hoặc cấu hình cầu nối.');
       setFiles([]);
       return;
     }

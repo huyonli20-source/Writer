@@ -59,7 +59,7 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
     async (queryText?: string) => {
       if (!configured) {
         setFiles([]);
-        setError('Chưa cấu hình cầu nối Google Drive trong Cài đặt → Nơi lưu dữ liệu & Đồng bộ.');
+        setError('Chưa kết nối Google Drive. Vào Cài đặt → Nơi lưu dữ liệu & Đồng bộ để đăng nhập Google Drive hoặc cấu hình cầu nối.');
         return;
       }
       setLoadingList(true);
