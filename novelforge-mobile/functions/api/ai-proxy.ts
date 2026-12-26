@@ -19,6 +19,18 @@ export function isPinConfigured(env: { APP_ACCESS_PIN?: string }): boolean {
 }
 
 /**
+ * Constant-time string comparison helper for PINs and webhook secrets.
+ */
+export function timingSafeEqualStrings(a: string, b: string): boolean {
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
+/**
  * Constant-time comparison of the X-App-Pin header against APP_ACCESS_PIN.
  * Returns true when no PIN is configured.
  */
@@ -26,12 +38,7 @@ export function verifyAppPin(request: Request, env: { APP_ACCESS_PIN?: string })
   const expected = env.APP_ACCESS_PIN?.trim() ?? '';
   if (!expected) return true;
   const provided = request.headers.get('X-App-Pin')?.trim() ?? '';
-  const maxLen = Math.max(provided.length, expected.length);
-  let diff = provided.length ^ expected.length;
-  for (let i = 0; i < maxLen; i += 1) {
-    diff |= (provided.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
-  }
-  return diff === 0;
+  return timingSafeEqualStrings(provided, expected);
 }
 
 interface PagesContext {
@@ -179,7 +186,11 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Promise<Response> {
   const startedAt = Date.now();
   const provider = body.provider === 'deepseek' ? 'deepseek' : 'gemini';
-  const requestedThinking = body.thinkingLevel ?? 'medium';
+  const requestedThinking: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on' =
+    body.thinkingLevel &&
+    ['off', 'minimal', 'low', 'medium', 'high', 'on'].includes(body.thinkingLevel)
+      ? body.thinkingLevel
+      : 'low';
 
   const layer1 =
     typeof body.layer1FrozenPrefix === 'string' && body.layer1FrozenPrefix.trim()
@@ -200,6 +211,9 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
   if (!orderedUserPrompt) {
     return jsonResponse({ error: 'Prompt payload is required.' }, 400);
   }
+  if (orderedUserPrompt.length > 120_000 || layer1.length > 80_000) {
+    return jsonResponse({ error: 'Prompt exceeds maximum allowed length.' }, 400);
+  }
 
   if (provider === 'deepseek') {
     const apiKey = env.DEEPSEEK_API_KEY;
@@ -207,12 +221,11 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       return jsonResponse({ error: 'DEEPSEEK_API_KEY is not configured in Cloudflare Pages.' }, 503);
     }
 
+    const isDeepSeekThinkingOn = requestedThinking === 'on' || requestedThinking === 'high';
     const model =
-      body.model && ['deepseek-chat', 'deepseek-reasoner'].includes(body.model)
-        ? body.model
-        : requestedThinking === 'on' || requestedThinking === 'high'
-          ? 'deepseek-reasoner'
-          : 'deepseek-chat';
+      isDeepSeekThinkingOn || body.model === 'deepseek-reasoner'
+        ? 'deepseek-reasoner'
+        : 'deepseek-chat';
 
     const upstream = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',

@@ -19,6 +19,7 @@ import { runDeadlockTest } from '../../engines/deadlockTester';
 import { compileStructuredRulesForDoc } from '../../engines/ruleDocParser';
 import {
   MAINTENANCE_TASKS,
+  resolveMaintenanceSlot,
   runMaintenanceSkill,
   type MaintenanceTaskKey,
 } from '../../engines/maintenanceEngine';
@@ -129,13 +130,27 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
 
   const deadlockReport = useMemo(() => {
     const compiled = compileStructuredRulesForDoc(selectedRuleKey, ruleDraft);
-    const simulated = ruleDocs.map((d) =>
-      d.doc_key === selectedRuleKey
-        ? { ...d, content_md: ruleDraft, structured_json: compiled ?? d.structured_json }
-        : d,
-    );
+    const hasExisting = ruleDocs.some((d) => d.doc_key === selectedRuleKey);
+    const simulated = hasExisting
+      ? ruleDocs.map((d) =>
+          d.doc_key === selectedRuleKey
+            ? { ...d, content_md: ruleDraft, structured_json: compiled ?? d.structured_json }
+            : d,
+        )
+      : [
+          ...ruleDocs,
+          {
+            id: `draft_${selectedRuleKey}`,
+            project_id: chapter.project_id,
+            doc_key: selectedRuleKey,
+            title: selectedRuleKey.toUpperCase(),
+            content_md: ruleDraft,
+            structured_json: compiled,
+            updated_at: '',
+          },
+        ];
     return runDeadlockTest(simulated);
-  }, [ruleDocs, selectedRuleKey, ruleDraft]);
+  }, [ruleDocs, selectedRuleKey, ruleDraft, chapter.project_id]);
 
   const liveBridge = useMemo(
     () => computeBridgeExcerpt(chapter.human_final_draft || ''),
@@ -808,7 +823,10 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   <span>Trợ lý Bảo trì &amp; Tiến hóa (4 Skill)</span>
                 </div>
                 <span className="text-[10px] font-mono text-neutral-400">
-                  {settings.aiProvider}
+                  {(() => {
+                    const slot = resolveMaintenanceSlot(settings);
+                    return `${slot.provider} · ${slot.model}`;
+                  })()}
                 </span>
               </div>
 

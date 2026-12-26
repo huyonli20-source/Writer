@@ -478,6 +478,10 @@ export function getExactRawMarkdownForExport(arc: ArcOutlineRecord): string {
 
 export function exportV2ArcMarkdown(arc: ArcOutlineRecord): string {
   const s = arc.parsed_sections;
+  const trimmedMapSummary = (s.map_summary ?? '').trim();
+  const dedupSec4 = s.sec4_map_and_laws.filter(
+    (item) => !trimmedMapSummary || item.trim() !== trimmedMapSummary,
+  );
   const lines = [
     `# ${arc.arc_code} ${arc.title}`,
     `Era: ${arc.era}`,
@@ -495,13 +499,105 @@ export function exportV2ArcMarkdown(arc: ArcOutlineRecord): string {
       : ['- (Chưa có cụm diễn biến)']),
     '',
     '## IV. Bản đồ & Quy luật đặc thù (Map Summary & Exclusive Laws)',
-    ...(s.map_summary ? [s.map_summary, ''] : []),
-    ...(s.sec4_map_and_laws.length > 0
-      ? s.sec4_map_and_laws.map((item) => `- ${item}`)
-      : ['- (Chưa có quy luật bản đồ)']),
+    ...(trimmedMapSummary ? [trimmedMapSummary, ...(dedupSec4.length > 0 ? [''] : [])] : []),
+    ...(dedupSec4.length > 0
+      ? dedupSec4.map((item) => `- ${item}`)
+      : trimmedMapSummary
+        ? []
+        : ['- (Chưa có quy luật bản đồ)']),
     '',
   ];
   return lines.join('\n');
+}
+
+/**
+ * Applies Step 7 Lock-in `arc_03_marks` in-place on `arc.raw_md` (preserving V2 Markdown tables)
+ * while keeping both `sec3_beat_clusters` and `beat_cluster_table` synchronized.
+ */
+export function applyArc03StatusMarks(
+  arc: ArcOutlineRecord,
+  marks: Array<{ cluster_id: string; new_status: string }>,
+): ArcOutlineRecord {
+  if (marks.length === 0) return arc;
+  const updated = structuredClone(arc);
+  const statusTagRx = /\s*\[(?:ĐANG CHẠY|ĐÃ XONG|CHƯA VIẾT)[^\]]*\]/gi;
+
+  // 1. Update sec3_beat_clusters strings
+  updated.parsed_sections.sec3_beat_clusters = updated.parsed_sections.sec3_beat_clusters.map(
+    (beat) => {
+      const match = marks.find((m) => beat.toLowerCase().includes(m.cluster_id.toLowerCase()));
+      if (!match) return beat;
+      const stripped = beat.replace(statusTagRx, '').trim();
+      return `${stripped} ${match.new_status}`;
+    },
+  );
+
+  // 2. Keep beat_cluster_table synchronized
+  if (Array.isArray(updated.parsed_sections.beat_cluster_table)) {
+    updated.parsed_sections.beat_cluster_table = updated.parsed_sections.beat_cluster_table.map(
+      (row) => {
+        const haystack = `${row.cluster_id} ${row.summary}`.toLowerCase();
+        const match = marks.find((m) => haystack.includes(m.cluster_id.toLowerCase()));
+        if (!match) return row;
+        return {
+          ...row,
+          hook: row.hook.replace(statusTagRx, '').trim(),
+          status: match.new_status,
+        };
+      },
+    );
+  }
+
+  // 3. Patch raw_md in-place to preserve V2 Markdown tables & custom formatting
+  if (updated.raw_md && updated.raw_md.trim().length > 0) {
+    const rawLines = updated.raw_md.split(/\r?\n/);
+    let inSection3 = false;
+    let touchedRaw = false;
+
+    const nextLines = rawLines.map((line) => {
+      const trimmed = line.trim();
+      const heading = trimmed.match(/^#{1,2}\s+(.+)$/);
+      if (heading) {
+        const cleanHeading = unescapeGoogleDocsMd(heading[1]).replace(/^\*+|\*+$/g, '').trim();
+        const secIdx = detectSectionIndex(cleanHeading);
+        if (secIdx !== null) {
+          inSection3 = secIdx === 3;
+        }
+        return line;
+      }
+
+      if (!inSection3 || !trimmed || /^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) {
+        return line;
+      }
+
+      const match = marks.find((m) => trimmed.toLowerCase().includes(m.cluster_id.toLowerCase()));
+      if (!match) return line;
+      touchedRaw = true;
+
+      if (trimmed.startsWith('|') && trimmed.includes('|')) {
+        const hasLeading = trimmed.startsWith('|');
+        const hasTrailing = trimmed.endsWith('|');
+        const cells = trimmed
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .map((c) => c.trim());
+        const lastIdx = cells.length - 1;
+        const cleanedLast = cells[lastIdx].replace(statusTagRx, '').trim();
+        cells[lastIdx] = cleanedLast ? `${cleanedLast} ${match.new_status}` : match.new_status;
+        return `${hasLeading ? '| ' : ''}${cells.join(' | ')}${hasTrailing ? ' |' : ''}`;
+      }
+
+      const strippedLine = line.replace(statusTagRx, '').trimEnd();
+      return `${strippedLine} ${match.new_status}`;
+    });
+
+    updated.raw_md = touchedRaw ? nextLines.join('\n') : updated.raw_md;
+  } else {
+    updated.raw_md = exportV2ArcMarkdown(updated);
+  }
+
+  return updated;
 }
 
 /**

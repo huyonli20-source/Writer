@@ -51,15 +51,22 @@ import {
 import { MOCK_STUDIO_FIXTURE } from './mockFixture';
 import type { RuleDocRecord } from '../src/types/database';
 import type { LintMatch } from '../src/types/linter';
-import { commitAtomicLockinDelta } from '../src/engines/pipelineEngine';
 import {
+  commitAtomicLockinDelta,
+  commitExternalStepOutput,
+  createPipelineRun,
+  extractJsonFromOutput,
+} from '../src/engines/pipelineEngine';
+import {
+  compileStructuredRulesForDoc,
   extractRelevant00bBranches,
   extractSemantic00dMarkdown,
   parse00cMarkdownToRules,
   parse00dMarkdownToRules,
 } from '../src/engines/ruleDocParser';
+import { exportV2ArcMarkdown, parseV2ArcMarkdown } from '../src/engines/markdownArcParser';
 import { parseHotProfile01Markdown } from '../src/engines/codex01Parser';
-import { compileMaintenancePrompt } from '../src/engines/maintenanceEngine';
+import { compileMaintenancePrompt, resolveMaintenanceSlot } from '../src/engines/maintenanceEngine';
 import { buildDefaultSkillRuleDocs } from '../src/storage/defaultAppSkills';
 import type { StorageAdapter } from '../src/storage/StorageAdapter';
 import type { LockinDelta, LogicErrorCard, OutlineSpec, StyleErrorCard } from '../src/types/pipeline';
@@ -1277,4 +1284,332 @@ Cánh cửa đá khép lại sau lưng hai người. Ryan đặt tay lên chuôi
     assert.ok(prompt.layer3.includes('CHỈ SỐ SỨC KHỎE BỘ 3 LÕI'));
   });
 });
+
+describe('Deep technical audit regression guards', () => {
+  it('restores DELETE hard-patch spans accurately even after an earlier undo shifts text offsets', () => {
+    const original = 'A B C D thừa cuối.';
+    const { patchedText, appliedSpans } = applyHardFixesWithTracking(
+      original,
+      [
+        {
+          id: 'm1',
+          ruleId: 'r1',
+          ruleCode: '00d.01',
+          label: 'A',
+          matchedText: 'A',
+          start: 0,
+          end: 1,
+          severity: 'warning',
+          note: '',
+          suggestions: ['ALONG'],
+        },
+      ],
+      [
+        {
+          id: '#L1',
+          severity: 'C1',
+          quote: ' thừa',
+          reason: 'xóa',
+          action: 'DELETE',
+          replacement: '',
+        },
+      ],
+    );
+    assert.equal(patchedText, 'ALONG B C D cuối.');
+    const afterUndo1 = undoHardPatchSpan(patchedText, appliedSpans[0]);
+    assert.equal(afterUndo1, 'A B C D cuối.');
+    const afterUndo2 = undoHardPatchSpan(afterUndo1, appliedSpans[1]);
+    assert.equal(afterUndo2, original);
+  });
+
+  it('joins data-driven 00d and 00c Markdown rules accurately and does not treat 00d Note columns as replacements', () => {
+    const md00d = [
+      '# 00d. Danh sách từ cấm',
+      '## Mục 1: Từ sáo ngữ',
+      '| Từ cấm | Ghi chú |',
+      '| --- | --- |',
+      '| "hít một hơi thật sâu" | Tránh dùng |',
+    ].join('\n');
+    const md00c = [
+      '# 00c. Bảng từ thay thế',
+      '## Mục 1: Thay thế tự nhiên',
+      '| Từ gốc | Từ thay thế |',
+      '| --- | --- |',
+      '| hít một hơi thật sâu | hãm nhịp thở, siết chặt tay |',
+    ].join('\n');
+
+    const docs: RuleDocRecord[] = [
+      {
+        id: 'd1',
+        project_id: 'p1',
+        doc_key: '00d',
+        title: '00d',
+        content_md: md00d,
+        structured_json: compileStructuredRulesForDoc('00d', md00d),
+        updated_at: '',
+      },
+      {
+        id: 'd2',
+        project_id: 'p1',
+        doc_key: '00c',
+        title: '00c',
+        content_md: md00c,
+        structured_json: compileStructuredRulesForDoc('00c', md00c),
+        updated_at: '',
+      },
+    ];
+
+    const report = runTier1Lint('Ryan hít một hơi thật sâu rồi bước tới.', docs);
+    assert.equal(report.matches.length, 1);
+    assert.deepEqual(report.matches[0].suggestions, ['hãm nhịp thở', 'siết chặt tay']);
+
+    // Clearing all 00d rules compiles to [] (not null) so old zombie rules are wiped
+    const cleared = compileStructuredRulesForDoc('00d', '# 00d\nKhông có từ cấm.');
+    assert.deepEqual(cleared, []);
+  });
+
+  it('rejects missing, non-numeric, and float stepNumber values in Cloudflare pipeline-worker', async () => {
+    const post = (body: Record<string, unknown>) =>
+      workerPost({
+        request: new Request('https://example.com/api/pipeline-worker', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        env: { DEEPSEEK_API_KEY: 'dummy' },
+      });
+
+    assert.equal((await post({ runId: 'r1', prompt: 'hi' })).status, 400);
+    assert.equal((await post({ runId: 'r1', stepNumber: 'abc', prompt: 'hi' })).status, 400);
+    assert.equal((await post({ runId: 'r1', stepNumber: 1.5, prompt: 'hi' })).status, 400);
+    assert.equal((await post({ runId: 'r1', stepNumber: 8, prompt: 'hi' })).status, 400);
+  });
+
+  it('extracts JSON resiliently with prose brackets or multiple code fences', () => {
+    const withBracket = 'Dàn ý cho [Chương 137]:\n{"chapter_goal":"Mục tiêu","scenes":[]}';
+    assert.deepEqual(extractJsonFromOutput<OutlineSpec>(withBracket), {
+      chapter_goal: 'Mục tiêu',
+      scenes: [],
+    });
+
+    const multiFence =
+      'Ghi chú:\n```text\nNháp nhanh\n```\nKết quả JSON:\n```json\n{"chapter_goal":"OK","scenes":[]}\n```';
+    assert.deepEqual(extractJsonFromOutput<OutlineSpec>(multiFence), {
+      chapter_goal: 'OK',
+      scenes: [],
+    });
+  });
+
+  it('handles partial OutlineSpec missing law_codes without crashing scanAliasesInOutline or compileThreeLayerContext', () => {
+    const seed = cloneSeed();
+    const partial = {
+      chapter_goal: 'Gặp Mia',
+      scenes: [
+        {
+          scene_no: 1,
+          tone_key: 'tone_1',
+          pov_code: 'CHAR_RYAN',
+          codex_codes: ['CHAR_RYAN'],
+          beats: [{ speed: 'Vừa', text: 'Mia bước vào.' }],
+          scene_end_hook: 'Cửa khép.',
+        },
+      ],
+    } as unknown as OutlineSpec;
+
+    const missed = scanAliasesInOutline(partial, seed.codex_entries);
+    assert.ok(missed.includes('CHAR_MIA'));
+
+    const compiled = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      stepKey: 'step3_draft',
+      fogOfWarEnabled: true,
+      outlineSpec: partial,
+      mode: 'scene_by_scene',
+      sceneNo: 1,
+    });
+    assert.ok(compiled.layer3SurgicalDynamicPayload.includes('Mia bước vào.'));
+  });
+
+  it('sanitizes string rpg_delta values, preserves V2 arc tables on arc_03_marks, and avoids map_summary duplication', async () => {
+    const seed = cloneSeed();
+    const noop = async () => {};
+    const adapter = new Proxy({ mode: 'local' }, { get: (_t, p) => (p === 'mode' ? 'local' : noop) }) as StorageAdapter;
+
+    const v2TableMd = [
+      '# 03. V2 Table Arc',
+      'Era: Kỷ Nguyên II',
+      'MapMode: SAME_MAP',
+      '',
+      '## I. Phục bút & Ma trận Tri thức',
+      '- F-001: Bí mật cổ',
+      '',
+      '## II. Biến động nhân vật',
+      '- CHAR_RYAN: Đang điều tra',
+      '',
+      '## III. Cụm diễn biến',
+      '| Cụm | Nhịp & Diễn biến | Tông | Hook |',
+      '| :--- | :--- | :--- | :--- |',
+      '| Ch.137 | [»] Điều tra tầng 40 | T2 | Hook: Chìa khóa [ĐANG CHẠY] |',
+      '| Ch.138 | [◎] Đánh trùm | T3 | Hook: Cổng mở |',
+      '',
+      '## IV. Bản đồ & Quy luật',
+      'Tầng 40 là khu cấm không có luật W.',
+    ].join('\n');
+
+    const parsed = parseV2ArcMarkdown(v2TableMd);
+    const arc = {
+      id: 'arc-v2-test',
+      project_id: seed.projects[0].id,
+      arc_code: parsed.arc_code,
+      title: parsed.title,
+      era: parsed.era,
+      map_mode: parsed.map_mode,
+      status: 'active' as const,
+      raw_md: v2TableMd,
+      parsed_sections: parsed.parsed_sections,
+      updated_at: '',
+    };
+
+    // Export should not duplicate map_summary when sec4 has no W laws
+    const exported = exportV2ArcMarkdown(arc);
+    assert.equal(exported.split('Tầng 40 là khu cấm không có luật W.').length - 1, 1);
+
+    const delta: LockinDelta = {
+      summary_short: 'Chốt chương',
+      no_repeat_checklist: '',
+      bridge_excerpt: '',
+      rpg_delta: {
+        stat_changes: { str: '+2' as unknown as number, con: 'not-a-num' as unknown as number },
+        currency_delta: { gold: '+3' as unknown as number },
+        inventory_add: ['Chìa khóa đồng' as unknown as { name: string; qty: string; location: string }],
+        inventory_remove: [{ name: 'Thuốc giải' } as unknown as string],
+      },
+      codex_updates: [],
+      knowledge_updates: [],
+      foreshadowing_updates: [],
+      arc_03_marks: [{ cluster_id: 'Ch.137', new_status: '[ĐÃ XONG - Ch.137]' }],
+      milestone_alerts: [],
+    };
+
+    const res = await commitAtomicLockinDelta(delta, {
+      adapter,
+      project: seed.projects[0],
+      settings: {} as never,
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: arc,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+    });
+
+    assert.equal(res.updatedRpg?.stats.str, seed.rpg_state[0].stats.str + 2);
+    assert.equal(res.updatedRpg?.stats.con, seed.rpg_state[0].stats.con);
+    assert.equal(res.updatedRpg?.currency.gold, seed.rpg_state[0].currency.gold + 3);
+    assert.ok(res.updatedRpg?.inventory.some((i) => i.name === 'Chìa khóa đồng'));
+    assert.ok(res.updatedArc?.raw_md.includes('| Cụm | Nhịp & Diễn biến | Tông | Hook |'));
+    assert.ok(res.updatedArc?.raw_md.includes('[ĐÃ XONG - Ch.137]'));
+    assert.equal(
+      res.updatedArc?.parsed_sections.beat_cluster_table?.find((r) => r.cluster_id === 'Ch.137')?.status,
+      '[ĐÃ XONG - Ch.137]',
+    );
+  });
+
+  it('respects fastOutlineMode in commitExternalStepOutput, resolves per_stage maintenance slots, and guards Drive skill detection', async () => {
+    const seed = cloneSeed();
+    const adapter = { savePipelineRun: async () => {} } as unknown as StorageAdapter;
+    const run = createPipelineRun(seed.projects[0].id, 137, 'scene_by_scene');
+    const updated = await commitExternalStepOutput(
+      run,
+      'step1_outline',
+      JSON.stringify({ chapter_goal: 'test', guardrails: [], chapter_laws: [], scenes: [] }),
+      {
+        adapter,
+        project: seed.projects[0],
+        settings: { fastOutlineMode: true, checkpoint1PauseEnabled: false } as never,
+        ruleDocs: seed.rule_docs,
+        codexEntries: seed.codex_entries,
+        knowledgeMatrix: seed.knowledge_matrix,
+        rpgState: null,
+        activeArc: null,
+        chapter: seed.chapters[0],
+        allChapters: seed.chapters,
+      },
+    );
+    assert.equal(updated.current_step, 'step3_draft');
+
+    // Per-stage maintenance routing should honor DeepSeek matrix slot even if global aiProvider is gemini
+    const maintSlot = resolveMaintenanceSlot({
+      routingMode: 'per_stage',
+      aiProvider: 'gemini',
+      geminiModel: 'gemini-helium',
+      deepseekModel: 'deepseek-chat',
+      thinkingLevel: 'medium',
+      stepModelMatrix: {
+        step4_logic_audit: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'on' },
+      },
+    } as never);
+    assert.deepEqual(maintSlot, {
+      provider: 'deepseek',
+      model: 'deepseek-reasoner',
+      thinkingLevel: 'on',
+    });
+
+    // Normal chapter/note names containing "Bước 3" or "step 2" mid-title must NOT be classified as skills
+    assert.deepEqual(classifyDriveFileName('Chương 15 - Bước 3 tiến quân.md'), {
+      docType: 'other',
+      suggestedKey: null,
+    });
+    assert.deepEqual(classifyDriveFileName('Ghi chú kế hoạch step 2.txt'), {
+      docType: 'other',
+      suggestedKey: null,
+    });
+
+    // Apps Script returning docType="other" for skill_draft must fall back to client classifyDriveFileName
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          count: 1,
+          folderId: null,
+          files: [
+            {
+              id: 's1',
+              name: 'skill_draft - Bước 3.md',
+              mimeType: 'text/markdown',
+              isGoogleDoc: false,
+              docType: 'other',
+              suggestedKey: null,
+              updatedAt: new Date().toISOString(),
+              size: 100,
+              url: '',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+    try {
+      const res = await listDriveFiles({
+        mode: 'apps_script',
+        bridgeUrl: 'https://script.google.com/macros/s/abc/exec',
+        bridgeSecret: 'sec',
+        folderId: '',
+      });
+      assert.equal(res.files[0].docType, 'rule_doc');
+      assert.equal(res.files[0].suggestedKey, 'skill_draft');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
 

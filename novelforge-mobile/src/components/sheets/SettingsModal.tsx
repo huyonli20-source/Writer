@@ -127,13 +127,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Section 5.3 Step 5 — Live Deadlock Unit Test inside Rule Editor on every edit to 00d / 00c / tone_1-4
   const liveDeadlockReport = useMemo(() => {
     const compiled = compileStructuredRulesForDoc(selectedDocKey, docContentDraft);
-    const simulatedDocs = ruleDocs.map((d) =>
-      d.doc_key === selectedDocKey
-        ? { ...d, content_md: docContentDraft, structured_json: compiled ?? d.structured_json }
-        : d,
-    );
+    const hasExisting = ruleDocs.some((d) => d.doc_key === selectedDocKey);
+    const simulatedDocs = hasExisting
+      ? ruleDocs.map((d) =>
+          d.doc_key === selectedDocKey
+            ? { ...d, content_md: docContentDraft, structured_json: compiled ?? d.structured_json }
+            : d,
+        )
+      : [
+          ...ruleDocs,
+          {
+            id: `draft_${selectedDocKey}`,
+            project_id: projectId ?? ruleDocs[0]?.project_id ?? DEFAULT_PROJECT_ID,
+            doc_key: selectedDocKey,
+            title: selectedDocKey.toUpperCase(),
+            content_md: docContentDraft,
+            structured_json: compiled,
+            updated_at: '',
+          },
+        ];
     return runDeadlockTest(simulatedDocs);
-  }, [ruleDocs, selectedDocKey, docContentDraft]);
+  }, [ruleDocs, selectedDocKey, docContentDraft, projectId]);
 
   if (!open) return null;
 

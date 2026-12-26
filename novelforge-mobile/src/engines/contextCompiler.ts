@@ -457,7 +457,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   } = input;
 
   const groupInfo = getCacheGroupInfo(stepKey);
-  const activeOutlineScene = outlineSpec?.scenes.find((s) => s.scene_no === sceneNo) ?? null;
+  const activeOutlineScene = (outlineSpec?.scenes ?? []).find((s) => s.scene_no === sceneNo) ?? null;
   const fallbackSceneCard =
     chapter.outline_json?.scene_cards?.find((s) => s.scene_no === sceneNo) ??
     chapter.outline_json?.scene_cards?.[0] ??
@@ -478,8 +478,10 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   // Resolve present entities for current scene / chapter
   const presentEntities = (() => {
     if (stepKey === 'step3_draft' && mode === 'scene_by_scene') {
-      if (activeOutlineScene?.codex_codes?.length) {
-        return Array.from(new Set([...activeOutlineScene.codex_codes, ...activeOutlineScene.law_codes]));
+      const sceneCodex = activeOutlineScene?.codex_codes ?? [];
+      const sceneLaws = activeOutlineScene?.law_codes ?? [];
+      if (sceneCodex.length > 0 || sceneLaws.length > 0) {
+        return Array.from(new Set([...sceneCodex, ...sceneLaws]));
       }
       if (fallbackSceneCard?.codex_codes?.length) {
         return fallbackSceneCard.codex_codes;
@@ -671,7 +673,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       .join('\n\n');
 
     if (mode === 'full_chapter') {
-      const tonesFromOutline = outlineSpec?.scenes.map((s) => s.tone_key) ?? [];
+      const tonesFromOutline = (outlineSpec?.scenes ?? []).map((s) => s.tone_key).filter(Boolean);
       const uniqueTones = Array.from(
         new Set<ToneKey>([activeTone, ...tonesFromOutline, ...chapter.scenes_json.map((s) => s.tone)]),
       ).slice(0, 2);
@@ -706,8 +708,8 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       (c) =>
         c.category === 'mechanic_law' &&
         (presentEntities.includes(c.code) ||
-          activeOutlineScene?.law_codes.includes(c.code) ||
-          fallbackSceneCard?.codex_codes.includes(c.code)),
+          (activeOutlineScene?.law_codes ?? []).includes(c.code) ||
+          (fallbackSceneCard?.codex_codes ?? []).includes(c.code)),
     );
     const chapterLaws = (outlineSpec?.chapter_laws ?? []).filter((x) => x && x.trim().length > 0);
     if (neoLuat.length > 0 || chapterLaws.length > 0) {
@@ -759,30 +761,30 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     if (mode === 'scene_by_scene' && activeOutlineScene) {
       l3.push(
         `\n--- CURRENT SCENE CARD (CẢNH ${activeOutlineScene.scene_no}) ---`,
-        ...activeOutlineScene.beats.map((b) => `- [${b.speed}] ${b.text}`),
-        `Hook cuối cảnh: ${activeOutlineScene.scene_end_hook}`,
+        ...(activeOutlineScene.beats ?? []).map((b) => `- [${b.speed}] ${b.text}`),
+        `Hook cuối cảnh: ${activeOutlineScene.scene_end_hook ?? ''}`,
       );
     } else if (mode === 'scene_by_scene' && fallbackSceneCard) {
       l3.push(
         `\n--- CURRENT SCENE CARD (CẢNH ${fallbackSceneCard.scene_no}: ${fallbackSceneCard.title}) ---`,
         `Nhịp cảnh: ${fallbackSceneCard.beat}`,
-        `Thực thể có mặt: ${fallbackSceneCard.codex_codes.join(', ')}`,
+        `Thực thể có mặt: ${(fallbackSceneCard.codex_codes ?? []).join(', ')}`,
       );
-    } else if (outlineSpec?.scenes.length) {
+    } else if (outlineSpec?.scenes?.length) {
       l3.push(
         '\n--- ALL SCENE CARDS (FULL CHAPTER) ---',
         ...outlineSpec.scenes.map(
           (sc) =>
-            `Cảnh ${sc.scene_no} (${sc.tone_key} · ${sc.pov_code}):\n${sc.beats
+            `Cảnh ${sc.scene_no} (${sc.tone_key} · ${sc.pov_code}):\n${(sc.beats ?? [])
               .map((b) => `  - [${b.speed}] ${b.text}`)
-              .join('\n')}\n  Hook: ${sc.scene_end_hook}`,
+              .join('\n')}\n  Hook: ${sc.scene_end_hook ?? ''}`,
         ),
       );
     } else if (chapter.outline_json?.scene_cards?.length) {
       l3.push(
         '\n--- SCENE CARDS (FULL CHAPTER) ---',
         ...chapter.outline_json.scene_cards.map(
-          (sc) => `Cảnh ${sc.scene_no} (${sc.title}): ${sc.beat} [${sc.codex_codes.join(', ')}]`,
+          (sc) => `Cảnh ${sc.scene_no} (${sc.title}): ${sc.beat} [${(sc.codex_codes ?? []).join(', ')}]`,
         ),
       );
     }

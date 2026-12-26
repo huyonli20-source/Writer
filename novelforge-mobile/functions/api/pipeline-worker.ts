@@ -5,7 +5,12 @@
  * never aborts an active 7-step generation run.
  */
 
-import { executeAIProxy, isPinConfigured, verifyAppPin } from './ai-proxy';
+import {
+  executeAIProxy,
+  isPinConfigured,
+  timingSafeEqualStrings,
+  verifyAppPin,
+} from './ai-proxy';
 
 interface WorkerEnv {
   GEMINI_API_KEY?: string;
@@ -73,10 +78,10 @@ export async function onRequestGet(context: WorkerContext): Promise<Response> {
 }
 
 export async function onRequestPost(context: WorkerContext): Promise<Response> {
-  const expectedSecret = context.env.PIPELINE_WEBHOOK_SECRET;
+  const expectedSecret = context.env.PIPELINE_WEBHOOK_SECRET?.trim() ?? '';
   if (expectedSecret) {
-    const provided = context.request.headers.get('X-Pipeline-Secret');
-    if (provided !== expectedSecret) {
+    const provided = context.request.headers.get('X-Pipeline-Secret')?.trim() ?? '';
+    if (!timingSafeEqualStrings(provided, expectedSecret)) {
       return jsonResponse({ error: 'Unauthorized pipeline webhook call.' }, 401);
     }
   }
@@ -98,8 +103,20 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
   const hasPrompt = Boolean(
     payload.prompt?.trim() || payload.layer3DynamicPayload?.trim() || payload.layer2RoleTone?.trim(),
   );
-  if (!payload.runId || payload.stepNumber < 1 || payload.stepNumber > 7 || !hasPrompt) {
-    return jsonResponse({ error: 'Missing required runId, stepNumber (1-7), or prompt payload.' }, 400);
+  if (
+    !payload.runId ||
+    typeof payload.runId !== 'string' ||
+    !payload.runId.trim() ||
+    typeof payload.stepNumber !== 'number' ||
+    !Number.isInteger(payload.stepNumber) ||
+    payload.stepNumber < 1 ||
+    payload.stepNumber > 7 ||
+    !hasPrompt
+  ) {
+    return jsonResponse(
+      { error: 'Missing required runId, integer stepNumber (1-7), or prompt payload.' },
+      400,
+    );
   }
 
   // Call executeAIProxy directly in-process to avoid Cloudflare self-subrequest failures/loops

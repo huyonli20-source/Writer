@@ -189,6 +189,36 @@ function classifyDriveDoc_(name) {
   if (toneMatch) {
     return { docType: 'rule_doc', suggestedKey: 'tone_' + toneMatch[1] };
   }
+  if (/skill[\s._-]*outline[\s._-]*audit|soi[\s._-]*d[aà]n[\s._-]*[yý]|^(?:b[uư][oớ]c|step)[\s._-]*2\b/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_outline_audit' };
+  }
+  if (/skill[\s._-]*outline|l[aậ]p[\s._-]*d[aà]n[\s._-]*[yý]|^(?:b[uư][oớ]c|step)[\s._-]*1\b/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_outline' };
+  }
+  if (/skill[\s._-]*draft|vi[eế]t[\s._-]*nh[aá]p|vi[eế]t[\s._-]*b[aả]n[\s._-]*th[aả]o|^(?:b[uư][oớ]c|step)[\s._-]*3\b/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_draft' };
+  }
+  if (/skill[\s._-]*logic|soi[\s._-]*logic|^(?:b[uư][oớ]c|step)[\s._-]*4\b/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_logic' };
+  }
+  if (/skill[\s._-]*style|soi[\s._-]*v[aă]n|^(?:b[uư][oớ]c|step)[\s._-]*5\b/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_style' };
+  }
+  if (/skill[\s._-]*lockin|kh[oó]a[\s._-]*s[oổ]|^(?:b[uư][oớ]c|step)[\s._-]*7\b/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_lockin' };
+  }
+  if (/skill[\s._-]*evolve|ti[eế]n[\s._-]*h[oó]a/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_evolve' };
+  }
+  if (/skill[\s._-]*workflow|b[aả]o[\s._-]*tr[iì][\s._-]*workflow|ki[eể]m[\s._-]*to[aá]n[\s._-]*workflow/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_workflow_audit' };
+  }
+  if (/skill[\s._-]*canon|b[aả]o[\s._-]*tr[iì][\s._-]*canon|th[uự]c[\s._-]*thi[\s._-]*va[\s._-]*b[aả]o[\s._-]*tr[iì]/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_canon_maint' };
+  }
+  if (/skill[\s._-]*story[\s._-]*bible|ki[eế]n[\s._-]*tr[uú]c[\s._-]*s[uư]|story[\s._-]*bible/i.test(raw)) {
+    return { docType: 'rule_doc', suggestedKey: 'skill_story_bible' };
+  }
   if (/^01[\s._-]/i.test(raw)) {
     return { docType: 'codex_01', suggestedKey: '01.' };
   }

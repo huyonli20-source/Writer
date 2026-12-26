@@ -52,6 +52,7 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
   let currentSectionNum = 0;
   let currentSectionLabel = '00d';
   let isSemanticSection = false;
+  let tableRepColIsNoteOnly = false;
 
   const pushTerm = (term: string, replacements: string[], note: string, severity: 'error' | 'warning' | 'style') => {
     const normalized = normalizePhrase(term);
@@ -76,11 +77,16 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    if (!line || /^\|?\s*:?-{2,}/.test(line)) continue;
+    if (!line) {
+      tableRepColIsNoteOnly = false;
+      continue;
+    }
+    if (/^\|?\s*:?-{2,}/.test(line)) continue;
 
     // Track headings / numbered sections (Mục 0..7 or ## 1. ...)
     const headingMatch = line.match(/^#{1,4}\s*(.+)$/) || line.match(/^\*\*(M[ụu]c\s*\d+[^*]*)\*\*$/i);
     if (headingMatch) {
+      tableRepColIsNoteOnly = false;
       const heading = headingMatch[1].replace(/[*`]/g, '').trim();
       const numMatch = heading.match(/(?:m[ụu]c|ph[ầa]n)\s*(\d+)/i) || heading.match(/^(\d+)[.)\s-]/);
       if (numMatch) {
@@ -110,14 +116,25 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
         .map((c) => c.trim());
       if (cells.length >= 2) {
         const headerJoined = cells.join(' ').toLowerCase();
-        if (/^(từ cấm|cụm cấm|lỗi|nhóm|stt|mục|mã)\b/.test(headerJoined)) continue;
+        if (/^(từ cấm|cụm cấm|lỗi|nhóm|stt|mục|mã)\b/.test(headerJoined)) {
+          const firstIsIdxHeader = /^(stt|mục|mã|#)$/i.test(cells[0]);
+          const secondHeader = (firstIsIdxHeader ? (cells[2] ?? '') : (cells[1] ?? '')).toLowerCase();
+          const looksLikeNoteHeader = /ghi chú|lý do|mô tả|giải thích|ngữ cảnh|ví dụ|note|reason/i.test(
+            secondHeader,
+          );
+          const looksLikeReplacementHeader = /thay|gợi ý|đổi|chỉnh|sửa|từ chuẩn|replacement|suggest/i.test(
+            secondHeader,
+          );
+          tableRepColIsNoteOnly = looksLikeNoteHeader && !looksLikeReplacementHeader;
+          continue;
+        }
         // Pick the column with banned terms (skip pure numeric index column)
         const firstIsIdx = /^\d+[.)]?$/.test(cells[0]);
         const banCol = firstIsIdx ? (cells[1] ?? '') : cells[0];
         const repCol = firstIsIdx ? (cells[2] ?? '') : (cells[1] ?? '');
         const noteCol = firstIsIdx ? (cells[3] ?? repCol) : (cells[2] ?? repCol);
 
-        const isDeleteOnly = /cắt bỏ|xóa|bỏ thẳng/i.test(repCol);
+        const isDeleteOnly = tableRepColIsNoteOnly || /cắt bỏ|xóa|bỏ thẳng/i.test(repCol);
         const replacements = isDeleteOnly ? [] : splitCandidateTerms(repCol).slice(0, 4);
         const banTerms = extractQuotedTerms(banCol);
         const candidates = banTerms.length > 0 ? banTerms : splitCandidateTerms(banCol);
@@ -129,6 +146,7 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
       }
       continue;
     }
+    tableRepColIsNoteOnly = false;
 
     // 2. Arrow mapping bullet: - "cụm cấm" -> "cụm thay thế" (or => / →)
     const arrowMatch = line.match(/^[-*•\d.)\s]*(.+?)\s*(?:->|=>|→)\s*(.+)$/);
@@ -240,12 +258,10 @@ export function compileStructuredRulesForDoc(
   contentMd: string,
 ): StructuredRuleItem[] | null {
   if (docKey === '00d') {
-    const parsed = parse00dMarkdownToRules(contentMd);
-    return parsed.length > 0 ? parsed : null;
+    return parse00dMarkdownToRules(contentMd);
   }
   if (docKey === '00c') {
-    const parsed = parse00cMarkdownToRules(contentMd);
-    return parsed.length > 0 ? parsed : null;
+    return parse00cMarkdownToRules(contentMd);
   }
   return null;
 }

@@ -13,18 +13,16 @@ export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
       d.doc_key === 'tone_4',
   );
 
-  const blacklist =
-    Array.isArray(doc00d?.structured_json) && doc00d.structured_json.length > 0
-      ? doc00d.structured_json
-      : doc00d
-        ? (compileStructuredRulesForDoc('00d', doc00d.content_md) ?? [])
-        : [];
-  const replacements =
-    Array.isArray(doc00c?.structured_json) && doc00c.structured_json.length > 0
-      ? doc00c.structured_json
-      : doc00c
-        ? (compileStructuredRulesForDoc('00c', doc00c.content_md) ?? [])
-        : [];
+  const blacklist = Array.isArray(doc00d?.structured_json)
+    ? doc00d.structured_json
+    : doc00d
+      ? (compileStructuredRulesForDoc('00d', doc00d.content_md) ?? [])
+      : [];
+  const replacements = Array.isArray(doc00c?.structured_json)
+    ? doc00c.structured_json
+    : doc00c
+      ? (compileStructuredRulesForDoc('00c', doc00c.content_md) ?? [])
+      : [];
 
   const issues: DeadlockIssue[] = [];
   let checkedRules = blacklist.length + replacements.length + toneDocs.length;

@@ -109,6 +109,8 @@ export interface AppliedHardPatchSpan {
   after: string;
   start: number;
   end: number;
+  contextBefore?: string;
+  contextAfter?: string;
   undone?: boolean;
 }
 

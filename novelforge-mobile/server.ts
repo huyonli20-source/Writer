@@ -191,11 +191,9 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
 
     const isDeepSeekThinkingOn = requestedThinking === 'on' || requestedThinking === 'high';
     const model =
-      body.model && ['deepseek-chat', 'deepseek-reasoner'].includes(body.model)
-        ? body.model
-        : isDeepSeekThinkingOn
-          ? 'deepseek-reasoner'
-          : 'deepseek-chat';
+      isDeepSeekThinkingOn || body.model === 'deepseek-reasoner'
+        ? 'deepseek-reasoner'
+        : 'deepseek-chat';
 
     const upstream = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
@@ -265,6 +263,12 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
       : requestedThinking === 'on'
         ? 'high'
         : requestedThinking;
+  const thinkingBudgetMap: Record<'minimal' | 'low' | 'medium' | 'high', number> = {
+    minimal: 256,
+    low: 1024,
+    medium: 4096,
+    high: 8192,
+  };
 
   const layer1EstTokens = estimateTokens(layer1);
   if (
@@ -293,6 +297,9 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
           body: JSON.stringify({
             cachedContent: cachedContentName,
             contents: [{ role: 'user', parts: [{ text: orderedUserPrompt }] }],
+            generationConfig: {
+              thinkingConfig: { thinkingBudget: thinkingBudgetMap[safeThinking] },
+            },
           }),
         },
       );
@@ -335,6 +342,9 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
             },
           };
         }
+      } else {
+        // Drop stale handle if upstream expired/evicted the cached content
+        explicitCacheRegistry.delete(`${model}::${body.prefixCacheKey}`);
       }
     }
   }
@@ -392,9 +402,43 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
   };
 }
 
+const EXPRESS_STEP_KEYS = [
+  'step1_outline',
+  'step2_outline_audit',
+  'step3_draft',
+  'step4_logic_audit',
+  'step5_style_audit',
+  'step6_patch',
+  'step7_lockin',
+] as const;
+
+function timingSafeEqualExpress(a: string, b: string): boolean {
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
+  // Return structured JSON 400 on malformed JSON bodies instead of Express default HTML stack traces
+  app.use(
+    (
+      err: Error & { status?: number; type?: string },
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if (err && (err.type === 'entity.parse.failed' || err.status === 400)) {
+        res.status(400).json({ error: 'Invalid JSON request body.' });
+        return;
+      }
+      next(err);
+    },
+  );
 
   const isExpressPinConfigured = () =>
     Boolean(process.env.APP_ACCESS_PIN && process.env.APP_ACCESS_PIN.trim().length > 0);
@@ -403,12 +447,7 @@ async function startServer() {
     const expected = process.env.APP_ACCESS_PIN?.trim() ?? '';
     if (!expected) return true;
     const provided = (req.header('X-App-Pin') ?? '').trim();
-    const maxLen = Math.max(provided.length, expected.length);
-    let diff = provided.length ^ expected.length;
-    for (let i = 0; i < maxLen; i += 1) {
-      diff |= (provided.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
-    }
-    return diff === 0;
+    return timingSafeEqualExpress(provided, expected);
   };
 
   const getHealthPayload = (req: express.Request) => ({
@@ -449,6 +488,14 @@ async function startServer() {
   });
 
   app.post('/api/pipeline-worker', async (req, res) => {
+    const expectedWebhookSecret = process.env.PIPELINE_WEBHOOK_SECRET?.trim() ?? '';
+    if (expectedWebhookSecret) {
+      const providedWebhookSecret = (req.header('X-Pipeline-Secret') ?? '').trim();
+      if (!timingSafeEqualExpress(providedWebhookSecret, expectedWebhookSecret)) {
+        res.status(401).json({ error: 'Unauthorized pipeline webhook call.' });
+        return;
+      }
+    }
     if (!verifyExpressPin(req)) {
       res.status(401).json({ error: 'Invalid or missing X-App-Pin header.', code: 'PIN_REQUIRED' });
       return;
@@ -463,18 +510,29 @@ async function startServer() {
         stepNumber?: number;
       };
 
-      if (!runId || typeof stepNumber !== 'number' || stepNumber < 1 || stepNumber > 7) {
-        res.status(400).json({ error: 'Valid runId and stepNumber (1-7) are required.' });
+      if (
+        !runId ||
+        typeof runId !== 'string' ||
+        !runId.trim() ||
+        typeof stepNumber !== 'number' ||
+        !Number.isInteger(stepNumber) ||
+        stepNumber < 1 ||
+        stepNumber > 7
+      ) {
+        res.status(400).json({ error: 'Valid runId and integer stepNumber (1-7) are required.' });
         return;
       }
 
       const result = await runAIRequest(proxyArgs);
+      const nextStepKey = stepNumber < 7 ? EXPRESS_STEP_KEYS[stepNumber] : null;
 
       res.json({
         ok: true,
         runId,
         stepNumber,
+        stepKey: proxyArgs.stepKey ?? EXPRESS_STEP_KEYS[stepNumber - 1],
         nextStep: stepNumber < 7 ? stepNumber + 1 : null,
+        nextStepKey,
         text: result.text,
         telemetry: result.telemetry,
         processedBy: 'pipeline-worker',

@@ -403,8 +403,16 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                 const updateSlot = (patch: Partial<typeof slot>) => {
                   const merged = { ...slot, ...patch };
                   if (merged.provider === 'deepseek') {
-                    merged.thinking = merged.thinking === 'on' ? 'on' : 'off';
-                    merged.model = merged.thinking === 'on' ? 'deepseek-reasoner' : 'deepseek-chat';
+                    if (patch.model === 'deepseek-reasoner') {
+                      merged.thinking = 'on';
+                      merged.model = 'deepseek-reasoner';
+                    } else if (patch.model === 'deepseek-chat') {
+                      merged.thinking = 'off';
+                      merged.model = 'deepseek-chat';
+                    } else {
+                      merged.thinking = merged.thinking === 'on' || merged.thinking === 'high' ? 'on' : 'off';
+                      merged.model = merged.thinking === 'on' ? 'deepseek-reasoner' : 'deepseek-chat';
+                    }
                   } else if (merged.model.startsWith('deepseek')) {
                     merged.model = 'gemini-helium';
                     merged.thinking = 'medium';

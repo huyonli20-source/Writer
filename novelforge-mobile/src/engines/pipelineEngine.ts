@@ -34,7 +34,7 @@ import {
   scanAliasesInOutline,
 } from './codePatcher';
 import { compileThreeLayerContext } from './contextCompiler';
-import { exportV2ArcMarkdown } from './markdownArcParser';
+import { applyArc03StatusMarks } from './markdownArcParser';
 import {
   computeBridgeExcerpt,
   computeRetentionRate,
@@ -108,35 +108,113 @@ export function getStepSlot(settings: StudioSettings, stepKey: PipelineStepKey):
 }
 
 /**
- * Resilient JSON extractor supporting fenced ```json blocks or raw JSON substrings.
+ * Balanced-brace JSON substring scanner that skips non-JSON brackets like "[Chương 137]: {...}".
+ */
+function findFirstValidJsonValue<T>(src: string): T | null {
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (ch !== '{' && ch !== '[') continue;
+
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+
+    for (let j = i; j < src.length; j += 1) {
+      const c = src[j];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (c === '\\') {
+          escaped = true;
+        } else if (c === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (c === '"') {
+        inString = true;
+        continue;
+      }
+      if (c === '{' || c === '[') {
+        depth += 1;
+      } else if (c === '}' || c === ']') {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            return JSON.parse(src.slice(i, j + 1)) as T;
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Resilient JSON extractor supporting multiple fenced ```json blocks,
+ * prose containing brackets like "[Chương 137]: {...}", and raw JSON substrings.
  */
 export function extractJsonFromOutput<T>(raw: string): T | null {
   if (!raw || !raw.trim()) return null;
   const trimmed = raw.trim();
 
-  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
-
-  try {
-    return JSON.parse(candidate) as T;
-  } catch {
-    // Fallback: locate outermost {...} or [...]
-    const firstObj = candidate.indexOf('{');
-    const firstArr = candidate.indexOf('[');
-    const startIdx =
-      firstObj >= 0 && firstArr >= 0
-        ? Math.min(firstObj, firstArr)
-        : Math.max(firstObj, firstArr);
-    if (startIdx < 0) return null;
-    const isArr = candidate[startIdx] === '[';
-    const endIdx = candidate.lastIndexOf(isArr ? ']' : '}');
-    if (endIdx <= startIdx) return null;
-    try {
-      return JSON.parse(candidate.slice(startIdx, endIdx + 1)) as T;
-    } catch {
-      return null;
+  // 1. Collect all fenced code blocks; try ```json blocks first, then any other fenced blocks
+  const fences = Array.from(trimmed.matchAll(/```([a-zA-Z0-9_-]*)\s*([\s\S]*?)```/g));
+  if (fences.length > 0) {
+    const ordered = [
+      ...fences.filter((m) => m[1].toLowerCase() === 'json'),
+      ...fences.filter((m) => m[1].toLowerCase() !== 'json'),
+    ];
+    for (const m of ordered) {
+      const inner = m[2].trim();
+      if (!inner) continue;
+      try {
+        return JSON.parse(inner) as T;
+      } catch {
+        const scanned = findFirstValidJsonValue<T>(inner);
+        if (scanned !== null) return scanned;
+      }
     }
   }
+
+  // 2. Direct full-string parse
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    // 3. Balanced scan across raw text (skips prose brackets like [Chương 137])
+    return findFirstValidJsonValue<T>(trimmed);
+  }
+}
+
+function normalizeOutlineSpec(raw: OutlineSpec, fallbackTone: ChapterRecord['outline_json']['tone'] = 'tone_1'): OutlineSpec {
+  return {
+    chapter_goal: typeof raw.chapter_goal === 'string' ? raw.chapter_goal : '',
+    guardrails: Array.isArray(raw.guardrails) ? raw.guardrails.filter((g) => typeof g === 'string') : [],
+    chapter_laws: Array.isArray(raw.chapter_laws) ? raw.chapter_laws.filter((l) => typeof l === 'string') : [],
+    scenes: (Array.isArray(raw.scenes) ? raw.scenes : []).map((sc, idx) => ({
+      scene_no: typeof sc?.scene_no === 'number' && Number.isFinite(sc.scene_no) ? sc.scene_no : idx + 1,
+      tone_key: sc?.tone_key || fallbackTone,
+      pov_code: typeof sc?.pov_code === 'string' ? sc.pov_code : '',
+      codex_codes: Array.isArray(sc?.codex_codes)
+        ? sc.codex_codes.filter((c) => typeof c === 'string')
+        : [],
+      law_codes: Array.isArray(sc?.law_codes)
+        ? sc.law_codes.filter((c) => typeof c === 'string')
+        : [],
+      beats: Array.isArray(sc?.beats)
+        ? sc.beats
+            .filter((b) => b && typeof b.text === 'string')
+            .map((b) => ({
+              speed: b.speed === 'Trọng tâm' || b.speed === 'Lướt' ? b.speed : 'Vừa',
+              text: b.text,
+            }))
+        : [],
+      scene_end_hook: typeof sc?.scene_end_hook === 'string' ? sc.scene_end_hook : '',
+    })),
+    ...(Array.isArray(raw.audit_notes) ? { audit_notes: raw.audit_notes } : {}),
+  };
 }
 
 function buildFallbackOutlineFromChapter(chapter: ChapterRecord): OutlineSpec {
@@ -179,11 +257,12 @@ function applyParsedArtifactsToCheckpoint(
   if (stepKey === 'step1_outline' || stepKey === 'step2_outline_audit') {
     const parsed = extractJsonFromOutput<OutlineSpec>(outputText);
     if (parsed && Array.isArray(parsed.scenes)) {
-      cp.outline_spec = parsed;
+      const normalized = normalizeOutlineSpec(parsed, ctx.chapter.outline_json?.tone ?? 'tone_1');
+      cp.outline_spec = normalized;
       const codes = new Set<string>();
-      for (const sc of parsed.scenes) {
-        sc.codex_codes?.forEach((c) => codes.add(c));
-        sc.law_codes?.forEach((c) => codes.add(c));
+      for (const sc of normalized.scenes) {
+        sc.codex_codes.forEach((c) => codes.add(c));
+        sc.law_codes.forEach((c) => codes.add(c));
       }
       if (codes.size > 0) {
         cp.selected_codex_codes = Array.from(codes);
@@ -342,12 +421,17 @@ export async function executePipelineStep(
       const softCards = buildSoftFixCards(logicCards, styleCards);
       outputText = hardResult.patchedText;
 
-      // Save patched text to chapters.ai_clean_draft (and update human_final_draft if empty)
+      // Save patched text to chapters.ai_clean_draft (and refresh human_final_draft if empty or untouched from prior AI draft)
+      const prevHuman = (ctx.chapter.human_final_draft || '').trim();
+      const prevAi = (ctx.chapter.ai_clean_draft || '').trim();
+      const nextHumanDraft =
+        !prevHuman || prevHuman === prevAi ? hardResult.patchedText : ctx.chapter.human_final_draft;
+
       updatedChapter = {
         ...ctx.chapter,
         ai_clean_draft: hardResult.patchedText,
-        human_final_draft: ctx.chapter.human_final_draft || hardResult.patchedText,
-        word_count: countWords(ctx.chapter.human_final_draft || hardResult.patchedText),
+        human_final_draft: nextHumanDraft,
+        word_count: countWords(nextHumanDraft),
         status: 'reviewing',
       };
       await ctx.adapter.saveChapter(updatedChapter);
@@ -613,7 +697,10 @@ export async function commitExternalStepOutput(
 ): Promise<PipelineRunRecord> {
   const cleaned = pastedText.trim();
   const parsedRes = applyParsedArtifactsToCheckpoint(run, stepKey, cleaned, ctx);
-  const nextStep = getNextStepKey(stepKey);
+  const nextStep =
+    stepKey === 'step1_outline' && ctx.settings.fastOutlineMode
+      ? 'step3_draft'
+      : getNextStepKey(stepKey);
 
   const manualLog: PipelineStepLog = {
     step: stepKey,
@@ -831,65 +918,111 @@ export async function commitAtomicLockinDelta(
     }
   }
 
-  // RPG State updates
+  // RPG State updates (defensively coerce AI numeric strings & malformed item shapes)
+  const toFiniteNumber = (val: unknown): number | null => {
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string') {
+      const cleaned = val.trim();
+      if (!cleaned) return null;
+      const n = Number(cleaned);
+      if (Number.isFinite(n)) return n;
+    }
+    return null;
+  };
+
   let updatedRpg: RpgStateRecord | null = rpgState ? structuredClone(rpgState) : null;
   if (updatedRpg && delta.rpg_delta) {
     const rd = delta.rpg_delta;
-    if (rd.stat_changes) {
+    if (rd.stat_changes && typeof rd.stat_changes === 'object') {
       for (const [k, v] of Object.entries(rd.stat_changes)) {
         if (k === 'str' || k === 'con' || k === 'agi' || k === 'spi') {
-          updatedRpg.stats[k] = Math.min(
-            updatedRpg.stat_caps.current_cap,
-            updatedRpg.stats[k] + v,
-          );
+          const deltaNum = toFiniteNumber(v);
+          if (deltaNum === null) continue;
+          const cap = Number.isFinite(updatedRpg.stat_caps?.current_cap)
+            ? updatedRpg.stat_caps.current_cap
+            : 9999;
+          const base = Number.isFinite(updatedRpg.stats[k]) ? updatedRpg.stats[k] : 0;
+          updatedRpg.stats[k] = Math.max(0, Math.min(cap, base + deltaNum));
         }
       }
     }
-    if (rd.skill_updates?.length) {
+    if (Array.isArray(rd.skill_updates) && rd.skill_updates.length > 0) {
       for (const su of rd.skill_updates) {
-        const sIdx = updatedRpg.skills.findIndex((s) => s.name === su.name);
+        if (!su || typeof su.name !== 'string' || !su.name.trim()) continue;
+        const cleanName = su.name.trim();
+        const levelNum = toFiniteNumber(su.level);
+        const progressNum = toFiniteNumber(su.progress);
+        const sIdx = updatedRpg.skills.findIndex((s) => s.name === cleanName);
         if (sIdx >= 0) {
           updatedRpg.skills[sIdx] = {
             ...updatedRpg.skills[sIdx],
-            level: su.level ?? updatedRpg.skills[sIdx].level,
-            progress: su.progress ?? updatedRpg.skills[sIdx].progress,
-            max: su.max ?? updatedRpg.skills[sIdx].max,
+            level: levelNum ?? updatedRpg.skills[sIdx].level,
+            progress: progressNum ?? updatedRpg.skills[sIdx].progress,
+            max: typeof su.max === 'boolean' ? su.max : updatedRpg.skills[sIdx].max,
           };
         } else {
           updatedRpg.skills.push({
-            name: su.name,
-            level: su.level ?? 1,
-            progress: su.progress ?? 0,
-            max: su.max ?? false,
+            name: cleanName,
+            level: levelNum ?? 1,
+            progress: progressNum ?? 0,
+            max: typeof su.max === 'boolean' ? su.max : false,
           });
         }
       }
     }
-    if (rd.currency_delta) {
+    if (rd.currency_delta && typeof rd.currency_delta === 'object') {
+      const dGold = toFiniteNumber(rd.currency_delta.gold) ?? 0;
+      const dSilver = toFiniteNumber(rd.currency_delta.silver) ?? 0;
+      const dCopper = toFiniteNumber(rd.currency_delta.copper) ?? 0;
+      const dContrib = toFiniteNumber(rd.currency_delta.contribution) ?? 0;
       updatedRpg.currency = {
-        gold: Math.max(0, updatedRpg.currency.gold + (rd.currency_delta.gold ?? 0)),
-        silver: Math.max(0, updatedRpg.currency.silver + (rd.currency_delta.silver ?? 0)),
-        copper: Math.max(0, updatedRpg.currency.copper + (rd.currency_delta.copper ?? 0)),
+        gold: Math.max(0, (Number.isFinite(updatedRpg.currency.gold) ? updatedRpg.currency.gold : 0) + dGold),
+        silver: Math.max(0, (Number.isFinite(updatedRpg.currency.silver) ? updatedRpg.currency.silver : 0) + dSilver),
+        copper: Math.max(0, (Number.isFinite(updatedRpg.currency.copper) ? updatedRpg.currency.copper : 0) + dCopper),
         contribution: Math.max(
           0,
-          updatedRpg.currency.contribution + (rd.currency_delta.contribution ?? 0),
+          (Number.isFinite(updatedRpg.currency.contribution) ? updatedRpg.currency.contribution : 0) + dContrib,
         ),
       };
     }
-    if (rd.inventory_add?.length) {
-      updatedRpg.inventory.push(...rd.inventory_add);
+    if (Array.isArray(rd.inventory_add) && rd.inventory_add.length > 0) {
+      for (const item of rd.inventory_add as Array<unknown>) {
+        if (typeof item === 'string' && item.trim()) {
+          updatedRpg.inventory.push({ name: item.trim(), qty: '1', location: 'person' });
+        } else if (item && typeof item === 'object') {
+          const obj = item as { name?: unknown; qty?: unknown; location?: unknown };
+          if (typeof obj.name === 'string' && obj.name.trim()) {
+            updatedRpg.inventory.push({
+              name: obj.name.trim(),
+              qty: typeof obj.qty === 'string' || typeof obj.qty === 'number' ? String(obj.qty) : '1',
+              location: typeof obj.location === 'string' && obj.location.trim() ? obj.location.trim() : 'person',
+            });
+          }
+        }
+      }
     }
-    if (rd.inventory_remove?.length) {
-      const removeSet = new Set(rd.inventory_remove.map((x) => x.toLowerCase()));
-      updatedRpg.inventory = updatedRpg.inventory.filter(
-        (i) => !removeSet.has(i.name.toLowerCase()),
-      );
+    if (Array.isArray(rd.inventory_remove) && rd.inventory_remove.length > 0) {
+      const removeNames = (rd.inventory_remove as Array<unknown>)
+        .map((x) => {
+          if (typeof x === 'string') return x.trim().toLowerCase();
+          if (x && typeof x === 'object' && typeof (x as { name?: unknown }).name === 'string') {
+            return ((x as { name: string }).name).trim().toLowerCase();
+          }
+          return '';
+        })
+        .filter(Boolean);
+      const removeSet = new Set(removeNames);
+      if (removeSet.size > 0) {
+        updatedRpg.inventory = updatedRpg.inventory.filter(
+          (i) => typeof i?.name === 'string' && !removeSet.has(i.name.trim().toLowerCase()),
+        );
+      }
     }
     updatedRpg.chapter_num = chapter.chapter_num;
     await adapter.saveRpgState(updatedRpg);
   }
 
-  // 4. Update Beat Cluster status markers inside active arc_outlines (03.)
+  // 4. Update Beat Cluster status markers inside active arc_outlines (03.) preserving V2 Markdown tables
   let updatedArc: ArcOutlineRecord | null = activeArc ? structuredClone(activeArc) : null;
   const validArcMarks = Array.isArray(delta.arc_03_marks)
     ? delta.arc_03_marks.filter(
@@ -902,16 +1035,7 @@ export async function commitAtomicLockinDelta(
       )
     : [];
   if (updatedArc && validArcMarks.length > 0) {
-    updatedArc.parsed_sections.sec3_beat_clusters =
-      updatedArc.parsed_sections.sec3_beat_clusters.map((beat) => {
-        const match = validArcMarks.find((m) =>
-          beat.toLowerCase().includes(m.cluster_id.toLowerCase()),
-        );
-        if (!match) return beat;
-        const stripped = beat.replace(/\s*\[(?:ĐANG CHẠY|ĐÃ XONG)[^\]]*\]/gi, '').trim();
-        return `${stripped} ${match.new_status}`;
-      });
-    updatedArc.raw_md = exportV2ArcMarkdown(updatedArc);
+    updatedArc = applyArc03StatusMarks(updatedArc, validArcMarks);
     updatedArc.updated_at = now;
     await adapter.saveArcOutline(updatedArc);
   }

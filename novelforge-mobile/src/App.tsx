@@ -8,6 +8,7 @@ import {
   PIN_REQUIRED_EVENT,
 } from './engines/aiClient';
 import type { DriveDocMarkdownResult } from './engines/driveSyncClient';
+import { compileStructuredRulesForDoc } from './engines/ruleDocParser';
 import { createUuid } from './utils/uuid';
 import {
   computeBridgeExcerpt,
@@ -468,7 +469,13 @@ export default function App() {
     async (span: AppliedHardPatchSpan) => {
       if (!activeChapter || !activeRun || !adapterRef.current) return;
       const { undoHardPatchSpan } = await import('./engines/codePatcher');
-      const restoredText = undoHardPatchSpan(activeChapter.human_final_draft || '', span);
+      const currentText = activeChapter.human_final_draft || '';
+      const restoredText = undoHardPatchSpan(currentText, span);
+      if (restoredText === currentText) {
+        showToast(`Không tìm thấy vị trí bản vá "${span.before}" để hoàn tác (văn bản đã thay đổi).`);
+        return;
+      }
+      const delta = span.before.length - span.after.length;
       await persistChapter({
         ...activeChapter,
         human_final_draft: restoredText,
@@ -479,9 +486,13 @@ export default function App() {
         ...activeRun,
         checkpoint_data: {
           ...activeRun.checkpoint_data,
-          applied_hard_patches: (activeRun.checkpoint_data.applied_hard_patches ?? []).map((s) =>
-            s.id === span.id ? { ...s, undone: true } : s,
-          ),
+          applied_hard_patches: (activeRun.checkpoint_data.applied_hard_patches ?? []).map((s) => {
+            if (s.id === span.id) return { ...s, undone: true };
+            if (!s.undone && s.start >= span.end && delta !== 0) {
+              return { ...s, start: s.start + delta, end: s.end + delta };
+            }
+            return s;
+          }),
         },
         updated_at: new Date().toISOString(),
       };
@@ -499,15 +510,19 @@ export default function App() {
       if (decision === 'accepted') {
         const { applySoftFixCard } = await import('./engines/codePatcher');
         const res = applySoftFixCard(activeChapter.human_final_draft || '', card);
-        if (res.applied) {
-          await persistChapter({
-            ...activeChapter,
-            human_final_draft: res.patchedText,
-            ai_clean_draft: res.patchedText,
-            word_count: countWords(res.patchedText),
-            bridge_excerpt: computeBridgeExcerpt(res.patchedText),
-          });
+        if (!res.applied) {
+          showToast(
+            `Không tìm thấy nguyên văn trích dẫn cho gợi ý ${card.badge} (có thể đã được sửa ở bước trước).`,
+          );
+          return;
         }
+        await persistChapter({
+          ...activeChapter,
+          human_final_draft: res.patchedText,
+          ai_clean_draft: res.patchedText,
+          word_count: countWords(res.patchedText),
+          bridge_excerpt: computeBridgeExcerpt(res.patchedText),
+        });
       }
       const updatedRun: PipelineRunRecord = {
         ...activeRun,
@@ -1270,7 +1285,6 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
   const handleSaveRuleDoc = useCallback(async (doc: RuleDocRecord) => {
     if (!adapterRef.current) return;
-    const { compileStructuredRulesForDoc } = await import('./engines/ruleDocParser');
     const compiled = compileStructuredRulesForDoc(doc.doc_key, doc.content_md);
     const normalizedDoc: RuleDocRecord = {
       ...doc,
@@ -1310,10 +1324,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
   const handleImportRuleDocFromDrive = useCallback(
     async (doc: RuleDocRecord, sourceName: string) => {
       if (!project || !adapterRef.current) return;
-      const [{ createAtomicBackupSnapshot }, { compileStructuredRulesForDoc }] = await Promise.all([
-        import('./engines/backupVault'),
-        import('./engines/ruleDocParser'),
-      ]);
+      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
       const snap = await createAtomicBackupSnapshot(adapterRef.current, {
         projectId: project.id,
         triggerReason: `pre_drive_rule_${doc.doc_key}`,
@@ -1383,10 +1394,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       }
 
       const snapshotReason = `pre_drive_batch_ch${activeChapter?.chapter_num ?? project.current_chapter}`;
-      const [{ createAtomicBackupSnapshot }, { compileStructuredRulesForDoc }] = await Promise.all([
-        import('./engines/backupVault'),
-        import('./engines/ruleDocParser'),
-      ]);
+      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
       const snap = await createAtomicBackupSnapshot(adapterRef.current, {
         projectId: project.id,
         triggerReason: snapshotReason,

@@ -103,10 +103,17 @@ export function computeRetentionRate(aiText: string, humanText: string): number 
 function getStructuredRules(ruleDocs: RuleDocRecord[], docKey: '00c' | '00d'): StructuredRuleItem[] {
   const doc = ruleDocs.find((d) => d.doc_key === docKey);
   if (!doc) return [];
-  if (Array.isArray(doc.structured_json) && doc.structured_json.length > 0) {
+  if (Array.isArray(doc.structured_json)) {
     return doc.structured_json;
   }
   return compileStructuredRulesForDoc(docKey, doc.content_md) ?? [];
+}
+
+function extractRawLiteralFromPattern(pattern: string): string {
+  const stripped = pattern
+    .replace(/^\(\?<!\[\\p\{L\}\\p\{N\}\]\)/, '')
+    .replace(/\(\?!\[\\p\{L\}\\p\{N\}\]\)$/, '');
+  return stripped.replace(/\\([.*+?^${}()|[\]\\])/g, '$1').trim().toLowerCase();
 }
 
 // Section 5.3 Step 5 Tier-1 AI Cliché Frequency Counter (> 2 occurrences per scene)
@@ -159,13 +166,19 @@ export function runTier1Lint(text: string, ruleDocs: RuleDocRecord[]): Tier1Lint
       continue;
     }
 
-    const mapped00c = replacementRules.find(
-      (r00c) =>
+    const rawLiteral = extractRawLiteralFromPattern(rule.pattern);
+    const ruleLabelLower = rule.label.toLowerCase();
+    const mapped00c = replacementRules.find((r00c) => {
+      const cPatLower = (r00c.pattern || '').trim().toLowerCase();
+      const cLabelLower = (r00c.label || '').trim().toLowerCase();
+      return (
         r00c.pattern === rule.code ||
         r00c.code.replace('00c', '00d') === rule.code ||
         r00c.pattern === rule.pattern ||
-        r00c.label.toLowerCase().includes(rule.label.toLowerCase()),
-    );
+        (rawLiteral.length >= 2 && (cPatLower === rawLiteral || cLabelLower === rawLiteral)) ||
+        (ruleLabelLower.length >= 2 && cLabelLower.includes(ruleLabelLower))
+      );
+    });
     const mergedSuggestions = Array.from(
       new Set([...(mapped00c?.replacements ?? []), ...(rule.replacements ?? [])]),
     );

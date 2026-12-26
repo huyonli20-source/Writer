@@ -347,22 +347,22 @@ export function classifyDriveFileName(name: string): {
   if (toneMatch) {
     return { docType: 'rule_doc', suggestedKey: `tone_${toneMatch[1]}` };
   }
-  if (/skill[\s._-]*outline[\s._-]*audit|soi[\s._-]*d[aà]n[\s._-]*[yý]|(?:b[uư][oớ]c|step)[\s._-]*2\b/i.test(raw)) {
+  if (/skill[\s._-]*outline[\s._-]*audit|soi[\s._-]*d[aà]n[\s._-]*[yý]|^(?:b[uư][oớ]c|step)[\s._-]*2\b/i.test(raw)) {
     return { docType: 'rule_doc', suggestedKey: 'skill_outline_audit' };
   }
-  if (/skill[\s._-]*outline|l[aậ]p[\s._-]*d[aà]n[\s._-]*[yý]|(?:b[uư][oớ]c|step)[\s._-]*1\b/i.test(raw)) {
+  if (/skill[\s._-]*outline|l[aậ]p[\s._-]*d[aà]n[\s._-]*[yý]|^(?:b[uư][oớ]c|step)[\s._-]*1\b/i.test(raw)) {
     return { docType: 'rule_doc', suggestedKey: 'skill_outline' };
   }
-  if (/skill[\s._-]*draft|vi[eế]t[\s._-]*nh[aá]p|vi[eế]t[\s._-]*b[aả]n[\s._-]*th[aả]o|(?:b[uư][oớ]c|step)[\s._-]*3\b/i.test(raw)) {
+  if (/skill[\s._-]*draft|vi[eế]t[\s._-]*nh[aá]p|vi[eế]t[\s._-]*b[aả]n[\s._-]*th[aả]o|^(?:b[uư][oớ]c|step)[\s._-]*3\b/i.test(raw)) {
     return { docType: 'rule_doc', suggestedKey: 'skill_draft' };
   }
-  if (/skill[\s._-]*logic|soi[\s._-]*logic|(?:b[uư][oớ]c|step)[\s._-]*4\b/i.test(raw)) {
+  if (/skill[\s._-]*logic|soi[\s._-]*logic|^(?:b[uư][oớ]c|step)[\s._-]*4\b/i.test(raw)) {
     return { docType: 'rule_doc', suggestedKey: 'skill_logic' };
   }
-  if (/skill[\s._-]*style|soi[\s._-]*v[aă]n|(?:b[uư][oớ]c|step)[\s._-]*5\b/i.test(raw)) {
+  if (/skill[\s._-]*style|soi[\s._-]*v[aă]n|^(?:b[uư][oớ]c|step)[\s._-]*5\b/i.test(raw)) {
     return { docType: 'rule_doc', suggestedKey: 'skill_style' };
   }
-  if (/skill[\s._-]*lockin|kh[oó]a[\s._-]*s[oổ]|(?:b[uư][oớ]c|step)[\s._-]*7\b/i.test(raw)) {
+  if (/skill[\s._-]*lockin|kh[oó]a[\s._-]*s[oổ]|^(?:b[uư][oớ]c|step)[\s._-]*7\b/i.test(raw)) {
     return { docType: 'rule_doc', suggestedKey: 'skill_lockin' };
   }
   if (/skill[\s._-]*evolve|ti[eế]n[\s._-]*h[oó]a/i.test(raw)) {
@@ -769,9 +769,10 @@ export async function listDriveFiles(
   return {
     ...res,
     files: (res.files ?? []).map((f) => {
-      const cls = f.docType
-        ? { docType: f.docType, suggestedKey: f.suggestedKey ?? null }
-        : classifyDriveFileName(f.name);
+      const cls =
+        f.docType && f.docType !== 'other'
+          ? { docType: f.docType, suggestedKey: f.suggestedKey ?? null }
+          : classifyDriveFileName(f.name);
       return { ...f, docType: cls.docType, suggestedKey: cls.suggestedKey };
     }),
   };
@@ -791,9 +792,10 @@ export async function readDriveDocMarkdown(
     },
     config,
   );
-  const cls = res.docType
-    ? { docType: res.docType, suggestedKey: res.suggestedKey ?? null }
-    : classifyDriveFileName(res.name);
+  const cls =
+    res.docType && res.docType !== 'other'
+      ? { docType: res.docType, suggestedKey: res.suggestedKey ?? null }
+      : classifyDriveFileName(res.name);
   return { ...res, docType: cls.docType, suggestedKey: cls.suggestedKey };
 }
 
@@ -815,9 +817,10 @@ export async function readBatchDriveDocs(
     count: res.count ?? 0,
     errors: res.errors ?? [],
     docs: (res.docs ?? []).map((doc) => {
-      const cls = doc.docType
-        ? { docType: doc.docType, suggestedKey: doc.suggestedKey ?? null }
-        : classifyDriveFileName(doc.name);
+      const cls =
+        doc.docType && doc.docType !== 'other'
+          ? { docType: doc.docType, suggestedKey: doc.suggestedKey ?? null }
+          : classifyDriveFileName(doc.name);
       return { ...doc, docType: cls.docType, suggestedKey: cls.suggestedKey };
     }),
   };

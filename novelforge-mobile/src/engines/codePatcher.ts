@@ -88,14 +88,14 @@ export function scanAliasesInOutline(
   codexEntries: CodexEntry[],
 ): string[] {
   const alreadySelected = new Set<string>();
-  const combinedBeatText: string[] = [outline.chapter_goal];
+  const combinedBeatText: string[] = [outline.chapter_goal ?? ''];
 
-  for (const sc of outline.scenes) {
-    sc.codex_codes.forEach((c) => alreadySelected.add(c));
-    sc.law_codes.forEach((c) => alreadySelected.add(c));
-    combinedBeatText.push(sc.scene_end_hook);
-    for (const b of sc.beats) {
-      combinedBeatText.push(b.text);
+  for (const sc of outline.scenes ?? []) {
+    (sc.codex_codes ?? []).forEach((c) => alreadySelected.add(c));
+    (sc.law_codes ?? []).forEach((c) => alreadySelected.add(c));
+    if (sc.scene_end_hook) combinedBeatText.push(sc.scene_end_hook);
+    for (const b of sc.beats ?? []) {
+      if (b?.text) combinedBeatText.push(b.text);
     }
   }
 
@@ -104,8 +104,8 @@ export function scanAliasesInOutline(
 
   for (const entry of codexEntries) {
     if (entry.status === 'archived' || alreadySelected.has(entry.code)) continue;
-    const terms = [entry.name, ...entry.aliases]
-      .map((t) => t.trim())
+    const terms = [entry.name, ...(entry.aliases ?? [])]
+      .map((t) => (typeof t === 'string' ? t.trim() : ''))
       .filter((t) => t.length >= 2);
     for (const term of terms) {
       const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -221,22 +221,74 @@ export function applyHardFixesWithTracking(
   }
   out += text.slice(lastIdx);
 
+  // Capture short surrounding context anchors from final patched text so even DELETE spans
+  // can be restored cleanly after earlier undos shift offsets.
+  for (const span of appliedSpans) {
+    span.contextBefore = out.slice(Math.max(0, span.start - 16), span.start);
+    span.contextAfter = out.slice(span.end, Math.min(out.length, span.end + 16));
+  }
+
   return { patchedText: out, appliedSpans };
 }
 
 /**
  * Per-span Undo for a soft-green applied Hard Fix.
+ * Safely handles both REPLACE and DELETE spans even when surrounding edits or prior undos shift offsets.
  */
 export function undoHardPatchSpan(text: string, span: AppliedHardPatchSpan): string {
   if (span.undone) return text;
-  // Prefer exact offset match; fall back to substring lookup if user edited surrounding text
+  const ctxBefore = span.contextBefore ?? '';
+  const ctxAfter = span.contextAfter ?? '';
+  const hasContext = ctxBefore.length > 0 || ctxAfter.length > 0;
+
+  const contextMatchesAt = (start: number, end: number): boolean => {
+    if (ctxBefore && text.slice(Math.max(0, start - ctxBefore.length), start) !== ctxBefore) {
+      return false;
+    }
+    if (ctxAfter && text.slice(end, end + ctxAfter.length) !== ctxAfter) {
+      return false;
+    }
+    return true;
+  };
+
+  // 1. Exact offset match (for DELETE spans where span.after === '', require matching context anchor)
   if (
     span.start >= 0 &&
     span.end <= text.length &&
-    text.slice(span.start, span.end) === span.after
+    text.slice(span.start, span.end) === span.after &&
+    (span.after.length > 0 || !hasContext || contextMatchesAt(span.start, span.end))
   ) {
     return `${text.slice(0, span.start)}${span.before}${text.slice(span.end)}`;
   }
+
+  // 2. Context-anchored lookup (handles shifted offsets for both REPLACE and DELETE spans)
+  if (hasContext) {
+    const anchored = `${ctxBefore}${span.after}${ctxAfter}`;
+    if (anchored.length > 0) {
+      const anchorIdx = text.indexOf(anchored);
+      if (anchorIdx >= 0) {
+        const targetStart = anchorIdx + ctxBefore.length;
+        const targetEnd = targetStart + span.after.length;
+        return `${text.slice(0, targetStart)}${span.before}${text.slice(targetEnd)}`;
+      }
+    }
+    // Partial single-side fallback for DELETE spans if one side was edited
+    if (!span.after && ctxBefore.length >= 4) {
+      const bIdx = text.indexOf(ctxBefore);
+      if (bIdx >= 0) {
+        const pos = bIdx + ctxBefore.length;
+        return `${text.slice(0, pos)}${span.before}${text.slice(pos)}`;
+      }
+    }
+    if (!span.after && ctxAfter.length >= 4) {
+      const aIdx = text.indexOf(ctxAfter);
+      if (aIdx >= 0) {
+        return `${text.slice(0, aIdx)}${span.before}${text.slice(aIdx)}`;
+      }
+    }
+  }
+
+  // 3. Substring fallback for non-empty REPLACE spans
   if (span.after) {
     const idx = text.indexOf(span.after);
     if (idx >= 0) {

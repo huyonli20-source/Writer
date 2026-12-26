@@ -230,25 +230,50 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
   };
 }
 
+export function resolveMaintenanceSlot(settings: StudioSettings): {
+  provider: StudioSettings['aiProvider'];
+  model: string;
+  thinkingLevel: StudioSettings['thinkingLevel'];
+} {
+  const matrixSlot =
+    settings.routingMode === 'per_stage'
+      ? settings.stepModelMatrix?.step4_logic_audit ??
+        settings.stepModelMatrix?.step1_outline ??
+        Object.values(settings.stepModelMatrix ?? {})[0]
+      : undefined;
+
+  const provider = matrixSlot?.provider ?? settings.aiProvider;
+  const rawThinking = matrixSlot?.thinking ?? settings.thinkingLevel;
+
+  if (provider === 'deepseek') {
+    const rawModel = matrixSlot?.model ?? settings.deepseekModel;
+    const isThinkingOn =
+      rawThinking === 'on' || rawThinking === 'high' || rawModel === 'deepseek-reasoner';
+    return {
+      provider: 'deepseek',
+      model: isThinkingOn ? 'deepseek-reasoner' : 'deepseek-chat',
+      thinkingLevel: isThinkingOn ? 'on' : 'off',
+    };
+  }
+
+  return {
+    provider: 'gemini',
+    model: matrixSlot?.model ?? settings.geminiModel,
+    thinkingLevel: rawThinking,
+  };
+}
+
 export async function runMaintenanceSkill(
   input: MaintenanceInput,
   signal?: AbortSignal,
 ): Promise<AICallResult> {
   const compiled = compileMaintenancePrompt(input);
-  const provider = input.settings.aiProvider;
-  const model =
-    provider === 'deepseek' ? input.settings.deepseekModel : input.settings.geminiModel;
-  const thinkingLevel =
-    provider === 'deepseek'
-      ? input.settings.thinkingLevel === 'on' || input.settings.thinkingLevel === 'high'
-        ? 'on'
-        : 'off'
-      : input.settings.thinkingLevel;
+  const slot = resolveMaintenanceSlot(input.settings);
 
   return invokeAIProxy({
-    provider,
-    model,
-    thinkingLevel,
+    provider: slot.provider,
+    model: slot.model,
+    thinkingLevel: slot.thinkingLevel,
     executionMode: 'client',
     layer1FrozenPrefix: compiled.layer1,
     layer2RoleTone: compiled.layer2,
