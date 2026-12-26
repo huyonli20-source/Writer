@@ -236,14 +236,14 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-xs pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Đồng bộ hàng loạt từ Google Drive"
     >
-      <div className="w-full sm:max-w-xl max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-neutral-200 dark:border-[#262C3A] bg-[#F8F7F4] dark:bg-[#11141B] shadow-2xl overflow-hidden">
+      <div className="w-full sm:max-w-xl max-h-[min(88dvh,100%)] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-neutral-200 dark:border-[#262C3A] bg-[#F8F7F4] dark:bg-[#11141B] shadow-2xl overflow-hidden pb-safe">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-neutral-200 dark:border-[#1E222E] flex items-center justify-between gap-2">
+        <div className="px-5 py-3.5 border-b border-neutral-200 dark:border-[#1E222E] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2 font-display text-sm font-semibold text-neutral-950 dark:text-[#F7F4EC]">
               <CloudDownload className="w-4 h-4 text-[#C89B54]" />

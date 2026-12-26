@@ -56,7 +56,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-black/55 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-black/55 backdrop-blur-xs pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -68,7 +68,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
           transition: startYRef.current === null ? 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)' : 'none',
         }}
-        className="w-full sm:max-w-3xl max-h-[88vh] sm:max-h-[86vh] rounded-t-3xl sm:rounded-2xl sepia:bg-[#F7F0DE] sepia:border-[#D5C6A5] dark:bg-[#13161E] dark:border-[#262C38] oled:bg-[#090A0D] oled:border-[#1E222C] border-t sm:border shadow-2xl flex flex-col overflow-hidden pb-safe"
+        className="w-full sm:max-w-3xl max-h-[min(88dvh,100%)] sm:max-h-[86dvh] rounded-t-3xl sm:rounded-2xl sepia:bg-[#F7F0DE] sepia:border-[#D5C6A5] dark:bg-[#13161E] dark:border-[#262C38] oled:bg-[#090A0D] oled:border-[#1E222C] border-t sm:border shadow-2xl flex flex-col overflow-hidden pb-safe"
       >
         {/* Swipe-to-Close Grab Handle */}
         <div
@@ -76,7 +76,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="pt-3 pb-2 flex justify-center cursor-grab active:cursor-grabbing touch-none sm:hidden"
+          className="pt-3 pb-2 flex justify-center cursor-grab active:cursor-grabbing touch-none sm:hidden shrink-0"
         >
           <div className="w-10 h-1.5 rounded-full sepia:bg-[#C9B794] dark:bg-[#323846]" />
         </div>
@@ -107,7 +107,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         </div>
 
         {/* Scrollable Sheet Content */}
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto p-5">{children}</div>
       </div>
     </div>
   );

@@ -1023,13 +1023,13 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
           aria-modal="true"
           aria-label="Xem trước nội dung lệnh gửi AI"
           onClick={() => setShowPromptModal(false)}
-          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-xs p-0 sm:p-4"
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-xs pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-2xl max-h-[86vh] flex flex-col rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl overflow-hidden"
+            className="w-full sm:max-w-2xl max-h-[min(86dvh,100%)] sm:max-h-[86dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe"
           >
-            <div className="px-4 py-3 border-b sepia:border-[#DFD2B6] dark:border-[#222733] flex items-center justify-between gap-2">
+            <div className="px-4 py-3 border-b sepia:border-[#DFD2B6] dark:border-[#222733] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F7F4EC] truncate">
                   Nội dung lệnh gửi AI · {selectedMeta?.title ?? selectedStep}

@@ -164,7 +164,11 @@ export function applyHardFixesWithTracking(
 
   // 2. Collect verified C1 exact-quote LogicErrorCards
   for (const card of logicCards) {
-    if (card.severity !== 'C1' || !card.quote.trim()) continue;
+    if (card.severity !== 'C1' || typeof card.quote !== 'string' || !card.quote.trim()) continue;
+    const isDelete = card.action === 'DELETE';
+    if (!isDelete && (typeof card.replacement !== 'string' || card.replacement.length === 0)) {
+      continue;
+    }
     const idx = text.indexOf(card.quote);
     if (idx < 0) continue;
     rawOps.push({
@@ -174,7 +178,7 @@ export function applyHardFixesWithTracking(
       start: idx,
       end: idx + card.quote.length,
       before: card.quote,
-      after: card.action === 'DELETE' ? '' : card.replacement,
+      after: isDelete ? '' : card.replacement,
     });
   }
 

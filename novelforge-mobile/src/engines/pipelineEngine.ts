@@ -213,12 +213,36 @@ function applyParsedArtifactsToCheckpoint(
       // Code ALWAYS overrides bridge_excerpt with exact last 200-250 words snapped to paragraph boundary
       bridge_excerpt: codeBridge,
       rpg_delta: parsed?.rpg_delta ?? {},
-      codex_updates: Array.isArray(parsed?.codex_updates) ? parsed.codex_updates : [],
-      knowledge_updates: Array.isArray(parsed?.knowledge_updates) ? parsed.knowledge_updates : [],
-      foreshadowing_updates: Array.isArray(parsed?.foreshadowing_updates)
-        ? parsed.foreshadowing_updates
+      codex_updates: Array.isArray(parsed?.codex_updates)
+        ? parsed.codex_updates.filter(
+            (u) => u && typeof u.code === 'string' && u.code.trim().length > 0,
+          )
         : [],
-      arc_03_marks: Array.isArray(parsed?.arc_03_marks) ? parsed.arc_03_marks : [],
+      knowledge_updates: Array.isArray(parsed?.knowledge_updates)
+        ? parsed.knowledge_updates.filter(
+            (u) =>
+              u &&
+              typeof u.secret_code === 'string' &&
+              u.secret_code.trim().length > 0 &&
+              typeof u.learned_by_entity === 'string' &&
+              u.learned_by_entity.trim().length > 0,
+          )
+        : [],
+      foreshadowing_updates: Array.isArray(parsed?.foreshadowing_updates)
+        ? parsed.foreshadowing_updates.filter(
+            (u) => u && typeof u.code === 'string' && u.code.trim().length > 0,
+          )
+        : [],
+      arc_03_marks: Array.isArray(parsed?.arc_03_marks)
+        ? parsed.arc_03_marks.filter(
+            (m) =>
+              m &&
+              typeof m.cluster_id === 'string' &&
+              m.cluster_id.trim().length > 0 &&
+              typeof m.new_status === 'string' &&
+              m.new_status.trim().length > 0,
+          )
+        : [],
       milestone_alerts: Array.isArray(parsed?.milestone_alerts) ? parsed.milestone_alerts : [],
     };
     cp.lockin_delta = normalizedDelta;
@@ -848,10 +872,20 @@ export async function commitAtomicLockinDelta(
 
   // 4. Update Beat Cluster status markers inside active arc_outlines (03.)
   let updatedArc: ArcOutlineRecord | null = activeArc ? structuredClone(activeArc) : null;
-  if (updatedArc && delta.arc_03_marks.length > 0) {
+  const validArcMarks = Array.isArray(delta.arc_03_marks)
+    ? delta.arc_03_marks.filter(
+        (m) =>
+          m &&
+          typeof m.cluster_id === 'string' &&
+          m.cluster_id.trim().length > 0 &&
+          typeof m.new_status === 'string' &&
+          m.new_status.trim().length > 0,
+      )
+    : [];
+  if (updatedArc && validArcMarks.length > 0) {
     updatedArc.parsed_sections.sec3_beat_clusters =
       updatedArc.parsed_sections.sec3_beat_clusters.map((beat) => {
-        const match = delta.arc_03_marks.find((m) =>
+        const match = validArcMarks.find((m) =>
           beat.toLowerCase().includes(m.cluster_id.toLowerCase()),
         );
         if (!match) return beat;

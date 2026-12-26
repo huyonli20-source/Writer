@@ -41,7 +41,9 @@ import {
 import { MOCK_STUDIO_FIXTURE } from './mockFixture';
 import type { RuleDocRecord } from '../src/types/database';
 import type { LintMatch } from '../src/types/linter';
-import type { LogicErrorCard, OutlineSpec, StyleErrorCard } from '../src/types/pipeline';
+import { commitAtomicLockinDelta } from '../src/engines/pipelineEngine';
+import type { StorageAdapter } from '../src/storage/StorageAdapter';
+import type { LockinDelta, LogicErrorCard, OutlineSpec, StyleErrorCard } from '../src/types/pipeline';
 
 function cloneSeed() {
   return structuredClone(MOCK_STUDIO_FIXTURE);
@@ -828,3 +830,115 @@ describe('Mobile UX helpers (Track C)', () => {
     assert.equal(formatVnd(-1), '~0đ');
   });
 });
+
+describe('Malformed AI payload guards', () => {
+  it('skips C1 REPLACE cards with missing or empty replacement text', () => {
+    const text = 'Màn hình kiểm toán khởi chạy lúc 03:07. Ryan ngồi im lặng.';
+    const badCards = [
+      {
+        id: 'L1',
+        severity: 'C1',
+        action: 'REPLACE',
+        quote: 'Màn hình kiểm toán khởi chạy lúc 03:07.',
+        replacement: '',
+        reason: 'Missing replacement',
+      },
+      {
+        id: 'L2',
+        severity: 'C1',
+        action: 'REPLACE',
+        quote: 'Ryan ngồi im lặng.',
+        replacement: undefined as unknown as string,
+        reason: 'Undefined replacement',
+      },
+    ] as LogicErrorCard[];
+
+    const res = applyHardFixesWithTracking(text, [], badCards);
+    assert.equal(res.patchedText, text);
+    assert.equal(res.appliedSpans.length, 0);
+  });
+
+  it('ignores malformed arc_03_marks entries in commitAtomicLockinDelta without crashing', async () => {
+    const seed = cloneSeed();
+    const project = seed.projects[0];
+    const chapter = seed.chapters[0];
+    const activeArc = seed.arc_outlines[0] ?? null;
+
+    const noopAdapter: StorageAdapter = {
+      mode: 'local',
+      async init() {},
+      async getProjects() { return seed.projects; },
+      async saveProject() {},
+      async getRuleDocs() { return seed.rule_docs; },
+      async saveRuleDoc() {},
+      async getCodexEntries() { return seed.codex_entries; },
+      async saveCodexEntry() {},
+      async deleteCodexEntry() {},
+      async getKnowledgeMatrix() { return seed.knowledge_matrix; },
+      async saveKnowledgeEntry() {},
+      async deleteKnowledgeEntry() {},
+      async getRpgStates() { return seed.rpg_state; },
+      async saveRpgState() {},
+      async getArcOutlines() { return seed.arc_outlines; },
+      async saveArcOutline() {},
+      async getChapters() { return seed.chapters; },
+      async saveChapter() {},
+      async deleteChapter() {},
+      async getCodexHistory() { return []; },
+      async saveCodexHistory() {},
+      async getHumanEditDiffs() { return []; },
+      async saveHumanEditDiff() {},
+      async getBackupSnapshots() { return []; },
+      async saveBackupSnapshot() {},
+      async deleteBackupSnapshot() {},
+      async getPipelineRuns() { return []; },
+      async savePipelineRun() {},
+      async deletePipelineRun() {},
+      async exportAll() { return seed; },
+      async importAll() {},
+    };
+
+    const malformedDelta: LockinDelta = {
+      summary_short: 'Tóm tắt kiểm thử',
+      no_repeat_checklist: '',
+      bridge_excerpt: '',
+      rpg_delta: {},
+      codex_updates: [],
+      knowledge_updates: [],
+      foreshadowing_updates: [],
+      arc_03_marks: [
+        { cluster_id: undefined as unknown as string, new_status: '[ĐÃ XONG]' },
+        { cluster_id: 'C1', new_status: undefined as unknown as string },
+      ],
+      milestone_alerts: [],
+    };
+
+    const result = await commitAtomicLockinDelta(malformedDelta, {
+      adapter: noopAdapter,
+      project,
+      settings: {
+        aiProvider: 'deepseek',
+        geminiModel: 'gemini-helium',
+        deepseekModel: 'deepseek-chat',
+        thinkingLevel: 'off',
+        routingMode: 'global',
+        executionMode: 'direct',
+        fogOfWarEnabled: true,
+        checkpoint1PauseEnabled: false,
+        explicitGeminiCacheEnabled: false,
+        explicitCacheTtlMinutes: 45,
+        stepModelMatrix: {},
+      } as never,
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc,
+      chapter,
+      allChapters: seed.chapters,
+    });
+
+    assert.equal(result.lockedChapter.status, 'locked');
+  });
+});
+
