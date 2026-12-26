@@ -246,7 +246,7 @@ export default function App() {
       const projects = await activeAdapter.getProjects();
       const activeProject = projects[0];
       if (!activeProject) {
-        throw new Error('No project record found in storage.');
+        throw new Error('Không tìm thấy dữ liệu dự án trong bộ nhớ.');
       }
 
       const [
@@ -292,7 +292,7 @@ export default function App() {
         setActiveChapterId(defaultChapter.id);
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Failed to initialize workspace.');
+      setLoadError(err instanceof Error ? err.message : 'Không thể khởi tạo không gian làm việc.');
     } finally {
       setLoading(false);
     }
@@ -448,7 +448,7 @@ export default function App() {
       bridge_excerpt: computeBridgeExcerpt(res.patchedText),
     };
     await persistChapter(updated);
-    showToast(`Đã vá ${res.appliedCount} cụm 00d→00c (0 token · đã chụp Vault).`);
+    showToast(`Đã sửa ${res.appliedCount} cụm từ cấm (0 tốn phí · đã lưu bản dự phòng).`);
   }, [
     activeChapter,
     project,
@@ -519,7 +519,7 @@ export default function App() {
       };
       await adapterRef.current.savePipelineRun(updatedRun);
       upsertRun(updatedRun);
-      showToast(decision === 'accepted' ? `Đã áp dụng ${card.badge} (0 tok).` : `Đã bỏ qua ${card.badge}.`);
+      showToast(decision === 'accepted' ? `Đã áp dụng gợi ý ${card.badge} (0 tốn phí).` : `Đã bỏ qua gợi ý ${card.badge}.`);
     },
     [activeChapter, activeRun, persistChapter, upsertRun, showToast],
   );
@@ -546,14 +546,14 @@ export default function App() {
     };
     await adapterRef.current.savePipelineRun(updatedRun);
     upsertRun(updatedRun);
-    showToast(`Đã áp dụng ${res.appliedCount} thẻ Soft Fix (0 tok).`);
+    showToast(`Đã áp dụng ${res.appliedCount} gợi ý sửa (0 tốn phí).`);
   }, [activeChapter, activeRun, persistChapter, upsertRun, showToast]);
 
   // ArcSheet handlers
   const handleCreateChapter = useCallback(
     async (arcCode: string) => {
       if (!project || !adapterRef.current) return;
-      const maxNum = chapters.reduce((acc, c) => Math.max(acc, c.chapter_num), 136);
+      const maxNum = chapters.reduce((acc, c) => Math.max(acc, c.chapter_num), 0);
       const nextNum = maxNum + 1;
       const created: ChapterRecord = {
         id: createUuid(),
@@ -563,9 +563,9 @@ export default function App() {
         title: `Chương mới ${nextNum}`,
         status: 'outlining',
         outline_json: {
-          pov_code: 'CHAR_RYAN',
+          pov_code: '',
           tone: 'tone_1',
-          premise: 'Khởi tạo nhịp mới từ đề cương V2.',
+          premise: 'Khởi tạo nhịp mới từ đề cương.',
           cliffhanger_goal: 'Mở móc xích sang chương kế tiếp.',
           scene_cards: [],
         },
@@ -689,10 +689,10 @@ MapMode: ${input.map_mode}
 ### Ma Trận Tri Thức (ĐÃ BIẾT / CHƯA BIẾT)
 | Mã bí mật | Sự thật cốt lõi | ĐÃ BIẾT | CHƯA BIẾT (CẤM LỘ) |
 | :--- | :--- | :--- | :--- |
-| SEC_NEW | Ghi chú sự thật cốt lõi của chặng. | CHAR_LILITH (Ch.1) | CHAR_RYAN |
+| SEC_NEW | Ghi chú sự thật cốt lõi của chặng. | CHAR_SUPPORT (Ch.1) | CHAR_POV |
 
 ## II. Biến động nhân vật (Character Delta)
-- CHAR_RYAN: Trạng thái mục tiêu mới tại ${input.title}.
+- CHAR_POV: Trạng thái mục tiêu mới tại ${input.title}.
 
 ## III. Cụm diễn biến (Beat Clusters)
 | Cụm | Nhịp & Diễn biến cốt lõi | Tông | Hook & Điểm mù POV |
@@ -756,8 +756,17 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     async (state: RpgStateRecord) => {
       if (!adapterRef.current) return;
       await adapterRef.current.saveRpgState(state);
-      setRpgStates((prev) => prev.map((r) => (r.id === state.id ? state : r)));
-      showToast(`Đã lưu RPG ${state.entity_code}.`);
+      setRpgStates((prev) => {
+        const exists = prev.some((r) => r.id === state.id || (r.entity_code === state.entity_code && r.chapter_num === state.chapter_num));
+        return exists
+          ? prev.map((r) =>
+              r.id === state.id || (r.entity_code === state.entity_code && r.chapter_num === state.chapter_num)
+                ? state
+                : r,
+            )
+          : [...prev, state];
+      });
+      showToast(`Đã lưu chỉ số ${state.entity_code}.`);
     },
     [showToast],
   );
@@ -853,7 +862,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         ),
       };
       await persistChapter(updatedChapter);
-      showToast(`Đã ghi nhận Delta ${delta.entity_code} vào Codex & History.`);
+      showToast(`Đã ghi nhận biến động ${delta.entity_code} vào Hồ sơ & Lịch sử.`);
     },
     [activeChapter, project, codexEntries, persistChapter, showToast],
   );
@@ -1003,7 +1012,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       setProject(nextProject);
     }
 
-    showToast(`Đã chốt Ch.${activeChapter.chapter_num} · Vault & Diff (${retention}%) đã lưu.`);
+    showToast(`Đã chốt Ch.${activeChapter.chapter_num} · Đã lưu sao lưu & so sánh (${retention}%).`);
   }, [
     activeChapter,
     project,
@@ -1141,7 +1150,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         stepToRun = getNextStepKey(stepToRun);
       }
       if (!controller.signal.aborted && !currentRun.checkpoint_data.awaiting_checkpoint) {
-        showToast('Đã chạy hoàn tất 7-Step Pipeline.');
+        showToast('Đã chạy hoàn tất quy trình 7 bước.');
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Đã tạm dừng tại checkpoint.';
@@ -1185,7 +1194,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         allChapters: chapters,
       });
       upsertRun(updatedRun);
-      showToast(`Đã nạp kết quả Hybrid cho ${stepKey} ($0).`);
+      showToast(`Đã nạp kết quả thủ công cho ${stepKey} (0 tốn phí).`);
     },
     [
       project,
@@ -1206,7 +1215,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
   const handlePauseRun = useCallback(() => {
     abortRef.current?.abort();
     setIsPipelineRunning(false);
-    showToast('Đã tạm dừng an toàn tại checkpoint hiện tại.');
+    showToast('Đã tạm dừng an toàn tại điểm dừng hiện tại.');
   }, [showToast]);
 
   const handleResetRun = useCallback(async () => {
@@ -1215,7 +1224,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     const fresh = createPipelineRun(project.id, activeChapter.chapter_num, settings.pipelineMode);
     await adapterRef.current.savePipelineRun(fresh);
     upsertRun(fresh);
-    showToast('Đã khởi tạo lại Pipeline Run mới.');
+    showToast('Đã khởi tạo lại lượt chạy quy trình mới.');
   }, [project, activeChapter, settings.pipelineMode, upsertRun, showToast]);
 
   const handleCommitProseToCanvas = useCallback(
@@ -1231,7 +1240,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       };
       await persistChapter(updated);
       setActiveSheet(null);
-      showToast('Đã đưa bản thảo lên Canvas & lưu ai_clean_draft.');
+      showToast('Đã đưa bản thảo lên khung viết & lưu bản nháp AI.');
     },
     [activeChapter, persistChapter, showToast],
   );
@@ -1255,7 +1264,12 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
   const handleSaveRuleDoc = useCallback(async (doc: RuleDocRecord) => {
     if (!adapterRef.current) return;
     await adapterRef.current.saveRuleDoc(doc);
-    setRuleDocs((prev) => prev.map((d) => (d.id === doc.id ? doc : d)));
+    setRuleDocs((prev) => {
+      const idx = prev.findIndex((d) => d.id === doc.id || d.doc_key === doc.doc_key);
+      const next =
+        idx >= 0 ? prev.map((d, i) => (i === idx ? doc : d)) : [...prev, doc];
+      return next.sort((a, b) => a.doc_key.localeCompare(b.doc_key));
+    });
   }, []);
 
   const handleImportRuleDocFromDrive = useCallback(
@@ -1479,7 +1493,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         count += 1;
       }
       setCodexEntries(nextCodex);
-      showToast(`Đã nạp ${count} mục từ "${sourceName}" vào Codex.`);
+      showToast(`Đã nạp ${count} mục từ "${sourceName}" vào Hồ sơ.`);
       return count;
     },
     [project, codexEntries, showToast],
@@ -1496,7 +1510,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
   if (loading || !pinChecked) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F8F7F4] dark:bg-[#0E1014] text-neutral-600 dark:text-[#A6ADB9] text-sm font-display">
-        Đang khởi tạo kho bản thảo Ch.137...
+        Đang khởi tạo không gian viết...
       </div>
     );
   }
@@ -1526,20 +1540,20 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
   const sheetConfig: Record<SheetTabId, { title: string; subtitle: string }> = {
     arc: {
-      title: 'Chặng & Đề Cương V2',
+      title: 'Chặng & Đề cương',
       subtitle: `${project.title} · ${arcs.length} chặng · ${chapters.length} chương`,
     },
     codex: {
-      title: 'Codex, RPG & Vault',
-      subtitle: `${codexEntries.filter((e) => e.status !== 'archived').length} Active · ${knowledgeMatrix.length} Fog-of-War · ${backupSnapshots.length} Snapshots`,
+      title: 'Hồ sơ, Chỉ số & Sao lưu',
+      subtitle: `${codexEntries.filter((e) => e.status !== 'archived').length} đang dùng · ${knowledgeMatrix.length} rào nhận thức · ${backupSnapshots.length} bản sao lưu`,
     },
     agent: {
-      title: 'Agent 7-Step Pipeline',
-      subtitle: `Ch.${activeChapter.chapter_num} · Checkpoints, JSON Contracts & Hybrid Fallback`,
+      title: 'Quy trình AI 7 bước',
+      subtitle: `Ch.${activeChapter.chapter_num} · Điểm dừng duyệt, kiểm tra dữ liệu & dự phòng`,
     },
     review: {
-      title: 'Duyệt, Khóa Sổ & 5-Ch Diff',
-      subtitle: `Tier-1 Linter · Step 6 Patcher · Atomic Lock-In`,
+      title: 'Duyệt, Khóa sổ & So sánh bản sửa',
+      subtitle: 'Soát từ cấm · Áp dụng sửa tự động · Khóa sổ an toàn',
     },
   };
 
@@ -1717,6 +1731,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         <Suspense fallback={null}>
           <SettingsModal
             open={settingsOpen}
+            projectId={project.id}
             settings={settings}
             ruleDocs={ruleDocs}
             syncProgress={syncProgress}

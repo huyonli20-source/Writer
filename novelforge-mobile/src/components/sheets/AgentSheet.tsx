@@ -603,7 +603,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
           <button
             type="button"
             onClick={onRunOrResume}
-            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#d5a962] transition-colors cursor-pointer"
+            className="flex-1 min-w-full sm:min-w-0 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#d5a962] transition-colors whitespace-nowrap cursor-pointer"
           >
             <Play className="w-4 h-4" />
             <span>

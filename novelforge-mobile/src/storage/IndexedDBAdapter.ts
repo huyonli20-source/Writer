@@ -74,8 +74,8 @@ export class IndexedDBAdapter implements StorageAdapter {
     const db = await this.getDb();
     const count = await db.count('projects');
     if (count === 0) {
-      const { SEED_DATA_CH137 } = await import('./seedDataCh137');
-      await this.importAll(SEED_DATA_CH137);
+      const { createEmptyWorkspaceDump } = await import('./emptyWorkspace');
+      await this.importAll(createEmptyWorkspaceDump());
     }
   }
 
@@ -84,8 +84,8 @@ export class IndexedDBAdapter implements StorageAdapter {
     const tx = db.transaction([...ALL_STORES], 'readwrite');
     await Promise.all(ALL_STORES.map((s) => tx.objectStore(s).clear()));
     await tx.done;
-    const { SEED_DATA_CH137 } = await import('./seedDataCh137');
-    await this.importAll(SEED_DATA_CH137);
+    const { createEmptyWorkspaceDump } = await import('./emptyWorkspace');
+    await this.importAll(createEmptyWorkspaceDump());
   }
 
   async getProjects(): Promise<ProjectRecord[]> {

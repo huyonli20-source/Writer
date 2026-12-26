@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "NovelForge Mobile",
-  "short_name": "NovelForge",
-  "description": "Personal AI webnovel studio PWA with 3-layer prompt cache compiler, Tier-1 zero-token linter, resumable 7-step checkpoints, and dual IndexedDB + Supabase storage.",
+  "name": "NovelForge Di Động",
+  "short_name": "Phòng Viết",
+  "description": "Ứng dụng viết tiểu thuyết mạng cá nhân với quy trình AI 7 bước có điểm dừng, soát từ cấm 0 tốn phí và lưu trữ trên máy + đám mây.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

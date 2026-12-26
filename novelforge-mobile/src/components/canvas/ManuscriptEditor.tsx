@@ -11,7 +11,6 @@ import {
   Volume2,
   Wand2,
 } from 'lucide-react';
-import chapterVelvetImg from '../../assets/images/chapter_velvet_audit_1798189119251.jpg';
 import { useVirtualKeyboardOpen } from '../../hooks/useVirtualKeyboardOpen';
 import { formatForPublish } from '../../utils/publishFormat';
 import type {
@@ -99,7 +98,6 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const [canvasMode, setCanvasMode] = useState<'lint' | 'write'>('lint');
   const [isTextareaFocused, setIsTextareaFocused] = useState(false);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
-  const [bannerError, setBannerError] = useState(false);
   const [copiedPublish, setCopiedPublish] = useState(false);
   const [ttsSpeaking, setTtsSpeaking] = useState(false);
   const [ttsRate, setTtsRate] = useState<number>(1.2);
@@ -283,7 +281,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
                 <span>{arc ? `${arc.arc_code} ${arc.era}` : chapter.arc_code}</span>
                 <span aria-hidden="true">·</span>
-                <span>Góc nhìn: {povCharacter?.name ?? chapter.outline_json?.pov_code ?? 'Ryan'}</span>
+                <span>Góc nhìn: {povCharacter?.name ?? (chapter.outline_json?.pov_code || 'Chưa chọn')}</span>
                 <span aria-hidden="true">·</span>
                 <span>{toneLabel}</span>
                 <span aria-hidden="true">·</span>
@@ -390,7 +388,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => handleQuickInsert('[', ']')}
                   className="min-h-[38px] rounded-lg font-mono text-xs font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 cursor-pointer"
-                  title="Chèn cặp ngoặc Lilith [...]"
+                  title="Chèn cặp ngoặc vuông [...]"
                 >
                   [...]
                 </button>
@@ -501,27 +499,16 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
 
         {/* Desktop Companion Margin (Hidden on Mobile so Canvas stays 95% Viewport) */}
         <aside className="hidden lg:block lg:col-span-4 sticky top-14 space-y-5">
-          {!bannerError && (
-            <div className="relative overflow-hidden rounded-2xl border sepia:border-[#DDD0B3] dark:border-[#232732] oled:border-[#1D2029] aspect-[16/9] bg-[#14171E]">
-              <img
-                src={chapterVelvetImg}
-                alt={`Không khí cảnh Chương ${chapter.chapter_num}: ${chapter.title}`}
-                loading="lazy"
-                decoding="async"
-                onError={() => setBannerError(true)}
-                className="w-full h-full object-cover opacity-80"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0E1014]/90 via-[#0E1014]/35 to-transparent" />
-              <div className="absolute bottom-3 left-4 right-4 text-xs text-[#E5E0D5]">
-                <div className="font-medium truncate">
-                  {arc ? `${arc.arc_code} ${arc.title}` : chapter.arc_code}
-                </div>
-                <div className="text-[#B4BAC5] truncate mt-0.5">{project.current_inworld_date}</div>
-              </div>
+          <div className="rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#232732] dark:bg-[#14171F] oled:border-[#1D2029] oled:bg-[#090A0D] p-5 space-y-1">
+            <div className="text-xs font-medium text-[#231B12] dark:text-[#E5E0D5] truncate">
+              {arc ? `${arc.arc_code} ${arc.title}` : chapter.arc_code}
             </div>
-          )}
+            <div className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] truncate">
+              {project.current_inworld_date}
+            </div>
+          </div>
 
-          {/* Scene Brief */}
+          {/* Tóm tắt trọng tâm chương */}
           <section className="rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#232732] dark:bg-[#14171F] oled:border-[#1D2029] oled:bg-[#090A0D] p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
@@ -547,12 +534,12 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
             </div>
           </section>
 
-          {/* Compact RPG State Pulse */}
+          {/* Chỉ số & Kho đồ */}
           {rpgState && (
             <section className="rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#232732] dark:bg-[#14171F] oled:border-[#1D2029] oled:bg-[#090A0D] p-5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
-                  Chỉ số &amp; Kho đồ · {povCharacter?.name ?? 'Ryan'}
+                  Chỉ số &amp; Kho đồ · {povCharacter?.name ?? 'Nhân vật chính'}
                 </h2>
                 <button
                   type="button"
@@ -563,7 +550,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 </button>
               </div>
               <div className="text-xs text-[#5D4E3B] dark:text-[#A6ADB9]">
-                {rpgState.realm} · Lilith Mốc {rpgState.lilith_tier}
+                {rpgState.realm} · Mốc hệ thống {rpgState.lilith_tier}
               </div>
               <div className="grid grid-cols-4 gap-2 pt-1 text-center">
                 {(['str', 'con', 'agi', 'spi'] as const).map((k) => (

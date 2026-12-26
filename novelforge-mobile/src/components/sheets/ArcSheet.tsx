@@ -237,13 +237,13 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
             <FolderTree className="w-3.5 h-3.5 text-[#C89B54]" />
             <span>Đại cương Chặng &amp; Tiểu chặng · 03. / 05.1a / 05.1b / 10.</span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => setShowNewArcForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] transition-colors whitespace-nowrap cursor-pointer"
             >
-              <FolderPlus className="w-3.5 h-3.5" />
+              <FolderPlus className="w-3.5 h-3.5 shrink-0" />
               <span>Tiểu chặng mới</span>
             </button>
             {selectedArc && (
@@ -258,32 +258,32 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowDrivePicker((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     showDrivePicker
                       ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
                       : 'border-neutral-200 dark:border-[#272D3B] text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54]'
                   }`}
                   title="Kéo tệp .md hoặc Google Docs từ Google Drive (tự chụp bản sao lưu trước khi ghi đè)"
                 >
-                  <CloudDownload className="w-3.5 h-3.5" />
+                  <CloudDownload className="w-3.5 h-3.5 shrink-0" />
                   <span>Kéo từ Drive</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] transition-colors whitespace-nowrap cursor-pointer"
                   title="Tự chụp bản sao lưu vào Kho sao lưu trước khi tải tệp .md lên ghi đè"
                 >
-                  <Upload className="w-3.5 h-3.5" />
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
                   <span>Tải lên .md</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleDownloadMd(selectedArc)}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] transition-colors whitespace-nowrap cursor-pointer"
                   title="Tải nguyên văn tệp đại cương .md về thiết bị"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5 shrink-0" />
                   <span>Tải xuống .md</span>
                 </button>
               </>
@@ -327,7 +327,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 type="text"
                 value={newArcTitle}
                 onChange={(e) => setNewArcTitle(e.target.value)}
-                placeholder="Tên tiểu chặng (VD: Chặng 5C — Hầm Ngục Hắc Vụ)"
+                placeholder="Tên tiểu chặng (VD: Chặng 1 — Khởi đầu)"
                 className="min-h-[42px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-white dark:bg-[#0E1014] text-xs text-neutral-900 dark:text-[#F3F0E8]"
                 required
               />
@@ -713,8 +713,8 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                             <tr>
                               <th className="px-3 py-2 font-mono font-medium">Cụm nhịp</th>
                               <th className="px-3 py-2 font-medium">Chuỗi diễn biến</th>
-                              <th className="px-3 py-2 font-mono font-medium">Kết quả &amp; Móc câu</th>
-                              <th className="px-3 py-2 font-medium">Neo luật &amp; Cấm lộ</th>
+                              <th className="px-3 py-2 font-mono font-medium whitespace-nowrap">Tông</th>
+                              <th className="px-3 py-2 font-medium">Móc câu &amp; Cấm lộ</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-neutral-100 dark:divide-[#1E222E]">
@@ -731,7 +731,8 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                                   )}
                                 </td>
                                 <td className="px-3 py-2.5 align-top text-neutral-700 dark:text-[#D5D0C5] leading-relaxed">
-                                  {row.pacing_markers.length > 0 && (
+                                  {row.pacing_markers.length > 0 &&
+                                    !row.summary.trimStart().startsWith(row.pacing_markers[0]) && (
                                     <span className="font-mono text-[11px] font-semibold text-[#9A6B26] dark:text-[#D4A359] mr-1.5">
                                       {row.pacing_markers.join(' ')}
                                     </span>
@@ -804,10 +805,10 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                             <div className="flex items-center gap-2">
                               <ShieldAlert className="w-3.5 h-3.5 text-[#C89B54] shrink-0" />
                               <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
-                                [{law.code}]
+                                [{law.code.replace(/^\[|\]$/g, '')}]
                               </span>
                               <span className="font-semibold text-neutral-900 dark:text-[#F3F0E8]">
-                                {law.title}
+                                {law.title.replace(new RegExp(`^\\[?${law.code.replace(/^\[|\]$/g, '')}\\]?\\s*`), '')}
                               </span>
                             </div>
                             <p className="text-neutral-600 dark:text-[#A6ADB9] pl-5.5 leading-relaxed">

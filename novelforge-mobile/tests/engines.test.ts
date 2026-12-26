@@ -38,13 +38,13 @@ import {
   onRequestGet as driveSyncGet,
   onRequestPost as driveSyncPost,
 } from '../functions/api/drive-sync';
-import { SEED_DATA_CH137 } from '../src/storage/seedDataCh137';
+import { MOCK_STUDIO_FIXTURE } from './mockFixture';
 import type { RuleDocRecord } from '../src/types/database';
 import type { LintMatch } from '../src/types/linter';
 import type { LogicErrorCard, OutlineSpec, StyleErrorCard } from '../src/types/pipeline';
 
 function cloneSeed() {
-  return structuredClone(SEED_DATA_CH137);
+  return structuredClone(MOCK_STUDIO_FIXTURE);
 }
 
 function makeSyntheticRules(): RuleDocRecord[] {
@@ -52,7 +52,7 @@ function makeSyntheticRules(): RuleDocRecord[] {
   return [
     {
       id: 'rule-00d',
-      project_id: SEED_DATA_CH137.projects[0].id,
+      project_id: MOCK_STUDIO_FIXTURE.projects[0].id,
       doc_key: '00d',
       title: 'Blacklist Rules',
       content_md: 'Quy tắc chặn từ sáo.',
@@ -92,7 +92,7 @@ function makeSyntheticRules(): RuleDocRecord[] {
     },
     {
       id: 'rule-00c',
-      project_id: SEED_DATA_CH137.projects[0].id,
+      project_id: MOCK_STUDIO_FIXTURE.projects[0].id,
       doc_key: '00c',
       title: 'Replacement Rules',
       content_md: 'Bảng thay thế.',

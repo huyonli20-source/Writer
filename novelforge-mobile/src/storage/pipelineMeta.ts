@@ -1,6 +1,24 @@
+import type { RuleDocKey } from '../types/database';
 import type { PipelineCheckpointData, PipelineStepKey } from '../types/pipeline';
 
-export const SEED_PROJECT_ID = '11111111-1111-4111-8111-111111111137';
+export const DEFAULT_PROJECT_ID = '00000000-0000-4000-8000-000000000000';
+
+export const ALL_RULE_DOC_OPTIONS: Array<{ key: RuleDocKey; label: string }> = [
+  { key: '00a', label: '00a · Luật cứng thế giới' },
+  { key: '00b', label: '00b · Hệ thống & Cơ chế' },
+  { key: '00c', label: '00c · Bảng từ thay thế' },
+  { key: '00d', label: '00d · Danh sách từ cấm' },
+  { key: 'tone_1', label: 'Tông 1 · Đời thường' },
+  { key: 'tone_2', label: 'Tông 2 · Chế tạo & Suy luận' },
+  { key: 'tone_3', label: 'Tông 3 · Chiến đấu' },
+  { key: 'tone_4', label: 'Tông 4 · Tình cảm' },
+  { key: 'skill_outline', label: 'Bước 1 · Lập dàn ý' },
+  { key: 'skill_outline_audit', label: 'Bước 2 · Soi dàn ý' },
+  { key: 'skill_draft', label: 'Bước 3 · Viết nháp' },
+  { key: 'skill_logic', label: 'Bước 4 · Soi logic' },
+  { key: 'skill_style', label: 'Bước 5 · Soi văn' },
+  { key: 'skill_lockin', label: 'Bước 7 · Khóa sổ' },
+];
 
 export const PIPELINE_STEPS_META: Array<{
   key: PipelineStepKey;
@@ -17,7 +35,7 @@ export const PIPELINE_STEPS_META: Array<{
     shortLabel: 'Dàn ý',
     title: 'Bước 1 · Lập Dàn Ý Cảnh & Chọn Hồ Sơ',
     skillDocKey: 'skill_outline',
-    description: 'Đọc chỉ mục tóm tắt 1 dòng của Hồ sơ đang dùng (01.) và cụm nhịp Chặng 03. để chia Thẻ Cảnh.',
+    description: 'Đọc chỉ mục tóm tắt 1 dòng của Hồ sơ đang dùng (01.) và cụm nhịp Chặng (03.) để chia Thẻ Cảnh.',
   },
   {
     key: 'step2_outline_audit',
@@ -25,7 +43,7 @@ export const PIPELINE_STEPS_META: Array<{
     shortLabel: 'Soi dàn ý',
     title: 'Bước 2 · Soi Dàn Ý & Ma Trận Nhận Thức',
     skillDocKey: 'skill_outline_audit',
-    description: 'Kiểm tra rào chắn Ai biết / Chưa biết ([MC CHƯA BIẾT]) và danh sách cấm lặp từ chương trước.',
+    description: 'Kiểm tra rào chắn Ai biết / Chưa biết ([GÓC NHÌN CHƯA BIẾT]) và danh sách cấm lặp từ chương trước.',
   },
   {
     key: 'step3_draft',
@@ -41,15 +59,15 @@ export const PIPELINE_STEPS_META: Array<{
     shortLabel: 'Soi logic',
     title: 'Bước 4 · Soi Logic, Trần Chỉ Số & Luật Chặng',
     skillDocKey: 'skill_logic',
-    description: 'Đối chiếu quy luật Tam Vị Linh Hoàn, trần chỉ số (48), số lượng vật phẩm và mốc thời gian.',
+    description: 'Đối chiếu quy luật thế giới, trần chỉ số, số lượng vật phẩm và mốc thời gian.',
   },
   {
     key: 'step5_style_audit',
     index: 5,
     shortLabel: 'Soi văn',
-    title: 'Bước 5 · Soi Văn Phong & Khẩu Khí Tây Huyễn',
+    title: 'Bước 5 · Soi Văn Phong & Khẩu Khí',
     skillDocKey: 'skill_style',
-    description: 'Tinh chỉnh khẩu khí (Ryan, Mia, Julia, Lilith), xóa nội cảm NPC ngoài góc nhìn và cắt câu thừa.',
+    description: 'Tinh chỉnh khẩu khí từng nhân vật, xóa nội cảm nhân vật phụ ngoài góc nhìn và cắt câu thừa.',
   },
   {
     key: 'step6_patch',
@@ -82,13 +100,6 @@ export function createEmptyCheckpointData(): PipelineCheckpointData {
       step7_lockin: 'pending',
     },
     step_errors: {},
-    selected_codex_codes: [
-      'CHAR_RYAN',
-      'CHAR_MIA',
-      'CHAR_JULIA',
-      'CHAR_LILITH',
-      'LOC_TANG40',
-      'LAW_LINHHOAN',
-    ],
+    selected_codex_codes: [],
   };
 }

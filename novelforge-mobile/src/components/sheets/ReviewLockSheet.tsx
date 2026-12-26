@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { runDeadlockTest } from '../../engines/deadlockTester';
 import { computeBridgeExcerpt, computeRetentionRate, countWords } from '../../engines/tier1Linter';
+import { ALL_RULE_DOC_OPTIONS } from '../../storage/pipelineMeta';
+import { createUuid } from '../../utils/uuid';
 import type {
   ChapterDeltaItem,
   ChapterRecord,
@@ -418,11 +420,14 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               onChange={(e) => setSelectedRuleKey(e.target.value as RuleDocKey)}
               className="w-full min-h-[42px] px-3 rounded-xl border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] text-xs text-neutral-900 dark:text-[#F3F0E8]"
             >
-              {ruleDocs.map((doc) => (
-                <option key={doc.id} value={doc.doc_key}>
-                  {doc.title}
-                </option>
-              ))}
+              {ALL_RULE_DOC_OPTIONS.map((opt) => {
+                const existing = ruleDocs.find((d) => d.doc_key === opt.key);
+                return (
+                  <option key={opt.key} value={opt.key}>
+                    {existing ? `${existing.title} (đã lưu)` : `${opt.label} (trống)`}
+                  </option>
+                );
+              })}
             </select>
 
             <textarea
@@ -441,13 +446,23 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                 type="button"
                 onClick={async () => {
                   const target = ruleDocs.find((d) => d.doc_key === selectedRuleKey);
-                  if (!target) return;
-                  await onSaveRuleDoc({
-                    ...target,
-                    content_md: ruleDraft,
-                    updated_at: new Date().toISOString(),
-                  });
-                  setRuleSavedMsg(`Đã lưu ${target.title}`);
+                  const payload: RuleDocRecord = target
+                    ? {
+                        ...target,
+                        content_md: ruleDraft,
+                        updated_at: new Date().toISOString(),
+                      }
+                    : {
+                        id: createUuid(),
+                        project_id: chapter.project_id,
+                        doc_key: selectedRuleKey,
+                        title: selectedRuleKey.toUpperCase(),
+                        content_md: ruleDraft,
+                        structured_json: null,
+                        updated_at: new Date().toISOString(),
+                      };
+                  await onSaveRuleDoc(payload);
+                  setRuleSavedMsg(`Đã lưu ${payload.title}`);
                   setTimeout(() => setRuleSavedMsg(null), 1800);
                 }}
                 className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#D4A359] cursor-pointer"

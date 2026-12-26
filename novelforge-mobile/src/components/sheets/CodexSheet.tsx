@@ -69,7 +69,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   const [showAddKnowledge, setShowAddKnowledge] = useState(false);
   const [newSecretCode, setNewSecretCode] = useState('');
   const [newFactSummary, setNewFactSummary] = useState('');
-  const [newUnknownTo, setNewUnknownTo] = useState('CHAR_RYAN');
+  const [newUnknownTo, setNewUnknownTo] = useState('');
   const [driveBackupBusy, setDriveBackupBusy] = useState(false);
   const [driveBackupMsg, setDriveBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -260,7 +260,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 <input
                   value={editingEntry.code}
                   onChange={(e) => setEditingEntry({ ...editingEntry, code: e.target.value })}
-                  placeholder="Mã (vd: CHAR_RYAN)"
+                  placeholder="Mã (vd: CHAR_MC)"
                   className="min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs font-mono"
                 />
                 <select
@@ -451,7 +451,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 <input
                   value={newSecretCode}
                   onChange={(e) => setNewSecretCode(e.target.value)}
-                  placeholder="Mã bí mật (vd: F-007 hoặc CHAR_LILITH)"
+                  placeholder="Mã bí mật (vd: F-001 hoặc SEC_01)"
                   className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs font-mono"
                 />
                 <textarea
@@ -464,7 +464,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 <input
                   value={newUnknownTo}
                   onChange={(e) => setNewUnknownTo(e.target.value)}
-                  placeholder="Nhân vật chưa biết (cách nhau dấu phẩy, vd: CHAR_JULIA, CHAR_MIA)"
+                  placeholder="Nhân vật chưa biết (cách nhau dấu phẩy, vd: CHAR_A, CHAR_B)"
                   className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs font-mono"
                 />
                 <div className="flex justify-end">
@@ -527,7 +527,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
         </div>
       )}
 
-      {/* TAB 2: CHỈ SỐ & KHO ĐỒ (CHAR_RYAN) */}
+      {/* TAB 2: CHỈ SỐ & KHO ĐỒ */}
       {subTab === 'rpg' && rpgDraft && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-3">
@@ -626,7 +626,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-[#C89B54]" />
                 <span className="text-xs font-medium text-neutral-800 dark:text-[#EAE6DD]">
-                  Mốc tiến hóa AI Lilith (0–6)
+                  Mốc tiến hóa hệ thống (0–6)
                 </span>
               </div>
               <div className="flex items-center gap-1">

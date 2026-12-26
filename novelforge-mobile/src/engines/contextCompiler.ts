@@ -462,7 +462,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     null;
 
   const povCode =
-    activeOutlineScene?.pov_code || chapter.outline_json?.pov_code || 'CHAR_RYAN';
+    activeOutlineScene?.pov_code || chapter.outline_json?.pov_code || '';
   const activeTone: ToneKey =
     activeOutlineScene?.tone_key || chapter.outline_json?.tone || 'tone_1';
 
@@ -549,7 +549,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       }
       l3.push(
         '\n--- OUTPUT CONTRACT (STRICT JSON OutlineSpec — <=300w scenes, <=100w chapter_laws, max 2 "Trọng tâm") ---',
-        '{"chapter_goal":"...","guardrails":["..."],"chapter_laws":["..."],"scenes":[{"scene_no":1,"tone_key":"tone_1","pov_code":"CHAR_RYAN","codex_codes":["CHAR_RYAN"],"law_codes":["LAW_LINHHOAN"],"beats":[{"speed":"Trọng tâm","text":"..."}],"scene_end_hook":"..."}]}',
+        '{"chapter_goal":"...","guardrails":["..."],"chapter_laws":["..."],"scenes":[{"scene_no":1,"tone_key":"tone_1","pov_code":"CHAR_MC","codex_codes":["CHAR_MC"],"law_codes":["LAW_EXAMPLE"],"beats":[{"speed":"Trọng tâm","text":"..."}],"scene_end_hook":"..."}]}',
       );
     } else if (stepKey === 'step2_outline_audit') {
       const selectedSet = new Set(presentEntities);
@@ -821,7 +821,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
 
     l3.push(
       '\n--- OUTPUT CONTRACT (STRICT JSON LockinDelta — bridge_excerpt sẽ được code tính ghi đè) ---',
-      '{"summary_short":"<=120 từ","no_repeat_checklist":"...","bridge_excerpt":"","rpg_delta":{"stat_changes":{},"skill_updates":[],"currency_delta":{},"inventory_add":[],"inventory_remove":[]},"codex_updates":[{"code":"CHAR_RYAN","action":"update","current_state":"..."}],"knowledge_updates":[],"foreshadowing_updates":[],"arc_03_marks":[],"milestone_alerts":[]}',
+      '{"summary_short":"<=120 từ","no_repeat_checklist":"...","bridge_excerpt":"","rpg_delta":{"stat_changes":{},"skill_updates":[],"currency_delta":{},"inventory_add":[],"inventory_remove":[]},"codex_updates":[{"code":"CHAR_MC","action":"update","current_state":"..."}],"knowledge_updates":[],"foreshadowing_updates":[],"arc_03_marks":[],"milestone_alerts":[]}',
     );
 
     layer3SurgicalDynamicPayload = l3.join('\n');

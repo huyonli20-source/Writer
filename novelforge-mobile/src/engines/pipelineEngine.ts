@@ -141,7 +141,7 @@ export function extractJsonFromOutput<T>(raw: string): T | null {
 
 function buildFallbackOutlineFromChapter(chapter: ChapterRecord): OutlineSpec {
   const tone = chapter.outline_json?.tone ?? 'tone_1';
-  const pov = chapter.outline_json?.pov_code ?? 'CHAR_RYAN';
+  const pov = chapter.outline_json?.pov_code ?? '';
   return {
     chapter_goal: chapter.outline_json?.premise || chapter.title,
     guardrails: [],
