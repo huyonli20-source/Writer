@@ -124,19 +124,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     fetchProxyHealth().then(setHealth);
   }, [open, settings]);
 
+  const [debouncedDocContent, setDebouncedDocContent] = useState('');
+
   useEffect(() => {
     const doc = ruleDocs.find((d) => d.doc_key === selectedDocKey);
-    setDocContentDraft(doc?.content_md ?? '');
+    const next = doc?.content_md ?? '';
+    setDocContentDraft(next);
+    setDebouncedDocContent(next);
   }, [selectedDocKey, ruleDocs]);
 
-  // Section 5.3 Step 5 — Live Deadlock Unit Test inside Rule Editor on every edit to 00d / 00c / tone_1-4
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedDocContent(docContentDraft), 300);
+    return () => window.clearTimeout(timer);
+  }, [docContentDraft]);
+
+  // Section 5.3 Step 5 — Debounced Live Deadlock Unit Test inside Rule Editor (300ms)
   const liveDeadlockReport = useMemo(() => {
-    const compiled = compileStructuredRulesForDoc(selectedDocKey, docContentDraft);
+    const compiled = compileStructuredRulesForDoc(selectedDocKey, debouncedDocContent);
     const hasExisting = ruleDocs.some((d) => d.doc_key === selectedDocKey);
     const simulatedDocs = hasExisting
       ? ruleDocs.map((d) =>
           d.doc_key === selectedDocKey
-            ? { ...d, content_md: docContentDraft, structured_json: compiled ?? d.structured_json }
+            ? { ...d, content_md: debouncedDocContent, structured_json: compiled ?? d.structured_json }
             : d,
         )
       : [
@@ -146,13 +155,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             project_id: projectId ?? ruleDocs[0]?.project_id ?? DEFAULT_PROJECT_ID,
             doc_key: selectedDocKey,
             title: selectedDocKey.toUpperCase(),
-            content_md: docContentDraft,
+            content_md: debouncedDocContent,
             structured_json: compiled,
             updated_at: '',
           },
         ];
     return runDeadlockTest(simulatedDocs);
-  }, [ruleDocs, selectedDocKey, docContentDraft, projectId]);
+  }, [ruleDocs, selectedDocKey, debouncedDocContent, projectId]);
 
   if (!open) return null;
 

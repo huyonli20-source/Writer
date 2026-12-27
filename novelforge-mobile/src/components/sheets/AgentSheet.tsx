@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   EyeOff,
   Flag,
   Layers,
+  Loader2,
   Lock,
   Pause,
   Play,
@@ -116,6 +117,30 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
   const [showStepTelemetry, setShowStepTelemetry] = useState(false);
   const [pasteDraft, setPasteDraft] = useState('');
   const [committingDelta, setCommittingDelta] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const lastTrackedStepRef = useRef<PipelineStepKey | undefined>(activeRun?.current_step);
+
+  useEffect(() => {
+    if (activeRun?.current_step && activeRun.current_step !== lastTrackedStepRef.current) {
+      lastTrackedStepRef.current = activeRun.current_step;
+      setSelectedStep(activeRun.current_step);
+    }
+  }, [activeRun?.current_step]);
+
+  useEffect(() => {
+    if (!isRunning) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    setElapsedSec(0);
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isRunning, activeRun?.current_step]);
+
+  const elapsedLabel = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
 
   const activeMode = activeRun?.mode ?? settings.pipelineMode;
   const outlineSpec = activeRun?.checkpoint_data.outline_spec ?? null;
@@ -238,6 +263,13 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
             </button>
           ))}
         </div>
+
+        {isRunning && (
+          <div className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-[#C89B54]/15 border border-[#C89B54]/45 text-[11px] font-mono font-semibold text-[#9A6B26] dark:text-[#E2B467]">
+            <Loader2 className="w-3 h-3 animate-spin" />
+            <span>Đang chạy · {elapsedLabel}</span>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -429,15 +461,18 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                 return (
                   <div
                     key={step.key}
-                    className="grid grid-cols-12 gap-1.5 items-center text-[11px]"
+                    className="grid grid-cols-12 gap-1 items-center text-[10.5px]"
                   >
-                    <span className="col-span-3 truncate text-neutral-700 dark:text-[#D5D0C5]">
-                      B{step.index} {step.shortLabel}
+                    <span
+                      title={`B${step.index} ${step.shortLabel}`}
+                      className="col-span-2 truncate font-medium text-neutral-700 dark:text-[#D5D0C5]"
+                    >
+                      B{step.index}
                     </span>
                     <select
                       value={slot.provider}
                       onChange={(e) => updateSlot({ provider: e.target.value as AIProvider })}
-                      className="col-span-3 min-h-[34px] px-1.5 rounded-lg border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016]"
+                      className="col-span-3 min-h-[34px] px-1 rounded-lg border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016]"
                     >
                       <option value="gemini">Gemini</option>
                       <option value="deepseek">DeepSeek</option>
@@ -445,7 +480,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                     <select
                       value={slot.model}
                       onChange={(e) => updateSlot({ model: e.target.value })}
-                      className="col-span-3 min-h-[34px] px-1.5 rounded-lg border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] font-mono"
+                      className="col-span-4 min-h-[34px] px-1 rounded-lg border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] font-mono"
                     >
                       {slot.provider === 'gemini' ? (
                         <>
@@ -462,7 +497,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                     <select
                       value={slot.thinking}
                       onChange={(e) => updateSlot({ thinking: e.target.value as ThinkingLevel })}
-                      className="col-span-3 min-h-[34px] px-1.5 rounded-lg border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016]"
+                      className="col-span-3 min-h-[34px] px-1 rounded-lg border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016]"
                     >
                       {slot.provider === 'deepseek' ? (
                         <>
@@ -628,7 +663,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
         <button
           type="button"
           onClick={handleCopyPrompt}
-          className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#272D3B] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-xs font-medium text-[#5D4E3B] dark:text-[#D5D0C5] hover:border-[#C89B54] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#272D3B] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-xs font-medium text-[#5D4E3B] dark:text-[#D5D0C5] hover:border-[#C89B54] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
         >
           {copiedPrompt ? (
             <Check className="w-4 h-4 text-emerald-500" />
@@ -641,14 +676,14 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
         <button
           type="button"
           onClick={() => setShowPasteBox((v) => !v)}
-          className={`min-h-[44px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`min-h-[44px] inline-flex items-center gap-1.5 px-2.5 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
             showPasteBox
               ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#E2B467]'
               : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#272D3B] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-[#5D4E3B] dark:text-[#D5D0C5]'
           }`}
         >
           <ClipboardPaste className="w-4 h-4" />
-          <span>Dán kết quả ngoài</span>
+          <span>Dán kết quả</span>
         </button>
       </HorizontalChipBar>
 

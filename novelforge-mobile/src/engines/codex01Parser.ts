@@ -19,6 +19,8 @@ export interface ParsedGuardrail01Item {
   secret_code: string;
   fact_summary: string;
   hard_guardrail: boolean;
+  known_by?: string[];
+  unknown_to?: string[];
 }
 
 export interface ParsedRelationshipRow {
@@ -366,11 +368,11 @@ function extractBulletCharacterBlocks(body: string): Array<{
 
   if (candidateLines.length === 0) return [];
 
-  // Only treat bullets at the shallowest indent (or `●` symbol) as character headers
+  // Only treat bullets at the shallowest indent (even when using `●` symbol) as character headers
   const hasTopSymbols = candidateLines.some((c) => c.isTopSymbol);
   const minIndent = Math.min(...candidateLines.map((c) => c.indent));
   const headers = candidateLines.filter((c) =>
-    hasTopSymbols ? c.isTopSymbol : c.indent <= minIndent + 1,
+    hasTopSymbols ? c.isTopSymbol && c.indent <= minIndent + 1 : c.indent <= minIndent + 1,
   );
 
   if (headers.length === 0) return [];
@@ -428,19 +430,58 @@ function parseInventoryChunk(raw: string, location: string): Array<{ name: strin
     // Skip pure currency / status clauses
     if (/^(?:sạch nợ|đã trừ|chưa chốt|~?\d+\s*kim)/i.test(item)) continue;
 
+    // Unpack container items like "Vòng Tay Không Gian (chứa: ...)" or "Vòng Tay Không Gian (vòng bạc, 1 m³: item1, item2...)"
+    const ringMatch = item.match(/^((?:Vòng\s*Tay|Nhẫn)\s*Không\s*Gian)\s*\((.+)\)\s*$/i);
+    if (ringMatch) {
+      out.push({ name: ringMatch[1].trim(), qty: '1', location });
+      let innerRaw = ringMatch[2].trim();
+      const colonIdx = innerRaw.indexOf(':');
+      if (colonIdx > 0 && colonIdx <= 65) {
+        innerRaw = innerRaw.slice(colonIdx + 1).trim();
+      } else {
+        innerRaw = innerRaw.replace(/^(?:bên trong|chứa|gồm|có)\s*:\s*/i, '').trim();
+      }
+      if (innerRaw) {
+        out.push(...parseInventoryChunk(innerRaw, 'spatial_ring'));
+      }
+      continue;
+    }
+
+    // Unpack "hộp gỗ đựng 3 lọ X" / "hộp đá xám chứa Y" lightly or keep clean quantity
+    const boxMatch = item.match(/^(?:hộp\s+[^,]+?\s+(?:đựng|chứa))\s+(.+)/i);
+    const strippedVerb = (boxMatch ? boxMatch[1] : item)
+      .replace(/^(?:giữ\s+sát\s+người|đeo\s+sát\s+người|mang\s+sát\s+người)\s+/i, '')
+      .trim();
+    const targetItem = strippedVerb;
+
     // Extract quantity hints like "(còn 2/3 lần)", "3 lọ", "1 Ma Tinh"
-    const fracMatch = item.match(/(\d+\s*\/\s*\d+)/);
-    const countMatch = item.match(/^(\d+)\s+(?:lọ|bình|viên|cuộn|thanh|bộ|ống|cái)\s+(.+)/i);
+    const fracMatch = targetItem.match(/(\d+\s*\/\s*\d+)/);
+    const countMatch = targetItem.match(/^(\d+)\s+(?:lọ|bình|viên|cuộn|thanh|bộ|ống|cái|tập)\s+(.+)/i);
     if (countMatch) {
       out.push({
-        name: countMatch[2].slice(0, 80),
+        name: countMatch[2].replace(/\s*\([^)]{30,}\)/g, '').replace(/\s*\[[^\]]{25,}\]/g, '').trim().slice(0, 80),
         qty: countMatch[1],
         location,
       });
+    } else if (/\s+và\s+/i.test(targetItem) && fracMatch && targetItem.length > 32) {
+      // Split compound lines like "Thần Hi dây chuyền (2/3) và Truyền Âm Ngọc Bội ĐÃ NỨT"
+      const parts = targetItem.split(/\s+và\s+/i).map((p) => p.trim()).filter(Boolean);
+      for (const part of parts) {
+        const partFrac = part.match(/(\d+\s*\/\s*\d+)/);
+        out.push({
+          name: part.replace(/\s*\([^)]{35,}\)/g, '').replace(/\s*\[[^\]]{25,}\]/g, '').trim().slice(0, 90),
+          qty: partFrac ? partFrac[1].replace(/\s+/g, '') : '1',
+          location,
+        });
+      }
     } else {
-      const shortName = item.replace(/\s*\([^)]{35,}\)/g, '').trim().slice(0, 90);
+      const shortName = targetItem
+        .replace(/\s*\([^)]{35,}\)/g, '')
+        .replace(/\s*\[[^\]]{25,}\]/g, '')
+        .trim()
+        .slice(0, 90);
       out.push({
-        name: shortName || item.slice(0, 90),
+        name: shortName || targetItem.slice(0, 90),
         qty: fracMatch ? fracMatch[1].replace(/\s+/g, '') : '1',
         location,
       });
@@ -454,7 +495,7 @@ function parseRpgFromMcSections(
   chapterNum: number | undefined,
   combinedBody: string,
 ): ParsedRpgProfile01 | null {
-  const plain = unescapeGdocMd(combinedBody);
+  const plain = unescapeGdocMd(combinedBody).replace(/\*\*/g, '');
   const ageMatch = plain.match(/Tuổi\s*:\s*(\d+)/i);
   const realmMatch = plain.match(/Chức\s*Nghiệp\s*:\s*([^\n]+)/i);
   const strMatch = plain.match(/Lực\s*Lượng\s*:\s*(\d+)/i);
@@ -462,7 +503,8 @@ function parseRpgFromMcSections(
   const agiMatch = plain.match(/Nhanh\s*Nhẹn\s*:\s*(\d+)/i);
   const spiMatch = plain.match(/Tinh\s*Thần\s*:\s*(\d+)/i);
 
-  const hasCoreRpg = Boolean(ageMatch || realmMatch || strMatch || conMatch || agiMatch || spiMatch);
+  const hasInventoryLine = /(?:Mang\s+theo|Vòng\s+Tay\s+Không\s+Gian|Nhẫn\s+Không\s+Gian|Tại\s+(?:tiểu viện|ký túc|nhà|căn cứ|phòng))\s*[:(]/i.test(plain);
+  const hasCoreRpg = Boolean(ageMatch || realmMatch || strMatch || conMatch || agiMatch || spiMatch || hasInventoryLine);
   if (!hasCoreRpg) return null;
 
   const profile: ParsedRpgProfile01 = {
@@ -512,16 +554,16 @@ function parseRpgFromMcSections(
     if (techs.length > 0) profile.techniques = techs;
   }
 
-  // Skills: "• Cơ Sở Cung Thuật cấp 4 (35/100)"
+  // Skills: "• Cơ Sở Cung Thuật cấp 4 (35/100)" or "* Cơ Sở Cung Thuật cấp 4 (35/100)"
   const skills: Array<{ name: string; level: number; progress: number; max: boolean }> = [];
   const skillSeen = new Set<string>();
   for (const rawLine of plain.split(/\r?\n/)) {
-    const line = cleanMd(rawLine);
+    const line = rawLine.trim();
     const sm = line.match(
       /^[-*•●]\s*([^:(\n]{2,55}?)\s+(?:cấp|C)\s*(\d+)\s*(?:\(\s*(\d+)\s*\/\s*100\s*\))?/i,
     );
     if (sm) {
-      const name = sm[1].trim();
+      const name = cleanMd(sm[1]).trim();
       const key = name.toLowerCase();
       if (!skillSeen.has(key)) {
         skillSeen.add(key);
@@ -834,28 +876,37 @@ export function parseHotProfile01Markdown(markdown: string): ParsedHotProfile01 
     }
   };
 
+  // Dynamically detect the heading level used by top-level Roman sections (I..VI).
+  // Real Google Docs export `# I.`..`# VI.` as level 1 and `## 1. Dàn nữ chính` / `## Bảng Chỉ Số` as level 2!
+  const romanCandidates = sections
+    .filter((s) => /^(?:mục\s*)?(?:i|ii|iii|iv|v|vi)[.)\s:\-–—]/i.test(cleanMd(s.heading)))
+    .map((s) => s.level);
+  const romanLevel = romanCandidates.length > 0 ? Math.min(...romanCandidates) : 2;
+
   for (const sec of sections) {
     const h = cleanMd(sec.heading);
     const lowerH = h.toLowerCase();
 
-    // Check top-level Roman sections (Mục I..VI)
+    // Check top-level Roman sections (Mục I..VI) strictly at sec.level <= romanLevel
+    const isTopLevel = sec.level <= romanLevel;
     const isSec1 =
-      sec.level <= 2 &&
-      /^(?:mục\s*)?(?:i\b(?![ivx])|1\b)|rào chắn|bí mật hiện hành/.test(lowerH);
+      isTopLevel &&
+      /^(?:mục\s*)?(?:i\b(?![ivx])|1\b(?![.\d]))|^(?:i\.\s*)?rào chắn|bí mật hiện hành/.test(lowerH) &&
+      !/^(?:0?1\.?\s+hồ sơ nóng)/i.test(lowerH);
     const isSec2 =
-      sec.level <= 2 &&
+      isTopLevel &&
       /^(?:mục\s*)?(?:ii\b(?!i)|2\b)|trạng thái hiện tại của|nhân vật chính|\bmc\b/.test(lowerH);
     const isSec3 =
-      sec.level <= 2 &&
+      isTopLevel &&
       /^(?:mục\s*)?(?:iii\b|3\b)|nhân vật.*đang hoạt động|dàn nhân vật|hồ sơ nhân vật/.test(lowerH);
     const isSec4 =
-      sec.level <= 2 &&
+      isTopLevel &&
       /^(?:mục\s*)?(?:iv\b|4\b)|bối cảnh|bản đồ hiện hành/.test(lowerH);
     const isSec5 =
-      sec.level <= 2 &&
+      isTopLevel &&
       /^(?:mục\s*)?(?:v\b(?!i)|5\b)|sổ theo dõi phục bút|phục bút nóng|phục bút/.test(lowerH);
     const isSec6 =
-      sec.level <= 2 &&
+      isTopLevel &&
       /^(?:mục\s*)?(?:vi\b|6\b)|cửa sổ trượt|đoạn nối|tóm tắt/.test(lowerH);
 
     if (activeRomanSection === 2 && (isSec1 || isSec3 || isSec4 || isSec5 || isSec6)) {
@@ -867,6 +918,7 @@ export function parseHotProfile01Markdown(markdown: string): ParsedHotProfile01 
       inDormantTier = false;
       for (const rawBullet of collectLogicalBullets(sec.body)) {
         const fact = cleanMd(rawBullet.replace(/^[-*•●]\s*/, ''));
+        if (/^\([^)]*(?:xem\s+00[abcd]|nguyên tắc đọc|chi tiết xem)[^)]*\)$/i.test(fact)) continue;
         if (fact.length >= 6) {
           guardrails.push({
             secret_code: `GUARD_${guardrails.length + 1}`,
@@ -878,10 +930,11 @@ export function parseHotProfile01Markdown(markdown: string): ParsedHotProfile01 
       continue;
     }
 
-    // Sub-sections inside Mục I (e.g. "### Ranh giới nhận thức MC / Sự kiện chưa lộ hậu quả")
-    if (activeRomanSection === 1 && sec.level >= 3) {
+    // Sub-sections inside Mục I (e.g. "Ranh giới nhận thức MC / Sự kiện chưa lộ hậu quả")
+    if (activeRomanSection === 1 && sec.level > romanLevel) {
       for (const rawBullet of collectLogicalBullets(sec.body)) {
         const fact = cleanMd(rawBullet.replace(/^[-*•●]\s*/, ''));
+        if (/^\([^)]*(?:xem\s+00[abcd]|nguyên tắc đọc|chi tiết xem)[^)]*\)$/i.test(fact)) continue;
         if (fact.length >= 6) {
           guardrails.push({
             secret_code: `GUARD_${guardrails.length + 1}`,
@@ -903,8 +956,8 @@ export function parseHotProfile01Markdown(markdown: string): ParsedHotProfile01 
       continue;
     }
 
-    // Sub-sections inside Mục II (e.g. "### Bảng Chỉ Số & Kỹ Năng", "### Trang Bị, Tài Sản & Hậu Phương")
-    if (activeRomanSection === 2 && sec.level >= 3) {
+    // Sub-sections inside Mục II (e.g. "Bảng Chỉ Số & Kỹ Năng", "Trang Bị, Tài Sản & Hậu Phương")
+    if (activeRomanSection === 2 && sec.level > romanLevel) {
       mcBodyChunks.push(`${sec.heading}\n${sec.body}`);
       continue;
     }
@@ -912,7 +965,7 @@ export function parseHotProfile01Markdown(markdown: string): ParsedHotProfile01 
     if (isSec3) {
       activeRomanSection = 3;
       inDormantTier = false;
-      // Also check if Mục III directly contains character bullets without a ### sub-heading
+      // Also check if Mục III directly contains character bullets without a sub-heading
       const directBlocks = extractBulletCharacterBlocks(sec.body);
       for (const blk of directBlocks) {
         const { name, roleTag, aliases } = buildCharacterNameAndAliases(blk.rawTitle);
@@ -989,10 +1042,15 @@ export function parseHotProfile01Markdown(markdown: string): ParsedHotProfile01 
       inDormantTier = false;
       for (const rawBullet of collectLogicalBullets(sec.body)) {
         const cleaned = cleanMd(rawBullet.replace(/^[-*•●]\s*/, ''));
-        const parts = cleaned.split(/\s*[—–]\s*/);
-        if (parts.length >= 2 && parts[0].length >= 2 && parts[0].length <= 65) {
-          const locName = parts[0].replace(/^\[|\]$/g, '').trim();
-          const detail = parts.slice(1).join(' — ').trim();
+        const dashParts = cleaned.split(/\s*[—–]\s*/);
+        const colonIdx = cleaned.indexOf(':');
+        const hasDash = dashParts.length >= 2 && dashParts[0].length >= 2 && dashParts[0].length <= 65;
+        const hasColon = !hasDash && colonIdx >= 2 && colonIdx <= 65;
+        if (hasDash || hasColon) {
+          const locName = (hasDash ? dashParts[0] : cleaned.slice(0, colonIdx))
+            .replace(/^\[|\]$/g, '')
+            .trim();
+          const detail = (hasDash ? dashParts.slice(1).join(' — ') : cleaned.slice(colonIdx + 1)).trim();
           addItem({
             code: slugCode('LOC', locName),
             name: locName,
@@ -1103,9 +1161,9 @@ export function parseHotProfile01Markdown(markdown: string): ParsedHotProfile01 
     }
 
     // Sub-headings inside Mục III:
-    // Case A: Group heading ("### 1. Dàn nữ chính đang đồng hành", "### 2. Nhân vật tuyến...") with top-level character bullets
-    // Case B: Legacy single-character heading ("### Julia — Mục sư") with field bullets directly inside
-    if (activeRomanSection === 3 && sec.level >= 3) {
+    // Case A: Group heading ("1. Dàn nữ chính đang đồng hành", "2. Nhân vật tuyến...") with top-level character bullets
+    // Case B: Legacy single-character heading ("Julia — Mục sư") with field bullets directly inside
+    if (activeRomanSection === 3 && sec.level > romanLevel) {
       const bulletBlocks = extractBulletCharacterBlocks(sec.body);
       if (bulletBlocks.length > 0) {
         for (const blk of bulletBlocks) {
@@ -1170,9 +1228,42 @@ export function parseHotProfile01Markdown(markdown: string): ParsedHotProfile01 
     });
   }
 
+  // Bind Mục I GUARD_* items to parsed character entity codes (deterministic alias match)
+  const charEntries = items.filter((it) => it.category === 'character');
+  const enrichedGuardrails = guardrails.map((g) => {
+    const lower = g.fact_summary.toLowerCase();
+    const unknownTo = new Set<string>(g.unknown_to ?? []);
+    const knownBy = new Set<string>(g.known_by ?? []);
+
+    for (const ch of charEntries) {
+      const names = [ch.name, ...(ch.aliases ?? [])]
+        .map((n) => n.trim().toLowerCase())
+        .filter((n) => n.length >= 2);
+      const matchedName = names.find((n) => lower.includes(n));
+      if (!matchedName) continue;
+
+      if (/(?:chưa biết|không biết|cấm lộ|chưa rõ|chưa từng)/i.test(lower)) {
+        unknownTo.add(ch.code);
+      } else if (/(?:đã biết|biết rõ|duy nhất)/i.test(lower)) {
+        knownBy.add(ch.code);
+      }
+    }
+
+    if (/mc\s+chưa\s+biết|mc\s+không\s+biết/i.test(lower)) {
+      const mcCode = rpgProfile?.entity_code || 'CHAR_RYAN';
+      unknownTo.add(mcCode);
+    }
+
+    return {
+      ...g,
+      ...(knownBy.size > 0 ? { known_by: Array.from(knownBy) } : {}),
+      ...(unknownTo.size > 0 ? { unknown_to: Array.from(unknownTo) } : {}),
+    };
+  });
+
   return {
     items,
-    guardrails,
+    guardrails: enrichedGuardrails,
     relationships,
     rpgProfile,
     noRepeatChecklist,

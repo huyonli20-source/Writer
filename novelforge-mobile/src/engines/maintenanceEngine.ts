@@ -74,6 +74,47 @@ function getRuleDoc(ruleDocs: RuleDocRecord[], key: RuleDocKey): string {
   return `[${doc.doc_key.toUpperCase()} · ${doc.title}]\n${doc.content_md.trim()}`;
 }
 
+function extractCompactToneHeader(toneMd: string): string {
+  const lines = toneMd.split(/\r?\n/);
+  const kept: string[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (/^(?:#{1,4}\s*)?(?:văn\s*mẫu|trích\s*đoạn|ví\s*dụ\s*chương|giọng\s*mới\s*chuẩn\s*nhất)/i.test(trimmed)) {
+      break;
+    }
+    if (trimmed) kept.push(trimmed);
+    if (kept.join('\n').length >= 700) break;
+  }
+  return kept.join('\n').trim();
+}
+
+function buildParagraphDiffHunks(aiText: string, humanText: string): string {
+  const splitParas = (s: string) =>
+    s
+      .split(/\n\s*\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+  const aParas = splitParas(aiText);
+  const hParas = splitParas(humanText);
+  const maxLen = Math.max(aParas.length, hParas.length);
+  const hunks: string[] = [];
+
+  for (let i = 0; i < maxLen; i += 1) {
+    const a = aParas[i] ?? '';
+    const h = hParas[i] ?? '';
+    if (a === h) continue;
+    if (a && !h) {
+      hunks.push(`[Đoạn ${i + 1} — TÁC GIẢ CẮT]\n- AI: ${a}`);
+    } else if (!a && h) {
+      hunks.push(`[Đoạn ${i + 1} — TÁC GIẢ THÊM]\n+ Tác giả: ${h}`);
+    } else {
+      hunks.push(`[Đoạn ${i + 1} — TÁC GIẢ SỬA]\n- AI: ${a}\n+ Tác giả: ${h}`);
+    }
+  }
+
+  return hunks.length > 0 ? hunks.join('\n\n') : '(Hai bản giống hệt nhau)';
+}
+
 export function compileMaintenancePrompt(input: MaintenanceInput): {
   layer1: string;
   layer2: string;
@@ -92,6 +133,7 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
 
   const skillText = getRuleDoc(ruleDocs, taskKey);
   const doc00a = getRuleDoc(ruleDocs, '00a');
+  const doc00b = getRuleDoc(ruleDocs, '00b');
   const doc00c = getRuleDoc(ruleDocs, '00c');
   const doc00d = getRuleDoc(ruleDocs, '00d');
   const layer1 = [doc00a, skillText].filter(Boolean).join('\n\n');
@@ -114,16 +156,14 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
       `=== BÁO CÁO HUMAN EDIT DIFF (${recentDiffs.length} chương gần nhất · Retention TB: ${avgRetention}%) ===`,
     );
     if (recentDiffs.length === 0) {
-      // Fallback: compare current chapters that have both ai_clean_draft and human_final_draft
       const fallbackChapters = chapters
         .filter((c) => c.ai_clean_draft.trim() && c.human_final_draft.trim())
         .sort((a, b) => b.chapter_num - a.chapter_num)
         .slice(0, 3);
       for (const ch of fallbackChapters) {
         l3.push(
-          `\n--- CHƯƠNG ${ch.chapter_num}: ${ch.title} ---`,
-          `[BẢN AI]\n${ch.ai_clean_draft.slice(0, 1800)}`,
-          `[BẢN TÁC GIẢ SỬA]\n${ch.human_final_draft.slice(0, 1800)}`,
+          `\n--- CHƯƠNG ${ch.chapter_num}: ${ch.title} (Diff từng đoạn toàn chương) ---`,
+          buildParagraphDiffHunks(ch.ai_clean_draft, ch.human_final_draft),
         );
       }
       if (fallbackChapters.length === 0) {
@@ -132,16 +172,34 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
     } else {
       for (const d of recentDiffs) {
         const ch = chapters.find((c) => c.chapter_num === d.chapter_num);
-        const aiSample = ch?.ai_clean_draft ? ch.ai_clean_draft.slice(0, 1600) : d.ai_text;
-        const humanSample = ch?.human_final_draft
-          ? ch.human_final_draft.slice(0, 1600)
-          : d.human_text;
+        const aiFull = ch?.ai_clean_draft?.trim() ? ch.ai_clean_draft : d.ai_text;
+        const humanFull = ch?.human_final_draft?.trim() ? ch.human_final_draft : d.human_text;
         l3.push(
-          `\n--- CHƯƠNG ${d.chapter_num} (Retention: ${d.retention_rate}%) ---`,
-          `[BẢN AI]\n${aiSample}`,
-          `[BẢN TÁC GIẢ SỬA]\n${humanSample}`,
+          `\n--- CHƯƠNG ${d.chapter_num} (Retention: ${d.retention_rate}% · Diff từng đoạn) ---`,
+          buildParagraphDiffHunks(aiFull, humanFull),
         );
       }
+    }
+    // Include active Skills + compact Tone rhythm headers for SKILL 07 root-cause tracing
+    const activeSkillKeys: RuleDocKey[] = [
+      'skill_outline',
+      'skill_draft',
+      'skill_logic',
+      'skill_style',
+    ];
+    for (const k of activeSkillKeys) {
+      const txt = getRuleDoc(ruleDocs, k);
+      if (txt) l3.push(`\n${txt.slice(0, 3000)}`);
+    }
+    const toneKeys: RuleDocKey[] = ['tone_1', 'tone_2', 'tone_3', 'tone_4'];
+    const toneSummaries = toneKeys
+      .map((tk) => {
+        const doc = ruleDocs.find((d) => d.doc_key === tk);
+        return doc ? `[${tk.toUpperCase()}] ${extractCompactToneHeader(doc.content_md)}` : '';
+      })
+      .filter(Boolean);
+    if (toneSummaries.length > 0) {
+      l3.push('\n=== TÓM TẮT NHỊP & GIỌNG TÔNG 1–4 ===', ...toneSummaries);
     }
     if (doc00c) l3.push(`\n${doc00c}`);
     if (doc00d) l3.push(`\n${doc00d}`);
@@ -157,6 +215,7 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
       ),
     );
     const coreKeys: RuleDocKey[] = [
+      '00b',
       '00c',
       '00d',
       'tone_1',
@@ -164,14 +223,18 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
       'tone_3',
       'tone_4',
       'skill_outline',
+      'skill_outline_audit',
       'skill_draft',
       'skill_logic',
       'skill_style',
       'skill_lockin',
+      'skill_evolve',
+      'skill_canon_maint',
+      'skill_story_bible',
     ];
     for (const key of coreKeys) {
       const txt = getRuleDoc(ruleDocs, key);
-      if (txt) l3.push(`\n${txt.slice(0, 3500)}`);
+      if (txt) l3.push(`\n${txt.slice(0, key === '00b' ? 5000 : 8000)}`);
     }
   } else if (taskKey === 'skill_canon_maint') {
     const doc00aRaw = ruleDocs.find((d) => d.doc_key === '00a');
@@ -185,6 +248,11 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
       0,
     );
     const oldChapterTags = hotCodex.filter((c) => /\(Ch\.\d+/i.test(c.current_state));
+    const recentChapters = [...chapters]
+      .filter((c) => c.summary_short.trim())
+      .sort((a, b) => b.chapter_num - a.chapter_num)
+      .slice(0, 5)
+      .reverse();
 
     l3.push(
       '=== CHỈ SỐ SỨC KHỎE BỘ 3 LÕI ===',
@@ -193,17 +261,37 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
       `- 01. Hồ Sơ Nóng (Codex active/dormant): ${hotCodex.length} mục (~${codexWords} từ) · Archived (02.): ${archivedCodex.length} mục`,
       `- Thẻ bị dính tag số chương cũ (Ch.xxx) ở Trạng thái hiện tại: ${oldChapterTags.length} (${oldChapterTags.map((c) => c.code).join(', ') || 'Không có'})`,
       `- Ma trận nhận thức: ${knowledgeMatrix.length} mục`,
-      '\n=== DANH SÁCH HỒ SƠ NÓNG (01.) ===',
-      ...hotCodex.map(
-        (c) =>
-          `- [${c.code} | ${c.category} | ${c.status}] ${c.name}: State="${c.current_state}" | Public="${c.public_layer.slice(0, 180)}"`,
+      '\n=== DANH SÁCH HỒ SƠ NÓNG (01. — ĐỦ 6 TRƯỜNG) ===',
+      ...hotCodex.map((c) =>
+        [
+          `- [${c.code} | ${c.category} | ${c.status}] ${c.name}`,
+          `  State: ${c.current_state}`,
+          ...(c.public_layer ? [`  Public: ${c.public_layer}`] : []),
+          ...(c.secret_layer ? [`  Secret: ${c.secret_layer}`] : []),
+          ...(c.voice_speech ? [`  Voice: ${c.voice_speech}`] : []),
+        ].join('\n'),
       ),
     );
+    if (recentChapters.length > 0) {
+      l3.push(
+        '\n=== TÓM TẮT CÁC CHƯƠNG GẦN NHẤT (02.) ===',
+        ...recentChapters.map((c) => `- Ch.${c.chapter_num} (${c.title}): ${c.summary_short}`),
+      );
+    }
     if (doc00bRaw?.content_md.trim()) {
-      l3.push(`\n=== TRÍCH ĐỀ MỤC 00b. ===\n${doc00bRaw.content_md.slice(0, 4000)}`);
+      l3.push(`\n=== TOÀN VĂN 00b. ===\n${doc00bRaw.content_md}`);
     }
   } else {
     // skill_story_bible
+    const recentChapters = [...chapters]
+      .filter((c) => c.summary_short.trim())
+      .sort((a, b) => b.chapter_num - a.chapter_num)
+      .slice(0, 5)
+      .reverse();
+    const hotCodexSummary = codexEntries
+      .filter((c) => c.status !== 'archived')
+      .map((c) => `- [${c.code} | ${c.category} | ${c.status}] ${c.name}: ${c.current_state || c.one_line_index}`);
+
     l3.push('=== ĐẠI CƯƠNG CHẶNG HIỆN HÀNH (03.) ===');
     if (activeArc) {
       l3.push(
@@ -220,7 +308,18 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
           `- [${k.secret_code}] ${k.fact_summary} | Đã biết: ${k.known_by.map((x) => `${x.entity_code}(Ch.${x.since_chapter})`).join(', ') || '—'} | Chưa biết: ${k.unknown_to.join(', ') || '—'}`,
       ),
     );
-    if (doc00c) l3.push(`\n${doc00c.slice(0, 2500)}`);
+    if (hotCodexSummary.length > 0) {
+      l3.push(`\n=== TÓM TẮT HỒ SƠ NÓNG (01.) ===`, ...hotCodexSummary);
+    }
+    if (recentChapters.length > 0) {
+      l3.push(
+        '\n=== TÓM TẮT CHƯƠNG GẦN NHẤT (02.) ===',
+        ...recentChapters.map((c) => `- Ch.${c.chapter_num}: ${c.summary_short}`),
+      );
+    }
+    if (doc00b) l3.push(`\n${doc00b.slice(0, 6000)}`);
+    if (doc00c) l3.push(`\n${doc00c.slice(0, 3500)}`);
+    if (doc00d) l3.push(`\n${doc00d.slice(0, 3500)}`);
   }
 
   return {
@@ -274,11 +373,11 @@ export async function runMaintenanceSkill(
     provider: slot.provider,
     model: slot.model,
     thinkingLevel: slot.thinkingLevel,
-    executionMode: 'client',
+    executionMode: input.settings.executionMode,
     layer1FrozenPrefix: compiled.layer1,
     layer2RoleTone: compiled.layer2,
     layer3DynamicPayload: compiled.layer3,
-    stepKey: 'step7_lockin',
+    stepKey: `maintenance_${input.taskKey}`,
     signal,
   });
 }

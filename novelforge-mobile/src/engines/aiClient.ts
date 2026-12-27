@@ -15,7 +15,8 @@ export interface AICallParams {
   cacheTtlMinutes?: number;
   runId?: string;
   stepNumber?: number;
-  stepKey: PipelineStepKey;
+  stepKey: PipelineStepKey | string;
+  pipelineSecret?: string;
   signal?: AbortSignal;
 }
 
@@ -34,7 +35,9 @@ export function estimateStepCostUsd(params: {
   const uncachedInput = Math.max(0, params.inputTokens - params.cachedTokens);
   const rates =
     params.provider === 'deepseek'
-      ? { input: 0.27, cached: 0.07, output: 1.1 }
+      ? params.model === 'deepseek-reasoner'
+        ? { input: 0.55, cached: 0.14, output: 2.19 }
+        : { input: 0.27, cached: 0.07, output: 1.1 }
       : params.model === 'gemini-3.5-flash-lite'
         ? { input: 0.075, cached: 0.018, output: 0.3 }
         : { input: 0.15, cached: 0.0375, output: 0.6 };
@@ -55,7 +58,119 @@ export function formatVnd(usd: number): string {
 }
 
 const APP_PIN_STORAGE_KEY = 'novelforge_app_pin_v1';
+const GEMINI_CACHE_HANDLES_KEY = 'novelforge_gemini_cache_handles_v1';
+const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504]);
+const MAX_FETCH_RETRIES = 2;
 export const PIN_REQUIRED_EVENT = 'novelforge:pin-required';
+
+const memoryGeminiCacheHandles = new Map<string, string>();
+
+function getStoredCacheHandle(key?: string): string | undefined {
+  if (!key) return undefined;
+  const mem = memoryGeminiCacheHandles.get(key);
+  if (mem) return mem;
+  try {
+    const raw = globalThis.sessionStorage?.getItem(GEMINI_CACHE_HANDLES_KEY);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw) as Record<string, string>;
+    if (map && typeof map[key] === 'string') {
+      memoryGeminiCacheHandles.set(key, map[key]);
+      return map[key];
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return undefined;
+}
+
+function setStoredCacheHandle(key: string, cacheName: string | null): void {
+  if (!key) return;
+  if (!cacheName) {
+    memoryGeminiCacheHandles.delete(key);
+  } else {
+    memoryGeminiCacheHandles.set(key, cacheName);
+  }
+  try {
+    const obj: Record<string, string> = {};
+    for (const [k, v] of memoryGeminiCacheHandles.entries()) {
+      obj[k] = v;
+    }
+    globalThis.sessionStorage?.setItem(GEMINI_CACHE_HANDLES_KEY, JSON.stringify(obj));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchWithRetryAndTimeout(
+  url: string,
+  init: RequestInit,
+  opts: { timeoutMs: number; userSignal?: AbortSignal },
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= MAX_FETCH_RETRIES; attempt += 1) {
+    const controller = new AbortController();
+    let timedOut = false;
+    const onUserAbort = () => controller.abort(opts.userSignal?.reason);
+    if (opts.userSignal?.aborted) {
+      throw opts.userSignal.reason ?? new DOMException('Aborted', 'AbortError');
+    }
+    opts.userSignal?.addEventListener('abort', onUserAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, opts.timeoutMs);
+
+    try {
+      const response = await fetch(url, { ...init, signal: controller.signal });
+      clearTimeout(timer);
+      opts.userSignal?.removeEventListener('abort', onUserAbort);
+
+      if (RETRYABLE_HTTP_STATUS.has(response.status) && attempt < MAX_FETCH_RETRIES) {
+        const baseDelay = attempt === 0 ? 1500 : 4000;
+        const jitter = Math.floor(Math.random() * 400);
+        await sleepWithAbort(baseDelay + jitter, opts.userSignal);
+        continue;
+      }
+      return response;
+    } catch (err) {
+      clearTimeout(timer);
+      opts.userSignal?.removeEventListener('abort', onUserAbort);
+      if (opts.userSignal?.aborted) {
+        throw err;
+      }
+      lastErr = timedOut
+        ? new Error(`Yêu cầu AI quá thời gian chờ (${Math.round(opts.timeoutMs / 1000)}s).`)
+        : err;
+      const isRetryableNetwork = timedOut || err instanceof TypeError;
+      if (isRetryableNetwork && attempt < MAX_FETCH_RETRIES) {
+        const baseDelay = attempt === 0 ? 1500 : 4000;
+        const jitter = Math.floor(Math.random() * 400);
+        await sleepWithAbort(baseDelay + jitter, opts.userSignal);
+        continue;
+      }
+      throw lastErr;
+    }
+  }
+  throw lastErr ?? new Error('AI request failed after retries.');
+}
 
 export interface ProxyHealthStatus {
   gemini: boolean;
@@ -111,11 +226,19 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
       ? '/api/pipeline-worker'
       : '/api/ai-proxy';
 
-  // Strict ordering: Layer 1 frozen at top (systemInstruction), Layer 2 + Layer 3 ordered in user prompt
   const orderedUserPrompt = [params.layer2RoleTone, params.layer3DynamicPayload]
     .filter(Boolean)
     .join('\n\n');
 
+  const cacheKeyComposite =
+    params.prefixCacheKey && params.provider === 'gemini'
+      ? `${params.model}::${params.prefixCacheKey}`
+      : undefined;
+  const cachedContentName = params.explicitCacheEnabled
+    ? getStoredCacheHandle(cacheKeyComposite)
+    : undefined;
+
+  // Send strictly the 3-layer fields (eliminating duplicate systemInstruction/prompt upload payload on mobile)
   const payload = {
     ...(endpoint === '/api/pipeline-worker'
       ? { runId: params.runId, stepNumber: params.stepNumber }
@@ -130,9 +253,7 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
     prefixCacheKey: params.prefixCacheKey,
     explicitCacheEnabled: params.explicitCacheEnabled,
     cacheTtlMinutes: params.cacheTtlMinutes,
-    // Backwards-compatible fields
-    systemInstruction: params.layer1FrozenPrefix,
-    prompt: orderedUserPrompt,
+    ...(cachedContentName ? { cachedContentName } : {}),
   };
 
   const storedPin = getStoredAppPin();
@@ -140,13 +261,25 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
   if (storedPin) {
     headers['X-App-Pin'] = storedPin;
   }
+  if (endpoint === '/api/pipeline-worker' && params.pipelineSecret?.trim()) {
+    headers['X-Pipeline-Secret'] = params.pipelineSecret.trim();
+  }
 
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-    signal: params.signal,
-  });
+  const isHeavyReasoning =
+    params.model === 'deepseek-reasoner' ||
+    params.thinkingLevel === 'high' ||
+    params.thinkingLevel === 'on';
+  const timeoutMs = isHeavyReasoning ? 240_000 : 120_000;
+
+  const response = await fetchWithRetryAndTimeout(
+    endpoint,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    },
+    { timeoutMs, userSignal: params.signal },
+  );
 
   let data: {
     text?: string;
@@ -159,6 +292,7 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
       outputTokens?: number;
       cachedTokens?: number;
       cacheMode?: CacheHitMode;
+      cacheName?: string;
       latencyMs?: number;
       estimatedCostUsd?: number;
     };
@@ -183,6 +317,14 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
     throw new Error(data.error || `AI proxy request failed with HTTP ${response.status}.`);
   }
 
+  if (cacheKeyComposite) {
+    if (data.telemetry?.cacheName) {
+      setStoredCacheHandle(cacheKeyComposite, data.telemetry.cacheName);
+    } else if (cachedContentName && data.telemetry?.cacheMode !== 'explicit') {
+      setStoredCacheHandle(cacheKeyComposite, null);
+    }
+  }
+
   const durationMs =
     data.telemetry?.latencyMs && data.telemetry.latencyMs > 0
       ? Math.round(data.telemetry.latencyMs)
@@ -197,7 +339,7 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
     inputTokens > 0 ? Math.min(100, Math.round((cachedTokens / inputTokens) * 100)) : 0;
 
   const log: PipelineStepLog = {
-    step: params.stepKey,
+    step: params.stepKey as PipelineStepKey,
     provider: data.telemetry?.provider ?? params.provider,
     model: data.telemetry?.model ?? params.model,
     thinking: data.telemetry?.thinkingLevel ?? params.thinkingLevel,

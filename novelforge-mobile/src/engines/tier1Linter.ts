@@ -117,14 +117,64 @@ function extractRawLiteralFromPattern(pattern: string): string {
 }
 
 // Section 5.3 Step 5 Tier-1 AI Cliché Frequency Counter (> 2 occurrences per scene)
-const SCENE_CLICHE_TERMS = ['lập tức', 'vội', 'khẽ', 'phắt', 'khựng', 'nhịp thở'] as const;
-const SCENE_CLICHE_REGEXES = SCENE_CLICHE_TERMS.map((term) => {
-  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return {
-    term,
-    regex: new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu'),
+const DEFAULT_SCENE_CLICHE_TERMS = [
+  'lập tức',
+  'vội',
+  'khẽ',
+  'phắt',
+  'khựng',
+  'nhịp thở',
+  'nguyên vẹn',
+  'đạp đất',
+  'thở hắt ra',
+  'sải bước',
+  'rảo bước',
+  'tuyệt nhiên',
+  'ngoan ngoãn',
+] as const;
+
+const GOC_GON_RX = /(?<![\p{L}\p{N}])(?:quát|nói|đứng|hút|gật|đáp|cắt)\s+gọn(?![\p{L}\p{N}])/giu;
+
+const LILITH_ANCIENT_UNIT_RX = /\[[^\]]*(?:canh\s+giờ|khắc|thước|dặm)[^\]]*\]/giu;
+const SKILL_CAP5_PROGRESS_RX = /cấp\s*5\s*\(\s*\d+\s*\/\s*100\s*\)/giu;
+const SKILL_INVALID_TIER_RX = /(?:kỹ\s*năng|thuật|chú|trận|kiếm|cung|quyền|đao|bộ|pháp)[^.!?\n]{0,36}cấp\s*[6-9]\b/giu;
+const SFX_LINE_OR_TOKEN_RX = /(?:["“”]|^|\s)(?:RẦM|OÀNG|KENG|PHẬP|XOẸT|BÙM|VỤT|RẮC|CRACK|BOOM|ĐOÀNG|XOẠT)(?:[!…,.?\s"“”]|$)/g;
+
+interface FrequencyTermEntry {
+  term: string;
+  regex: RegExp;
+}
+
+function buildFrequencyRegexes(ruleDocs: RuleDocRecord[]): FrequencyTermEntry[] {
+  const seen = new Set<string>();
+  const entries: FrequencyTermEntry[] = [];
+
+  const addTerm = (term: string) => {
+    const clean = term.trim().toLowerCase();
+    if (!clean || clean.length < 2 || seen.has(clean)) return;
+    seen.add(clean);
+    const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    entries.push({
+      term: clean,
+      regex: new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu'),
+    });
   };
-});
+
+  for (const t of DEFAULT_SCENE_CLICHE_TERMS) addTerm(t);
+
+  const rules00d = getStructuredRules(ruleDocs, '00d');
+  for (const r of rules00d) {
+    if (r.kind === 'frequency_cliche' && r.pattern) {
+      const lit = extractRawLiteralFromPattern(r.pattern);
+      if (lit && lit.length >= 2 && lit.length <= 32) {
+        addTerm(lit);
+      }
+    }
+  }
+
+  entries.push({ term: 'gốc gọn', regex: new RegExp(GOC_GON_RX.source, 'giu') });
+  return entries;
+}
 
 interface CompiledLintRule {
   rule: StructuredRuleItem;
@@ -158,6 +208,9 @@ function getCompiledLintRules(ruleDocs: RuleDocRecord[]): CompiledLintRule[] {
   const compiled: CompiledLintRule[] = [];
   for (const rule of blacklistRules) {
     if (!rule.pattern) continue;
+    // Skip single-hit linting for frequency_cliche rules (handled by per-scene >2 & adjacent checks)
+    if (rule.kind === 'frequency_cliche') continue;
+
     let regex: RegExp;
     try {
       const baseFlags = rule.flags || 'giu';
@@ -197,38 +250,216 @@ function getCompiledLintRules(ruleDocs: RuleDocRecord[]): CompiledLintRule[] {
   return compiled;
 }
 
-function scanPerSceneCliches(text: string): SceneClicheAlert[] {
-  if (!text.trim()) return [];
-  // Split scenes by horizontal rules / scene dividers (*** or ---) or treat entire draft as Scene 1
+function splitScenes(text: string): string[] {
   const scenes = text
     .split(/\n\s*(?:\*{3,}|-{3,}|—{3,})\s*\n/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const blocks = scenes.length > 0 ? scenes : [text];
+  return scenes.length > 0 ? scenes : [text];
+}
 
-  const alerts: SceneClicheAlert[] = [];
+function scanPerSceneCliches(
+  text: string,
+  freqEntries: FrequencyTermEntry[],
+): {
+  sceneClicheAlerts: SceneClicheAlert[];
+  adjacentRepeatAlerts: Array<{ sceneNo: number; term: string; sentenceSnippet: string }>;
+} {
+  if (!text.trim()) return { sceneClicheAlerts: [], adjacentRepeatAlerts: [] };
+  const blocks = splitScenes(text);
+
+  const sceneClicheAlerts: SceneClicheAlert[] = [];
+  const adjacentRepeatAlerts: Array<{ sceneNo: number; term: string; sentenceSnippet: string }> = [];
+
   blocks.forEach((sceneText, idx) => {
-    for (const { term, regex } of SCENE_CLICHE_REGEXES) {
+    const sentences = sceneText
+      .split(/(?<=[.!?…])\s+|\n+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+
+    for (const { term, regex } of freqEntries) {
       regex.lastIndex = 0;
       const hits = sceneText.match(regex);
       const count = hits ? hits.length : 0;
       if (count > 2) {
-        alerts.push({
+        sceneClicheAlerts.push({
           sceneNo: idx + 1,
           term,
           count,
           limit: 2,
         });
       }
+
+      // Check adjacent-sentence repeats (lặp sát 2 câu liền)
+      if (count >= 2 && sentences.length >= 2) {
+        for (let sIdx = 0; sIdx < sentences.length - 1; sIdx += 1) {
+          regex.lastIndex = 0;
+          const inCurr = regex.test(sentences[sIdx]);
+          regex.lastIndex = 0;
+          const inNext = regex.test(sentences[sIdx + 1]);
+          if (inCurr && inNext) {
+            adjacentRepeatAlerts.push({
+              sceneNo: idx + 1,
+              term,
+              sentenceSnippet: `${sentences[sIdx]} ${sentences[sIdx + 1]}`.slice(0, 120),
+            });
+            break;
+          }
+        }
+      }
     }
   });
-  return alerts;
+
+  return { sceneClicheAlerts, adjacentRepeatAlerts };
 }
 
-export function runTier1Lint(text: string, ruleDocs: RuleDocRecord[]): Tier1LintReport {
-  const compiledRules = getCompiledLintRules(ruleDocs);
+function collectDeterministicFormatMatches(text: string, toneKey?: string): LintMatch[] {
+  const out: LintMatch[] = [];
 
-  const rawMatches: LintMatch[] = [];
+  // 1. Backticks inside prose (00d Sec 7)
+  let btIdx = text.indexOf('`');
+  while (btIdx !== -1) {
+    out.push({
+      id: `fmt_backtick_${btIdx}`,
+      ruleId: 'fmt_backtick',
+      ruleCode: '00d.FMT.BT',
+      label: 'Ký tự backtick trong văn bản',
+      matchedText: '`',
+      start: btIdx,
+      end: btIdx + 1,
+      severity: 'error',
+      note: 'Cấm dấu ` trong bản thảo truyện (00d.).',
+      suggestions: [],
+    });
+    btIdx = text.indexOf('`', btIdx + 1);
+  }
+
+  // 2. Ancient units inside Lilith [...] brackets (00a Sec 4 / 00d Sec 7)
+  LILITH_ANCIENT_UNIT_RX.lastIndex = 0;
+  let lm: RegExpExecArray | null;
+  while ((lm = LILITH_ANCIENT_UNIT_RX.exec(text)) !== null) {
+    out.push({
+      id: `fmt_lilith_unit_${lm.index}`,
+      ruleId: 'fmt_lilith_unit',
+      ruleCode: '00a.LILITH.UNIT',
+      label: 'Đơn vị cổ trong khung Lilith',
+      matchedText: lm[0],
+      start: lm.index,
+      end: lm.index + lm[0].length,
+      severity: 'error',
+      note: 'Trong khung [...] của Lilith bắt buộc dùng đơn vị hiện đại (giây/phút/giờ/mét), cấm canh giờ/khắc/thước/dặm.',
+      suggestions: [],
+    });
+  }
+
+  // 3. Invalid skill level format: cấp 5 (xx/100) or skill cấp 6+
+  SKILL_CAP5_PROGRESS_RX.lastIndex = 0;
+  let sm: RegExpExecArray | null;
+  while ((sm = SKILL_CAP5_PROGRESS_RX.exec(text)) !== null) {
+    out.push({
+      id: `fmt_cap5_${sm.index}`,
+      ruleId: 'fmt_cap5',
+      ruleCode: '00a.SKILL.MAX',
+      label: 'Sai định dạng kỹ năng cấp 5',
+      matchedText: sm[0],
+      start: sm.index,
+      end: sm.index + sm[0].length,
+      severity: 'error',
+      note: 'Kỹ năng cấp 5 ghi [max], không ghi (xx/100).',
+      suggestions: ['cấp 5 [max]'],
+    });
+  }
+
+  SKILL_INVALID_TIER_RX.lastIndex = 0;
+  let skm: RegExpExecArray | null;
+  while ((skm = SKILL_INVALID_TIER_RX.exec(text)) !== null) {
+    out.push({
+      id: `fmt_cap6_${skm.index}`,
+      ruleId: 'fmt_cap6',
+      ruleCode: '00a.SKILL.TIER',
+      label: 'Vượt trần cấp kỹ năng',
+      matchedText: skm[0],
+      start: skm.index,
+      end: skm.index + skm[0].length,
+      severity: 'error',
+      note: 'Kỹ năng chuẩn trần cấp 5 [max], không dùng cấp 6+.',
+      suggestions: [],
+    });
+  }
+
+  return out;
+}
+
+function collectStructuralToneAlerts(text: string, toneKey?: string): LintMatch[] {
+  const out: LintMatch[] = [];
+
+  if (toneKey === 'tone_2' || toneKey === 'tone_3') {
+    const paragraphs = text.split(/\n\s*\n+/);
+    let offset = 0;
+    for (const para of paragraphs) {
+      const trimmed = para.trim();
+      const pos = text.indexOf(para, offset);
+      offset = pos >= 0 ? pos + para.length : offset;
+      if (trimmed && !/^\[/.test(trimmed) && !/^(\*{3,}|-{3,}|—{3,})$/.test(trimmed)) {
+        const sentenceCount = trimmed
+          .split(/[.!?…]+/)
+          .map((s) => s.trim())
+          .filter((s) => s.length >= 6).length;
+        if (sentenceCount >= 4) {
+          out.push({
+            id: `tone_wall_${pos}`,
+            ruleId: 'tone_wall_of_text',
+            ruleCode: `TONE.${toneKey.toUpperCase()}.PARA`,
+            label: `Đoạn dài ≥4 câu (${toneKey})`,
+            matchedText: trimmed.slice(0, 48),
+            start: Math.max(0, pos),
+            end: Math.max(0, pos) + Math.min(48, para.length),
+            severity: 'style',
+            note: `Tông ${toneKey === 'tone_2' ? '2 (Chế tạo/Suy luận)' : '3 (Chiến đấu)'} nên ngắt đoạn ngắn ≤3 câu để giữ nhịp.`,
+            suggestions: [],
+          });
+        }
+      }
+    }
+  }
+
+  if (toneKey === 'tone_3') {
+    const scenes = splitScenes(text);
+    let searchFrom = 0;
+    scenes.forEach((scene, sIdx) => {
+      const scenePos = Math.max(0, text.indexOf(scene, searchFrom));
+      searchFrom = scenePos + scene.length;
+      SFX_LINE_OR_TOKEN_RX.lastIndex = 0;
+      const hits = scene.match(SFX_LINE_OR_TOKEN_RX) ?? [];
+      if (hits.length > 4) {
+        out.push({
+          id: `tone_sfx_s${sIdx + 1}_${scenePos}`,
+          ruleId: 'tone_sfx_cap',
+          ruleCode: 'TONE.3.SFX',
+          label: `Lạm dụng từ tượng thanh (${hits.length}/4)`,
+          matchedText: hits[4].trim() || scene.slice(0, 24),
+          start: scenePos,
+          end: scenePos + Math.min(24, scene.length),
+          severity: 'style',
+          note: `Cảnh ${sIdx + 1} có ${hits.length} tiếng SFX in hoa (Tông 3 khuyến nghị ≤4/cảnh).`,
+          suggestions: [],
+        });
+      }
+    });
+  }
+
+  return out;
+}
+
+export function runTier1Lint(
+  text: string,
+  ruleDocs: RuleDocRecord[],
+  toneKey?: string,
+): Tier1LintReport {
+  const compiledRules = getCompiledLintRules(ruleDocs);
+  const freqEntries = buildFrequencyRegexes(ruleDocs);
+
+  const rawMatches: LintMatch[] = [...collectDeterministicFormatMatches(text)];
   const clicheMap = new Map<string, ClicheCount>();
 
   for (const { rule, regex, mergedSuggestions, replacementCode } of compiledRules) {
@@ -239,6 +470,17 @@ export function runTier1Lint(text: string, ruleDocs: RuleDocRecord[]): Tier1Lint
       if (match[0].length === 0) {
         regex.lastIndex += 1;
         continue;
+      }
+      // Whitelist narrator "hắn" (3rd-person MC narration) — only flag inside dialogue quotes
+      if (match[0].trim().toLowerCase() === 'hắn') {
+        const before = text.slice(Math.max(0, match.index - 220), match.index);
+        const lastOpenCurly = before.lastIndexOf('“');
+        const lastCloseCurly = before.lastIndexOf('”');
+        const straightQuotes = (before.match(/"/g) ?? []).length;
+        const inDialogue = lastOpenCurly > lastCloseCurly || straightQuotes % 2 === 1;
+        if (!inDialogue) {
+          continue;
+        }
       }
       hitCount += 1;
       rawMatches.push({
@@ -282,19 +524,24 @@ export function runTier1Lint(text: string, ruleDocs: RuleDocRecord[]): Tier1Lint
     }
   }
 
+  const allMatches = [...nonOverlapping, ...collectStructuralToneAlerts(text, toneKey)];
+
   let errorCount = 0;
   let warningCount = 0;
   let styleCount = 0;
-  for (const m of nonOverlapping) {
+  for (const m of allMatches) {
     if (m.severity === 'error') errorCount += 1;
     else if (m.severity === 'warning') warningCount += 1;
     else styleCount += 1;
   }
 
+  const { sceneClicheAlerts, adjacentRepeatAlerts } = scanPerSceneCliches(text, freqEntries);
+
   return {
-    matches: nonOverlapping,
+    matches: allMatches,
     clicheCounts: Array.from(clicheMap.values()).sort((a, b) => b.count - a.count),
-    sceneClicheAlerts: scanPerSceneCliches(text),
+    sceneClicheAlerts,
+    adjacentRepeatAlerts,
     errorCount,
     warningCount,
     styleCount,

@@ -308,9 +308,11 @@ export function buildSoftFixCards(
   styleCards: StyleErrorCard[] = [],
 ): InteractiveSoftFixCard[] {
   const cards: InteractiveSoftFixCard[] = [];
+  const safeLogic = Array.isArray(logicCards) ? logicCards : [];
+  const safeStyle = Array.isArray(styleCards) ? styleCards : [];
 
-  for (const lc of logicCards) {
-    if (lc.severity === 'C1') continue; // Auto-applied as Hard Fix
+  for (const lc of safeLogic) {
+    if (!lc || lc.severity === 'C1') continue; // Auto-applied as Hard Fix
     cards.push({
       id: `sf_logic_${lc.id}`,
       source: 'logic_c2_c3',
@@ -323,7 +325,8 @@ export function buildSoftFixCards(
     });
   }
 
-  for (const sc of styleCards) {
+  for (const sc of safeStyle) {
+    if (!sc) continue;
     cards.push({
       id: `sf_style_${sc.id}`,
       source: 'style_t2_gon',

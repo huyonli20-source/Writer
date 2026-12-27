@@ -60,7 +60,7 @@ export const TopMicroBar: React.FC<TopMicroBarProps> = ({
 
   useEffect(() => {
     if (!appearanceOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setAppearanceOpen(false);
       }
@@ -68,10 +68,10 @@ export const TopMicroBar: React.FC<TopMicroBarProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setAppearanceOpen(false);
     };
-    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [appearanceOpen]);

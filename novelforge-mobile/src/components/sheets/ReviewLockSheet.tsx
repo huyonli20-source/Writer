@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -124,18 +124,67 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
     tokens: number;
   } | null>(null);
 
+  const [debouncedRuleDraft, setDebouncedRuleDraft] = useState(ruleDraft);
+  const [summaryDraft, setSummaryDraft] = useState(chapter.summary_short);
+  const [noRepeatDraft, setNoRepeatDraft] = useState(chapter.no_repeat_checklist);
+  const metaSaveTimerRef = useRef<number | null>(null);
+  const pendingMetaPatchRef = useRef<Partial<Pick<ChapterRecord, 'summary_short' | 'no_repeat_checklist'>> | null>(null);
+
   useEffect(() => {
     const target = ruleDocs.find((d) => d.doc_key === selectedRuleKey);
-    setRuleDraft(target?.content_md ?? '');
+    const nextContent = target?.content_md ?? '';
+    setRuleDraft(nextContent);
+    setDebouncedRuleDraft(nextContent);
   }, [selectedRuleKey, ruleDocs]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedRuleDraft(ruleDraft), 300);
+    return () => window.clearTimeout(timer);
+  }, [ruleDraft]);
+
+  useEffect(() => {
+    setSummaryDraft(chapter.summary_short);
+  }, [chapter.id, chapter.summary_short]);
+
+  useEffect(() => {
+    setNoRepeatDraft(chapter.no_repeat_checklist);
+  }, [chapter.id, chapter.no_repeat_checklist]);
+
+  const flushPendingMetaSave = () => {
+    if (metaSaveTimerRef.current) {
+      window.clearTimeout(metaSaveTimerRef.current);
+      metaSaveTimerRef.current = null;
+    }
+    if (pendingMetaPatchRef.current) {
+      const patch = pendingMetaPatchRef.current;
+      pendingMetaPatchRef.current = null;
+      onUpdateChapterMeta(patch);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      flushPendingMetaSave();
+    };
+  }, []);
+
+  const scheduleMetaSave = (patch: Partial<Pick<ChapterRecord, 'summary_short' | 'no_repeat_checklist'>>) => {
+    pendingMetaPatchRef.current = { ...(pendingMetaPatchRef.current ?? {}), ...patch };
+    if (metaSaveTimerRef.current) {
+      window.clearTimeout(metaSaveTimerRef.current);
+    }
+    metaSaveTimerRef.current = window.setTimeout(() => {
+      flushPendingMetaSave();
+    }, 350);
+  };
+
   const deadlockReport = useMemo(() => {
-    const compiled = compileStructuredRulesForDoc(selectedRuleKey, ruleDraft);
+    const compiled = compileStructuredRulesForDoc(selectedRuleKey, debouncedRuleDraft);
     const hasExisting = ruleDocs.some((d) => d.doc_key === selectedRuleKey);
     const simulated = hasExisting
       ? ruleDocs.map((d) =>
           d.doc_key === selectedRuleKey
-            ? { ...d, content_md: ruleDraft, structured_json: compiled ?? d.structured_json }
+            ? { ...d, content_md: debouncedRuleDraft, structured_json: compiled ?? d.structured_json }
             : d,
         )
       : [
@@ -145,13 +194,13 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             project_id: chapter.project_id,
             doc_key: selectedRuleKey,
             title: selectedRuleKey.toUpperCase(),
-            content_md: ruleDraft,
+            content_md: debouncedRuleDraft,
             structured_json: compiled,
             updated_at: '',
           },
         ];
     return runDeadlockTest(simulated);
-  }, [ruleDocs, selectedRuleKey, ruleDraft, chapter.project_id]);
+  }, [ruleDocs, selectedRuleKey, debouncedRuleDraft, chapter.project_id]);
 
   const liveBridge = useMemo(
     () => computeBridgeExcerpt(chapter.human_final_draft || ''),
@@ -552,8 +601,13 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               </span>
               <textarea
                 rows={3}
-                value={chapter.summary_short}
-                onChange={(e) => onUpdateChapterMeta({ summary_short: e.target.value })}
+                value={summaryDraft}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSummaryDraft(val);
+                  scheduleMetaSave({ summary_short: val });
+                }}
+                onBlur={flushPendingMetaSave}
                 className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#262B38] dark:bg-[#0F1218] oled:bg-black p-3 text-xs text-[#231B12] dark:text-[#F3F0E8] focus:outline-none focus:border-[#C89B54]"
               />
             </label>
@@ -563,8 +617,13 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               </span>
               <textarea
                 rows={2}
-                value={chapter.no_repeat_checklist}
-                onChange={(e) => onUpdateChapterMeta({ no_repeat_checklist: e.target.value })}
+                value={noRepeatDraft}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNoRepeatDraft(val);
+                  scheduleMetaSave({ no_repeat_checklist: val });
+                }}
+                onBlur={flushPendingMetaSave}
                 className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#262B38] dark:bg-[#0F1218] oled:bg-black p-3 text-xs text-[#231B12] dark:text-[#F3F0E8] focus:outline-none focus:border-[#C89B54]"
               />
             </label>

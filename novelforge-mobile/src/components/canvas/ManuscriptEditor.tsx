@@ -314,10 +314,13 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     });
   };
 
+  const ttsCancelledRef = useRef(false);
+
   const handleToggleTts = () => {
     flushPendingDraft();
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     if (ttsSpeaking) {
+      ttsCancelledRef.current = true;
       window.speechSynthesis.cancel();
       setTtsSpeaking(false);
       return;
@@ -325,17 +328,71 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     const cleanText = manuscriptText.trim();
     if (!cleanText) return;
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(cleanText);
-    utter.lang = 'vi-VN';
-    utter.rate = ttsRate;
+    ttsCancelledRef.current = false;
+
+    // Split into <= 220-char chunks at paragraph/sentence boundaries so Chrome/Android never truncates at ~15s
+    const chunks: string[] = [];
+    for (const para of cleanText.split(/\n+/)) {
+      const p = para.trim();
+      if (!p) continue;
+      if (p.length <= 220) {
+        chunks.push(p);
+      } else {
+        const sentences = p.split(/(?<=[.!?…])\s+/);
+        let buf = '';
+        for (const s of sentences) {
+          if (!buf) {
+            buf = s;
+          } else if (buf.length + 1 + s.length <= 220) {
+            buf = `${buf} ${s}`;
+          } else {
+            chunks.push(buf);
+            buf = s;
+          }
+        }
+        if (buf) chunks.push(buf);
+      }
+    }
+    if (chunks.length === 0) return;
+
     const voices = window.speechSynthesis.getVoices();
     const viVoice = voices.find((v) => v.lang.toLowerCase().startsWith('vi'));
-    if (viVoice) utter.voice = viVoice;
-    utter.onend = () => setTtsSpeaking(false);
-    utter.onerror = () => setTtsSpeaking(false);
+    let idx = 0;
+
+    const speakNext = () => {
+      if (ttsCancelledRef.current || idx >= chunks.length) {
+        setTtsSpeaking(false);
+        return;
+      }
+      const utter = new SpeechSynthesisUtterance(chunks[idx]);
+      idx += 1;
+      utter.lang = 'vi-VN';
+      utter.rate = ttsRate;
+      if (viVoice) utter.voice = viVoice;
+      utter.onend = () => {
+        if (!ttsCancelledRef.current) speakNext();
+      };
+      utter.onerror = () => setTtsSpeaking(false);
+      window.speechSynthesis.speak(utter);
+    };
+
     setTtsSpeaking(true);
-    window.speechSynthesis.speak(utter);
+    speakNext();
   };
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const scrollParent = el.closest('.overflow-y-auto') as HTMLElement | null;
+    const prevScrollTop = scrollParent?.scrollTop ?? window.scrollY;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(el.scrollHeight, Math.round(window.innerHeight * 0.72))}px`;
+    if (scrollParent) {
+      scrollParent.scrollTop = prevScrollTop;
+    } else {
+      window.scrollTo({ top: prevScrollTop });
+    }
+  }, [manuscriptText, canvasMode, readerFontSize]);
 
   const handleCopyPublish = async () => {
     flushPendingDraft();
@@ -543,10 +600,9 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   setIsTextareaFocused(false);
                   flushPendingDraft();
                 }}
-                rows={24}
                 aria-label="Khung viết bản thảo chương"
                 placeholder="Viết trực tiếp trên khung viết hoặc chạm mục Trợ lý ở thanh dưới để chạy quy trình 7 bước..."
-                className={`w-full min-h-[72vh] bg-transparent border-0 p-0 text-[#2A2117] dark:text-[#EAE6DD] oled:text-[#F0EEE9] placeholder:text-[#96836B] dark:placeholder:text-[#5C6370] focus:outline-none resize-none ${proseTypographyClass}`}
+                className={`w-full min-h-[72vh] overflow-hidden bg-transparent border-0 p-0 text-[#2A2117] dark:text-[#EAE6DD] oled:text-[#F0EEE9] placeholder:text-[#96836B] dark:placeholder:text-[#5C6370] focus:outline-none resize-none ${proseTypographyClass}`}
               />
             </div>
           ) : (

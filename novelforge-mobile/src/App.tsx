@@ -379,15 +379,72 @@ export default function App() {
     );
   }, [pipelineRuns, activeChapter]);
 
-  const lintReport = useMemo(
-    () => runTier1Lint(activeChapter?.human_final_draft || '', ruleDocs),
-    [activeChapter?.human_final_draft, ruleDocs],
+  const activeToneKey = activeChapter?.outline_json?.tone;
+  const [debouncedLintText, setDebouncedLintText] = useState(
+    activeChapter?.human_final_draft || '',
   );
+  useEffect(() => {
+    const text = activeChapter?.human_final_draft || '';
+    const timer = window.setTimeout(() => setDebouncedLintText(text), 350);
+    return () => window.clearTimeout(timer);
+  }, [activeChapter?.id, activeChapter?.human_final_draft]);
+
+  const lintReport = useMemo(
+    () => runTier1Lint(debouncedLintText, ruleDocs, activeToneKey),
+    [debouncedLintText, ruleDocs, activeToneKey],
+  );
+
+  const pendingChapterSavesRef = useRef<Map<string, ChapterRecord>>(new Map());
+
+  const flushPendingChapterSaves = useCallback(async () => {
+    const adapter = adapterRef.current;
+    if (!adapter || pendingChapterSavesRef.current.size === 0) return;
+    const entries = Array.from(pendingChapterSavesRef.current.values());
+    setSaveState('saving');
+    let failed = false;
+    for (const ch of entries) {
+      try {
+        await adapter.saveChapter(ch);
+        pendingChapterSavesRef.current.delete(ch.id);
+      } catch {
+        failed = true;
+      }
+    }
+    setSaveState(failed ? 'unsaved' : 'saved');
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => {
+      void flushPendingChapterSaves();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingChapterSaves();
+      }
+    };
+    const onPageHide = () => {
+      void flushPendingChapterSaves();
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [flushPendingChapterSaves]);
 
   const persistChapter = useCallback(async (updated: ChapterRecord) => {
     setChapters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     if (adapterRef.current) {
-      await adapterRef.current.saveChapter(updated);
+      try {
+        await adapterRef.current.saveChapter(updated);
+        pendingChapterSavesRef.current.delete(updated.id);
+      } catch {
+        pendingChapterSavesRef.current.set(updated.id, updated);
+        setSaveState('unsaved');
+      }
     }
   }, []);
 
@@ -419,8 +476,14 @@ export default function App() {
           bridge_excerpt: computeBridgeExcerpt(nextContent),
         };
         try {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false && settings.storageMode === 'cloud') {
+            pendingChapterSavesRef.current.set(updatedWithBridge.id, updatedWithBridge);
+            setSaveState('unsaved');
+            return;
+          }
           if (adapterRef.current) {
             await adapterRef.current.saveChapter(updatedWithBridge);
+            pendingChapterSavesRef.current.delete(updatedWithBridge.id);
           }
           setChapters((prev) =>
             prev.map((c) =>
@@ -431,11 +494,12 @@ export default function App() {
           );
           setSaveState('saved');
         } catch {
+          pendingChapterSavesRef.current.set(updatedWithBridge.id, updatedWithBridge);
           setSaveState('unsaved');
         }
       }, 500);
     },
-    [activeChapter],
+    [activeChapter, settings.storageMode],
   );
 
   const handleApplySingleFix = useCallback(
@@ -789,6 +853,16 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     [showToast],
   );
 
+  const handleDeleteCodexEntry = useCallback(
+    async (entryId: string) => {
+      if (!adapterRef.current) return;
+      await adapterRef.current.deleteCodexEntry(entryId);
+      setCodexEntries((prev) => prev.filter((c) => c.id !== entryId));
+      showToast('Đã xóa hồ sơ Codex.');
+    },
+    [showToast],
+  );
+
   const handleSaveKnowledgeEntry = useCallback(
     async (entry: KnowledgeMatrixEntry) => {
       if (!adapterRef.current) return;
@@ -798,6 +872,16 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         return exists ? prev.map((k) => (k.id === entry.id ? entry : k)) : [entry, ...prev];
       });
       showToast(`Đã cập nhật Knowledge Matrix ${entry.secret_code}.`);
+    },
+    [showToast],
+  );
+
+  const handleDeleteKnowledgeEntry = useCallback(
+    async (entryId: string) => {
+      if (!adapterRef.current) return;
+      await adapterRef.current.deleteKnowledgeEntry(entryId);
+      setKnowledgeMatrix((prev) => prev.filter((k) => k.id !== entryId));
+      showToast('Đã xóa mục Ma trận nhận thức.');
     },
     [showToast],
   );
@@ -1742,23 +1826,51 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         count += 1;
       }
 
-      // Import Mục I guardrails into knowledge_matrix
+      // Import Mục I guardrails into knowledge_matrix (preserving entity bindings!)
       if (parsedProfile?.guardrails?.length) {
+        const targetChNum =
+          parsedProfile.rpgProfile?.chapter_num ?? activeChapter?.chapter_num ?? project.current_chapter;
         const nextKm = [...knowledgeMatrix];
         for (const g of parsedProfile.guardrails) {
-          const exists = nextKm.some(
+          const mappedKnown = (g.known_by ?? []).map((entityCode) => ({
+            entity_code: entityCode.trim().toUpperCase(),
+            since_chapter: targetChNum,
+            note: `Nhập từ ${sourceName}`,
+          }));
+          const mappedUnknown = (g.unknown_to ?? []).map((u) => u.trim().toUpperCase());
+
+          const existIdx = nextKm.findIndex(
             (k) =>
-              k.secret_code === g.secret_code ||
+              k.secret_code.trim().toUpperCase() === g.secret_code.trim().toUpperCase() ||
               k.fact_summary.toLowerCase() === g.fact_summary.toLowerCase(),
           );
-          if (!exists) {
+          if (existIdx >= 0) {
+            const prev = nextKm[existIdx];
+            const needsBindingUpdate =
+              (prev.known_by.length === 0 && mappedKnown.length > 0) ||
+              (prev.unknown_to.length === 0 && mappedUnknown.length > 0) ||
+              prev.fact_summary !== g.fact_summary;
+            if (needsBindingUpdate) {
+              const updatedKm: KnowledgeMatrixEntry = {
+                ...prev,
+                fact_summary: g.fact_summary,
+                known_by: prev.known_by.length > 0 ? prev.known_by : mappedKnown,
+                unknown_to: prev.unknown_to.length > 0 ? prev.unknown_to : mappedUnknown,
+                hard_guardrail: prev.hard_guardrail || g.hard_guardrail,
+                updated_at: now,
+              };
+              await adapterRef.current.saveKnowledgeEntry(updatedKm);
+              nextKm[existIdx] = updatedKm;
+              count += 1;
+            }
+          } else {
             const entry: KnowledgeMatrixEntry = {
               id: createUuid(),
               project_id: project.id,
               secret_code: g.secret_code,
               fact_summary: g.fact_summary,
-              known_by: [],
-              unknown_to: [],
+              known_by: mappedKnown,
+              unknown_to: mappedUnknown,
               hard_guardrail: g.hard_guardrail,
               updated_at: now,
             };
@@ -1802,6 +1914,115 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       activeChapter,
       showToast,
     ],
+  );
+
+  const handleImportLawCodexItems = useCallback(
+    async (
+      items: Array<{
+        code: string;
+        name: string;
+        aliases: string[];
+        one_line_index: string;
+        public_layer: string;
+        current_state: string;
+        section_heading: string;
+        source: '00b';
+      }>,
+      toArchiveCodes: string[],
+      sourceName: string,
+    ) => {
+      if (!project || !adapterRef.current) return 0;
+
+      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+      const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+        projectId: project.id,
+        triggerReason: `pre_import_00b_laws_ch${activeChapter?.chapter_num ?? project.current_chapter}`,
+        chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
+        codexEntries,
+        knowledgeMatrix,
+        rpgStates,
+        activeArcOutline: activeArc,
+        chapter: activeChapter,
+        ruleDocs,
+      });
+      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+
+      const nextCodex = [...codexEntries];
+      const now = new Date().toISOString();
+      let count = 0;
+
+      for (const it of items) {
+        const idx = nextCodex.findIndex(
+          (c) => c.code.trim().toUpperCase() === it.code.trim().toUpperCase(),
+        );
+        if (idx >= 0) {
+          const prev = nextCodex[idx];
+          const updated: CodexEntry = {
+            ...prev,
+            category: 'mechanic_law',
+            name: it.name,
+            aliases: Array.from(new Set([...(prev.aliases ?? []), ...it.aliases])),
+            status: 'active',
+            one_line_index: it.one_line_index,
+            public_layer: it.public_layer,
+            current_state: it.current_state,
+            metadata: {
+              ...(prev.metadata ?? {}),
+              source: '00b',
+              section_heading: it.section_heading,
+              last_import_source: sourceName,
+            },
+            updated_at: now,
+          };
+          await adapterRef.current.saveCodexEntry(updated);
+          nextCodex[idx] = updated;
+        } else {
+          const created: CodexEntry = {
+            id: createUuid(),
+            project_id: project.id,
+            code: it.code,
+            category: 'mechanic_law',
+            name: it.name,
+            aliases: it.aliases,
+            status: 'active',
+            one_line_index: it.one_line_index,
+            public_layer: it.public_layer,
+            secret_layer: '',
+            voice_speech: '',
+            current_state: it.current_state,
+            metadata: {
+              source: '00b',
+              section_heading: it.section_heading,
+              last_import_source: sourceName,
+            },
+            updated_at: now,
+          };
+          await adapterRef.current.saveCodexEntry(created);
+          nextCodex.push(created);
+        }
+        count += 1;
+      }
+
+      const archiveSet = new Set(toArchiveCodes.map((c) => c.trim().toUpperCase()));
+      for (let i = 0; i < nextCodex.length; i += 1) {
+        if (archiveSet.has(nextCodex[i].code.trim().toUpperCase())) {
+          const archived: CodexEntry = {
+            ...nextCodex[i],
+            status: 'archived',
+            updated_at: now,
+          };
+          await adapterRef.current.saveCodexEntry(archived);
+          nextCodex[i] = archived;
+        }
+      }
+
+      setCodexEntries(nextCodex);
+      showToast(
+        `Đã đồng bộ ${count} thẻ Luật (LAW_*)${toArchiveCodes.length ? `, lưu trữ ${toArchiveCodes.length} thẻ cũ` : ''}.`,
+      );
+      return count;
+    },
+    [project, codexEntries, knowledgeMatrix, rpgStates, activeArc, ruleDocs, activeChapter, showToast],
   );
 
   const handleSyncLocalToCloud = useCallback(async (url: string, anonKey: string) => {
@@ -1958,12 +2179,16 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 backupSnapshots={backupSnapshots}
                 initialSubTab={codexInitialTab}
                 onSaveCodexEntry={handleSaveCodexEntry}
+                onDeleteCodexEntry={handleDeleteCodexEntry}
                 onSaveKnowledgeEntry={handleSaveKnowledgeEntry}
+                onDeleteKnowledgeEntry={handleDeleteKnowledgeEntry}
                 onSaveRpgState={handleSaveRpgState}
                 onCreateManualBackup={handleCreateManualBackup}
                 onRestoreBackup={handleRestoreBackup}
                 onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
                 onImportCodex01Items={handleImportCodex01Items}
+                doc00bContent={ruleDocs.find((d) => d.doc_key === '00b')?.content_md ?? ''}
+                onImportLawCodexItems={handleImportLawCodexItems}
               />
             )}
 

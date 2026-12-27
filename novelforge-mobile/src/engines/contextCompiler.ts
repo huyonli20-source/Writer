@@ -47,7 +47,7 @@ export interface CompileContextInput {
 
 function estimateTokens(text: string): number {
   if (!text) return 0;
-  return Math.ceil(text.length / 3.8);
+  return Math.ceil(text.length / 2.2);
 }
 
 function hashPrefix(group: PipelineCacheGroup, prefixText: string): string {
@@ -189,9 +189,9 @@ function extractArcBeatTableRows(sec3Body: string): ArcClusterRowRaw[] {
     if (/^\|?[\s:-]+\|[\s|:-]*$/.test(line)) continue;
     const cells = line
       .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((c) => c.trim());
+      .replace(/(?<!\\)\|$/, '')
+      .split(/(?<!\\)\|/)
+      .map((c) => c.replace(/\\\|/g, '|').trim());
     if (cells.length < 2) continue;
     const h0 = cells[0].toLowerCase();
     if (/^(?:cụm\s*nhịp|cụm|chương|stt)\b/.test(h0) && cells.join(' ').toLowerCase().includes('chuỗi')) {
@@ -234,7 +234,7 @@ function extractExclusiveLawBlocks(sec4Body: string): {
     const trimmed = rawLine.trim();
     const unescaped = trimmed.replace(/\\([[\]()\-_+~&>#.:!])/g, '$1');
     const lawStart = unescaped.match(
-      /^[-*•●]\s*\*{0,2}\s*\[(W\d+|LAW_[A-Z0-9_]+)\]\s*\*{0,2}/i,
+      /^(?:>\s*)*[-*•●]\s*\*{0,2}\s*\[(W\d+|LAW_[A-Z0-9_]+)\]\s*\*{0,2}/i,
     );
     if (lawStart) {
       flushLaw();
@@ -534,17 +534,62 @@ export function runFogOfWarPreProcessor(params: {
   const hardGuardrails: string[] = [];
   const raoChanSet = new Set<string>();
 
-  const codexByCode = new Map(codexEntries.map((c) => [c.code, c]));
+  const codexByCode = new Map(codexEntries.map((c) => [c.code.trim().toUpperCase(), c]));
+  const aliasToCode = new Map<string, string>();
+  const slugifyAlias = (raw: string): string =>
+    raw
+      .replace(/\([^)]*\)/g, '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .toUpperCase();
 
-  for (const code of presentEntities) {
-    const entry = codexByCode.get(code);
+  for (const c of codexEntries) {
+    const canon = c.code.trim().toUpperCase();
+    aliasToCode.set(canon, canon);
+    if (c.category === 'character') {
+      for (const a of [c.name, ...(c.aliases ?? [])]) {
+        const slug = slugifyAlias(a);
+        if (slug && !aliasToCode.has(`CHAR_${slug}`)) {
+          aliasToCode.set(`CHAR_${slug}`, canon);
+        }
+      }
+    }
+  }
+
+  const charCodes = codexEntries
+    .filter((c) => c.category === 'character')
+    .map((c) => c.code.trim().toUpperCase());
+
+  const resolveCodexAlias = (rawCode: string): string => {
+    const upper = rawCode.trim().toUpperCase();
+    if (!upper) return upper;
+    const direct = aliasToCode.get(upper);
+    if (direct) return direct;
+    const prefixHits = charCodes.filter((cc) => cc.startsWith(`${upper}_`));
+    if (prefixHits.length === 1) return prefixHits[0];
+    return upper;
+  };
+
+  const normalizedPov = resolveCodexAlias(povCode);
+  const seenEntities = new Set<string>();
+
+  for (const rawCode of presentEntities) {
+    const normCode = resolveCodexAlias(rawCode);
+    if (!normCode || seenEntities.has(normCode)) continue;
+    seenEntities.add(normCode);
+    const entry = codexByCode.get(normCode);
     if (!entry || entry.status === 'archived') continue;
 
+    const entryCodeUpper = entry.code.trim().toUpperCase();
     const relatedSecrets = knowledgeMatrix.filter((km) => {
-      if (km.secret_code === entry.code) return true;
+      if (km.secret_code.trim().toUpperCase() === entryCodeUpper) return true;
       const metaStr = JSON.stringify(entry.metadata ?? {});
-      if (metaStr.includes(km.secret_code)) return true;
-      return entry.secret_layer.includes(km.secret_code);
+      if (metaStr.toUpperCase().includes(km.secret_code.trim().toUpperCase())) return true;
+      return entry.secret_layer.toUpperCase().includes(km.secret_code.trim().toUpperCase());
     });
 
     let secretIncluded = false;
@@ -562,9 +607,9 @@ export function runFogOfWarPreProcessor(params: {
       let matchingKnown: { secretCode: string; sinceChapter: number } | null = null;
 
       for (const km of relatedSecrets) {
-        const isUnknown = km.unknown_to.includes(povCode);
+        const isUnknown = km.unknown_to.some((u) => resolveCodexAlias(u) === normalizedPov);
         const knownEntry = km.known_by.find(
-          (k) => k.entity_code === povCode && k.since_chapter <= chapterNum,
+          (k) => resolveCodexAlias(k.entity_code) === normalizedPov && k.since_chapter <= chapterNum,
         );
 
         if (isUnknown) {
@@ -595,7 +640,7 @@ export function runFogOfWarPreProcessor(params: {
         secretLayerText = `${entry.secret_layer} ${knownTag}`;
       }
     } else if (entry.secret_layer) {
-      if (entry.code === povCode) {
+      if (entryCodeUpper === normalizedPov) {
         secretIncluded = true;
         secretLayerText = entry.secret_layer;
       } else {
@@ -617,14 +662,14 @@ export function runFogOfWarPreProcessor(params: {
   }
 
   for (const km of knowledgeMatrix) {
+    const isUnknownToPov = km.unknown_to.some((u) => resolveCodexAlias(u) === normalizedPov);
     if (km.hard_guardrail) {
-      const isUnknownToPov = km.unknown_to.includes(povCode);
       const line = isUnknownToPov
         ? `CẤM LỘ / POV CHƯA BIẾT: [${km.fact_summary}] (HARD GUARDRAIL · ${km.secret_code})`
         : `[HARD GUARDRAIL · ${km.secret_code}] ${km.fact_summary}`;
       hardGuardrails.push(line);
       raoChanSet.add(line);
-    } else if (fogOfWarEnabled && km.unknown_to.includes(povCode)) {
+    } else if (fogOfWarEnabled && isUnknownToPov) {
       const alreadyTracked = strippedSecrets.some((s) => s.secretCode === km.secret_code);
       if (!alreadyTracked) {
         strippedSecrets.push({
@@ -660,7 +705,7 @@ function getCacheGroupInfo(stepKey: PipelineStepKey): {
       return {
         group: 'A',
         label: 'Group A · Planning & Logic',
-        firewall: ['00c.', '00d.', 'Tông 1–4', 'Unused Codex', '02. Archive'],
+        firewall: ['00d.', 'Tông 1–4', 'Unused Codex', '02. Archive'],
       };
     case 'step3_draft':
       return {
@@ -672,7 +717,7 @@ function getCacheGroupInfo(stepKey: PipelineStepKey): {
       return {
         group: 'C',
         label: 'Group C · Semantic Style Audit',
-        firewall: ['00a.', '00b.', '01. Active Codex', '03. Arc MD'],
+        firewall: ['00a.', '00b.', '01. Active Codex', '03. Arc MD', 'Tông Văn Mẫu'],
       };
     case 'step7_lockin':
       return {
@@ -688,6 +733,37 @@ function getCacheGroupInfo(stepKey: PipelineStepKey): {
         firewall: ['No LLM Context Sent'],
       };
   }
+}
+
+function extractCompactToneHeader(toneMd: string): string {
+  if (!toneMd.trim()) return '';
+  const lines = toneMd.split(/\r?\n/);
+  const kept: string[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (/^(?:#{1,4}\s*)?(?:văn\s*mẫu|trích\s*đoạn|ví\s*dụ\s*chương|giọng\s*mới\s*chuẩn\s*nhất)/i.test(trimmed)) {
+      break;
+    }
+    if (trimmed) kept.push(trimmed);
+    if (kept.join('\n').length >= 900) break;
+  }
+  return kept.join('\n').trim();
+}
+
+function scanCodexAliasesInText(text: string, codexEntries: CodexEntry[]): string[] {
+  if (!text.trim()) return [];
+  const lower = text.toLowerCase();
+  const hits = new Set<string>();
+  for (const c of codexEntries) {
+    if (c.status === 'archived' || c.category === 'relationship' || c.code === 'REL_MATRIX') continue;
+    const names = [c.name, ...(c.aliases ?? [])]
+      .map((n) => n.trim().toLowerCase())
+      .filter((n) => n.length >= 2);
+    if (names.some((n) => lower.includes(n))) {
+      hits.add(c.code);
+    }
+  }
+  return Array.from(hits);
 }
 
 export function compileThreeLayerContext(input: CompileContextInput): CompiledPromptLayers {
@@ -722,9 +798,16 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   const activeTone: ToneKey =
     activeOutlineScene?.tone_key || chapter.outline_json?.tone || 'tone_1';
 
-  const hotCodex = codexEntries.filter(
-    (c) => c.status !== 'archived' && c.category !== 'relationship' && c.code !== 'REL_MATRIX',
-  );
+  const hotCodexByCode = new Map<string, CodexEntry>();
+  for (const c of codexEntries) {
+    if (c.status === 'archived' || c.category === 'relationship' || c.code === 'REL_MATRIX') {
+      continue;
+    }
+    const key = c.code.trim().toUpperCase();
+    if (!key) continue;
+    hotCodexByCode.set(key, c);
+  }
+  const hotCodex = Array.from(hotCodexByCode.values());
   const relationshipLines = codexEntries
     .filter(
       (c) => c.status !== 'archived' && (c.category === 'relationship' || c.code === 'REL_MATRIX'),
@@ -785,9 +868,14 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       if (fallbackSceneCard?.codex_codes?.length) {
         return fallbackSceneCard.codex_codes;
       }
+      // SKILL 02 lean context: do NOT fall back to dumping all active hotCodex!
+      return povCode ? [povCode] : [];
     }
     if (selectedCodexCodes && selectedCodexCodes.length > 0) {
       return Array.from(new Set([...selectedCodexCodes, ...aliasDetectedCodes]));
+    }
+    if (stepKey === 'step3_draft') {
+      return Array.from(new Set([...(povCode ? [povCode] : []), ...aliasDetectedCodes]));
     }
     return hotCodex.filter((c) => c.status === 'active').map((c) => c.code);
   })();
@@ -806,18 +894,28 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   let layer3SurgicalDynamicPayload = '';
 
   // =========================================================================
-  // GROUP A: Planning & Logic (Step 1, Step 2, Step 4)
+  // UNIVERSAL FROZEN LAYER 1: STRICTLY 00a. ONLY (byte-identical across ALL
+  // steps and ALL chapters for ~99% DeepSeek prefix cache hit rate!)
+  // =========================================================================
+  const frozen00aPrefix = getDocText(ruleDocs, '00a');
+  const hasImportedLawCards = hotCodex.some((c) => c.category === 'mechanic_law');
+
+  const scanMatchedLaws = (haystackText: string): CodexEntry[] => {
+    const matchedCodes = new Set(scanCodexAliasesInText(haystackText, hotCodex));
+    const upper = haystackText.toUpperCase();
+    return hotCodex.filter(
+      (c) =>
+        (c.category === 'mechanic_law' || /^LAW_/i.test(c.code)) &&
+        (matchedCodes.has(c.code) || upper.includes(c.code.toUpperCase())),
+    );
+  };
+
+  // =========================================================================
+  // GROUP A: Planning & Merged Audit (Step 1, Step 2, Step 4)
   // =========================================================================
   if (groupInfo.group === 'A') {
-    const doc00a = getDocText(ruleDocs, '00a');
-    const { staticMd, progressLines, activeClusterSlice } = splitArcStaticAndProgress(
-      activeArc,
-      chapter,
-    );
-    const arcStaticBlock = activeArc && staticMd
-      ? `[ACTIVE SUB-ARC · 03_STATIC · ${activeArc.arc_code} ${activeArc.title}]\n${staticMd}`
-      : '';
-    layer1FrozenCachePrefix = [doc00a, arcStaticBlock].filter(Boolean).join('\n\n');
+    const { progressLines, activeClusterSlice } = splitArcStaticAndProgress(activeArc, chapter);
+    layer1FrozenCachePrefix = frozen00aPrefix;
 
     const stageSkillKey: RuleDocKey =
       stepKey === 'step1_outline'
@@ -825,49 +923,84 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         : stepKey === 'step2_outline_audit'
           ? 'skill_outline_audit'
           : 'skill_logic';
-    layer2RoleOrTone = getDocText(ruleDocs, stageSkillKey);
+
+    const compactToneHeader =
+      stepKey === 'step4_logic_audit'
+        ? extractCompactToneHeader(getDocText(ruleDocs, activeTone))
+        : '';
+    layer2RoleOrTone = [
+      getDocText(ruleDocs, stageSkillKey),
+      compactToneHeader
+        ? `[NHỊP & GIỌNG TÔNG HIỆN HÀNH · ${activeTone.toUpperCase()}]\n${compactToneHeader}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     const l3: string[] = [];
-    if (progressLines.length > 0) {
-      l3.push('--- 03_PROGRESS (ĐỘNG — TÁCH KHỎI LAYER 1 ĐỂ GIỮ CACHE HIT) ---', ...progressLines, '');
-    }
-    if (activeClusterSlice) {
-      l3.push(activeClusterSlice, '');
-    }
     if (stepKey === 'step1_outline') {
+      if (progressLines.length > 0) {
+        l3.push('--- 03_PROGRESS ---', ...progressLines.slice(0, 6), '');
+      }
+      if (activeClusterSlice) {
+        l3.push(activeClusterSlice, '');
+      }
+
       const doc00b = findDoc(ruleDocs, '00b');
-      const chapterContextFor00b = [
+      const chapterContextForScan = [
         chapter.title,
         chapter.outline_json?.premise || '',
         ...(chapter.outline_json?.scene_cards?.map((s) => `${s.title} ${s.beat}`) ?? []),
-        ...progressLines,
         ...(activeClusterSlice
           ? [activeClusterSlice]
-          : (activeArc?.parsed_sections.sec3_beat_clusters ?? [])),
-        ...hotCodex.map((c) => `${c.name} ${c.one_line_index}`),
+          : (activeArc?.parsed_sections.sec3_beat_clusters ?? []).slice(0, 2)),
       ].join('\n');
-      const extracted00b = doc00b
-        ? extractRelevant00bBranches(doc00b.content_md, chapterContextFor00b)
-        : null;
 
-      l3.push(`=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 1 OUTLINE ===`);
-      l3.push(
-        '\n--- COMPACT CODEX INDEX (code | name | 1-line) ---',
-        ...hotCodex.map((c) => `${c.code} | ${c.name} | ${c.one_line_index}`),
+      const matchedCodes = new Set(scanCodexAliasesInText(chapterContextForScan, hotCodex));
+      const matchedEntityCards = hotCodex.filter(
+        (c) => c.category !== 'mechanic_law' && matchedCodes.has(c.code),
       );
+      const matchedLawCards = scanMatchedLaws(chapterContextForScan);
+      const extracted00b =
+        !hasImportedLawCards && doc00b
+          ? extractRelevant00bBranches(doc00b.content_md, chapterContextForScan, 2800)
+          : null;
+
+      l3.push(
+        `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 1 OUTLINE (MỤC TIÊU: 1.500–2.000 TỪ) ===`,
+      );
+      l3.push(
+        '\n--- CHỈ MỤC CODEX RÚT GỌN (code | name | 1-line) ---',
+        ...hotCodex
+          .filter((c) => c.category !== 'mechanic_law')
+          .map((c) => `${c.code} | ${c.name} | ${c.one_line_index}`),
+      );
+      if (matchedEntityCards.length > 0) {
+        l3.push(
+          `\n--- THẺ CODEX KHỚP CỤM NHỊP (${matchedEntityCards.length}) ---`,
+          ...matchedEntityCards.map(
+            (c) => `[${c.code}] ${c.name} | Public: ${c.public_layer} | State: ${c.current_state}`,
+          ),
+        );
+      }
+      if (matchedLawCards.length > 0) {
+        l3.push(
+          `\n--- THẺ LUẬT LAW_* KHỚP CỤM NHỊP (${matchedLawCards.length}) ---`,
+          ...matchedLawCards.map((l) => `- [${l.code}] ${l.name}: ${l.public_layer}`),
+        );
+      } else if (extracted00b?.text) {
+        l3.push(
+          `\n--- 00b. NHÁNH LUẬT KHỚP TỪ KHÓA (${extracted00b.matchedHeadings.length}/${extracted00b.totalBranches}) ---\n${extracted00b.text}`,
+        );
+      }
       if (relationshipLines.length > 0) {
         l3.push(
-          '\n--- BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG (Cặp KHÔNG có tên mặc định CHƯA TỪNG GẶP) ---',
+          '\n--- BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG (Cặp không có tên mặc định CHƯA TỪNG GẶP) ---',
           ...relationshipLines,
         );
       }
       if (compactRpgLine) {
-        l3.push(`\n--- BẢNG CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
-      }
-      if (extracted00b?.text) {
-        l3.push(
-          `\n--- 00b. NHÁNH LUẬT KÍCH HOẠT TỰ ĐỘNG (${extracted00b.matchedHeadings.length}/${extracted00b.totalBranches} nhánh · giảm ${extracted00b.reductionPct}% tải) ---\n${extracted00b.text}`,
-        );
+        l3.push(`\n--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
       }
       if (lastTwoChapters.length > 0) {
         l3.push(
@@ -878,148 +1011,175 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         );
       }
       if (prevChapter1?.no_repeat_checklist) {
-        l3.push(`\n--- CẤM LẶP (NO-REPEAT CHECKLIST) ---\n${prevChapter1.no_repeat_checklist}`);
+        l3.push(`\n--- CẤM LẶP (NO-REPEAT) ---\n${prevChapter1.no_repeat_checklist}`);
       }
       if (prevChapter1?.bridge_excerpt) {
         l3.push(
-          `\n--- ĐOẠN NỐI CH.${prevChapter1.chapter_num} (200–250w) ---\n${prevChapter1.bridge_excerpt}`,
+          `\n--- ĐOẠN NỐI CH.${prevChapter1.chapter_num} ---\n${prevChapter1.bridge_excerpt}`,
         );
       }
       l3.push(
-        '\n--- OUTPUT CONTRACT (STRICT JSON OutlineSpec — chapter_laws trích nguyên văn nhánh luật 00b./[W...] liên quan, không cắt xén điều kiện biên) ---',
-        '{"chapter_goal":"...","guardrails":["..."],"chapter_laws":["..."],"scenes":[{"scene_no":1,"tone_key":"tone_1","pov_code":"CHAR_MC","codex_codes":["CHAR_MC"],"law_codes":["LAW_EXAMPLE"],"beats":[{"speed":"Trọng tâm","text":"..."}],"scene_end_hook":"..."}]}',
+        '\n--- OUTPUT CONTRACT (STRICT JSON OutlineSpec — mục tiêu 1.500–2.000 từ cả chương, chỉ gắn mã codex_codes & law_codes có trong cảnh) ---',
+        '{"chapter_goal":"...","guardrails":["..."],"chapter_laws":["..."],"scenes":[{"scene_no":1,"tone_key":"tone_1","pov_code":"CHAR_MC","codex_codes":["CHAR_MC"],"law_codes":["LAW_EXAMPLE"],"beats":[{"speed":"Trọng tâm","text":"..."}],"scene_end_hook":"...","scene_break":false}]}',
       );
     } else if (stepKey === 'step2_outline_audit') {
-      const selectedSet = new Set(presentEntities);
-      const selectedCards = hotCodex.filter((c) => selectedSet.has(c.code));
-      const lawCards = hotCodex.filter(
-        (c) => c.category === 'mechanic_law' || c.code.startsWith('W') || c.code.startsWith('LAW_'),
-      );
-      const doc00b = findDoc(ruleDocs, '00b');
+      // Lean Step 2: ONLY scene cards + codex/laws referenced in those scenes (NO full 00b./01.!)
       const outlineRawText = outlineSpec
         ? JSON.stringify(outlineSpec, null, 2)
         : priorStepOutputs.step1_outline || JSON.stringify(chapter.outline_json, null, 2);
-      const extracted00b = doc00b
-        ? extractRelevant00bBranches(
-            doc00b.content_md,
-            [
-              chapter.title,
-              outlineRawText,
-              ...selectedCards.map((c) => `${c.name} ${c.public_layer} ${c.current_state}`),
-            ].join('\n'),
-          )
-        : null;
+      const scannedFromOutline = scanCodexAliasesInText(outlineRawText, hotCodex);
+      const selectedSet = new Set([...presentEntities, ...scannedFromOutline, ...aliasDetectedCodes]);
+      const selectedCards = hotCodex.filter(
+        (c) => c.category !== 'mechanic_law' && selectedSet.has(c.code),
+      );
+      const lawCards = hotCodex.filter(
+        (c) =>
+          (c.category === 'mechanic_law' || /^W\d+|^LAW_/i.test(c.code)) &&
+          (selectedSet.has(c.code) ||
+            (outlineSpec?.scenes ?? []).some((s) => (s.law_codes ?? []).includes(c.code))),
+      );
+      const doc00b = findDoc(ruleDocs, '00b');
+      const extracted00b =
+        !hasImportedLawCards && doc00b
+          ? extractRelevant00bBranches(doc00b.content_md, outlineRawText, 2400)
+          : null;
 
-      l3.push(`=== CHƯƠNG ${chapter.chapter_num} · STEP 2 OUTLINE AUDIT (C1–C5) ===`);
+      l3.push(`=== CHƯƠNG ${chapter.chapter_num} · STEP 2 OUTLINE AUDIT (CHỈ ĐỌC THẺ CẢNH & LUẬT LIÊN QUAN) ===`);
       l3.push(`\n--- DRAFT OUTLINE JSON ---\n${outlineRawText}`);
       if (aliasDetectedCodes.length > 0) {
         l3.push(
-          `\n--- ALIAS-REGEX SCAN PHÁT HIỆN THỰC THỂ BỊ SÓT ---\nMã phát hiện tự động trong nhịp cảnh: ${aliasDetectedCodes.join(', ')}. Hãy bổ sung vào codex_codes nếu phù hợp.`,
+          `\n--- ALIAS-REGEX SCAN PHÁT HIỆN THỰC THỂ BỊ SÓT ---\nMã: ${aliasDetectedCodes.join(', ')}. Bổ sung vào codex_codes nếu phù hợp.`,
         );
       }
-      l3.push(
-        `\n--- SELECTED CODEX (${selectedCards.length}) ---`,
-        ...selectedCards.map(
-          (c) => `[${c.code}] ${c.name} | Public: ${c.public_layer} | State: ${c.current_state}`,
-        ),
-      );
-      if (relationshipLines.length > 0) {
+      if (selectedCards.length > 0) {
         l3.push(
-          '\n--- BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG (Cặp KHÔNG có tên mặc định CHƯA TỪNG GẶP) ---',
-          ...relationshipLines,
+          `\n--- THẺ CODEX TRONG CẢNH (${selectedCards.length}) ---`,
+          ...selectedCards.map(
+            (c) => `[${c.code}] ${c.name} | Public: ${c.public_layer} | State: ${c.current_state}`,
+          ),
         );
       }
       if (compactRpgLine) {
-        l3.push(`\n--- BẢNG CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
+        l3.push(`\n--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI ---\n${compactRpgLine}`);
       }
       if (lawCards.length > 0 || extracted00b?.text) {
-        l3.push('\n--- LAWS ([W] & 00b. TRIGGERED BRANCHES) ---');
+        l3.push('\n--- LUẬT TRONG CẢNH ---');
         for (const l of lawCards) {
-          l3.push(`- [${l.code}] ${l.name}: ${l.public_layer} ${l.current_state}`);
+          l3.push(`- [${l.code}] ${l.name}: ${l.public_layer}`);
         }
         if (extracted00b?.text) {
-          l3.push(
-            `(Đã trích động ${extracted00b.matchedHeadings.length}/${extracted00b.totalBranches} nhánh 00b. · giảm ${extracted00b.reductionPct}% tải)`,
-            extracted00b.text,
-          );
+          l3.push(extracted00b.text);
         }
       }
       l3.push(
         '\n--- OUTPUT CONTRACT (STRICT JSON refined OutlineSpec + audit_notes[]) ---',
-        'Trả về đúng JSON OutlineSpec đã tinh chỉnh (giữ nguyên văn chapter_laws từ 00b./[W...], tuân thủ quy tắc trong Skill của người dùng) kèm mảng "audit_notes": ["..."].',
+        'Trả về đúng JSON OutlineSpec đã tinh chỉnh (giữ mục tiêu 1.500–2.000 từ) kèm mảng "audit_notes": ["..."].',
       );
     } else {
-      const usedSet = new Set(presentEntities);
-      const usedCards = hotCodex.filter((c) => usedSet.has(c.code));
+      // STEP 4: MERGED LOGIC + STYLE AUDIT (1 cheap deepseek-chat call!)
+      // Code scans the written draft for keywords/aliases to inject ONLY matching Codex & LAW_* cards.
       const writtenChapter =
         priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft;
+      const draftScanCodes = new Set([
+        ...scanCodexAliasesInText(writtenChapter, hotCodex),
+        ...aliasDetectedCodes,
+        ...(outlineSpec?.scenes ?? []).flatMap((s) => [...(s.codex_codes ?? []), ...(s.law_codes ?? [])]),
+      ]);
+      const usedCards = hotCodex.filter(
+        (c) => c.category !== 'mechanic_law' && draftScanCodes.has(c.code),
+      );
+      const matchedLaws = scanMatchedLaws(
+        `${writtenChapter}\n${(outlineSpec?.chapter_laws ?? []).join('\n')}`,
+      );
+      const tier1 = runTier1Lint(writtenChapter, ruleDocs, activeTone);
+      const tier1Summary = [
+        tier1.matches.length === 0
+          ? 'Tier-1 Code Linter: 0 lỗi cứng.'
+          : `Tier-1 đã bắt ${tier1.matches.length} lỗi: ` +
+            tier1.clicheCounts.map((c) => `${c.ruleCode} (${c.count}x)`).join(', '),
+        tier1.sceneClicheAlerts.length > 0
+          ? `Lặp từ sáo (>2/cảnh): ${tier1.sceneClicheAlerts
+              .map((a) => `Cảnh ${a.sceneNo} "${a.term}" (${a.count}x)`)
+              .join(', ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
 
-      l3.push(`=== CHƯƠNG ${chapter.chapter_num} · STEP 4 LOGIC AUDIT ===`);
       l3.push(
-        `\n--- OUTLINE SPEC JSON ---\n${
-          outlineSpec
-            ? JSON.stringify(outlineSpec, null, 2)
-            : JSON.stringify(chapter.outline_json, null, 2)
-        }`,
+        `=== CHƯƠNG ${chapter.chapter_num} · STEP 4 SOI LOGIC & VĂN PHONG (GỘP 1 LƯỢT · ${tier1.wordCount} từ) ===`,
       );
       l3.push(
-        `\n--- USED CODEX CARDS (${usedCards.length}) ---`,
-        ...usedCards.map(
-          (c) => `[${c.code}] ${c.name} | State: ${c.current_state} | Public: ${c.public_layer}`,
-        ),
+        `\n--- TIER-1 CODE LINTER ---\n${tier1Summary}`,
       );
-      if (relationshipLines.length > 0) {
+      if (usedCards.length > 0) {
         l3.push(
-          '\n--- BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG (Cặp KHÔNG có tên mặc định CHƯA TỪNG GẶP) ---',
-          ...relationshipLines,
+          `\n--- THẺ CODEX XUẤT HIỆN TRONG CHƯƠNG (${usedCards.length}) ---`,
+          ...usedCards.map(
+            (c) => `[${c.code}] ${c.name} | State: ${c.current_state} | Public: ${c.public_layer}`,
+          ),
         );
+      }
+      if (matchedLaws.length > 0 || (outlineSpec?.chapter_laws ?? []).length > 0) {
+        l3.push(
+          '\n--- LUẬT ÁP DỤNG TRONG CHƯƠNG ---',
+          ...matchedLaws.map((l) => `- [${l.code}] ${l.name}: ${l.public_layer}`),
+          ...(outlineSpec?.chapter_laws ?? []).map((law) => `- ${law}`),
+        );
+      } else if (!hasImportedLawCards) {
+        const doc00b = findDoc(ruleDocs, '00b');
+        const fallback00b = doc00b
+          ? extractRelevant00bBranches(doc00b.content_md, writtenChapter, 2400)
+          : null;
+        if (fallback00b?.text) {
+          l3.push(`\n--- 00b. NHÁNH LUẬT KHỚP BẢN THẢO ---\n${fallback00b.text}`);
+        }
       }
       if (compactRpgLine) {
-        l3.push(`\n--- BẢNG CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
+        l3.push(`\n--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
       }
-      if (prevChapter1) {
-        l3.push(
-          `\n--- PREV CH.${prevChapter1.chapter_num} SUMMARY & DELTA ---`,
-          prevChapter1.summary_short || '—',
-          ...prevChapter1.delta_log.map((d) => `- ${d.entity_code}: ${d.after_state}`),
-        );
+      if (prevChapter1?.no_repeat_checklist) {
+        l3.push(`\n--- CẤM LẶP CH.${prevChapter1.chapter_num} ---\n${prevChapter1.no_repeat_checklist}`);
       }
       l3.push(`\n--- WRITTEN CHAPTER TEXT ---\n${writtenChapter}`);
       l3.push(
-        '\n--- OUTPUT CONTRACT (STRICT JSON LogicErrorCard[]) ---',
-        '[{"id":"#L1","severity":"C1","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}]',
+        '\n--- OUTPUT CONTRACT (STRICT JSON gộp cả Logic & Văn phong) ---',
+        '{"logic_cards":[{"id":"#L1","severity":"C1","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}],"style_cards":[{"id":"#S1","type":"T2","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}]}',
       );
     }
     layer3SurgicalDynamicPayload = l3.join('\n');
   }
 
   // =========================================================================
-  // GROUP B: Drafting (Step 3 — Scene-by-Scene Seamless Stitch OR Full Chapter)
-  // Places 00a. FIRST to share immutable root prefix with Group A & Group D!
+  // GROUP B: Drafting (Step 3 — Full Chapter default, 1,500-2,000w)
+  // Layer 1 = strictly 00a. for cross-step cache hits; FULL Tông file in L2!
   // =========================================================================
   else if (groupInfo.group === 'B') {
-    layer1FrozenCachePrefix = [getDocText(ruleDocs, '00a'), getDocText(ruleDocs, 'skill_draft')]
-      .filter(Boolean)
-      .join('\n\n');
+    layer1FrozenCachePrefix = frozen00aPrefix;
 
-    if (mode === 'full_chapter') {
-      const tonesFromOutline = (outlineSpec?.scenes ?? []).map((s) => s.tone_key).filter(Boolean);
-      const uniqueTones = Array.from(
-        new Set<ToneKey>([activeTone, ...tonesFromOutline, ...chapter.scenes_json.map((s) => s.tone)]),
-      ).slice(0, 2);
-      layer2RoleOrTone = uniqueTones.map((t) => getDocText(ruleDocs, t)).filter(Boolean).join('\n\n');
-    } else {
+    const draftToneBlock = (() => {
+      if (mode === 'full_chapter') {
+        const tonesFromOutline = (outlineSpec?.scenes ?? []).map((s) => s.tone_key).filter(Boolean);
+        const uniqueTones = Array.from(
+          new Set<ToneKey>([activeTone, ...tonesFromOutline, ...chapter.scenes_json.map((s) => s.tone)]),
+        ).slice(0, 2);
+        return uniqueTones.map((t) => getDocText(ruleDocs, t)).filter(Boolean).join('\n\n');
+      }
       const sceneTone =
         activeOutlineScene?.tone_key ??
         chapter.scenes_json.find((s) => s.scene_no === sceneNo)?.tone ??
         activeTone;
-      layer2RoleOrTone = getDocText(ruleDocs, sceneTone);
-    }
+      return getDocText(ruleDocs, sceneTone);
+    })();
+
+    layer2RoleOrTone = [getDocText(ruleDocs, 'skill_draft'), draftToneBlock]
+      .filter(Boolean)
+      .join('\n\n');
 
     const l3: string[] = [
       `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · POV: ${povCode} · ${
         mode === 'scene_by_scene' ? `SCENE ${sceneNo}` : 'FULL CHAPTER'
-      } ===`,
+      } · MỤC TIÊU: 1.500–2.000 TỪ ===`,
       'QUY TẮC ĐẦU RA: CHỈ xuất văn xuôi sạch (Clean prose only). CẤM tiêu đề markdown, CẤM ghi chú hay bình luận.',
     ];
 
@@ -1148,22 +1308,25 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   }
 
   // =========================================================================
-  // GROUP C: Style Audit (Step 5 Tier-2 Semantic Check)
+  // GROUP C: Standalone Style Audit (Step 5 — Manual Option)
+  // Uses strictly 00a. as Layer 1; drops long raw 00c./00d. tables!
   // =========================================================================
   else if (groupInfo.group === 'C') {
-    layer1FrozenCachePrefix = [
+    layer1FrozenCachePrefix = frozen00aPrefix;
+
+    const compactToneHeader = extractCompactToneHeader(getDocText(ruleDocs, activeTone));
+    layer2RoleOrTone = [
       getDocText(ruleDocs, 'skill_style'),
-      buildSemanticOnly00dSubset(ruleDocs),
-      getDocText(ruleDocs, '00c'),
+      compactToneHeader
+        ? `[NHỊP & GIỌNG TÔNG HIỆN HÀNH · ${activeTone.toUpperCase()}]\n${compactToneHeader}`
+        : '',
     ]
       .filter(Boolean)
       .join('\n\n');
 
-    layer2RoleOrTone = '';
-
     const chapterText =
       priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft;
-    const tier1 = runTier1Lint(chapterText, ruleDocs);
+    const tier1 = runTier1Lint(chapterText, ruleDocs, activeTone);
     const tier1Summary = [
       tier1.matches.length === 0
         ? 'Tier-1 Regex Linter: 0 lỗi 00d.'
@@ -1174,62 +1337,105 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
             .map((a) => `Cảnh ${a.sceneNo} "${a.term}" (${a.count}x)`)
             .join(', ')}`
         : '',
+      tier1.adjacentRepeatAlerts && tier1.adjacentRepeatAlerts.length > 0
+        ? `Cảnh báo lặp sát 2 câu liền: ${tier1.adjacentRepeatAlerts
+            .map((a) => `Cảnh ${a.sceneNo} "${a.term}"`)
+            .join(', ')}`
+        : '',
     ]
       .filter(Boolean)
       .join('\n');
 
+    const semantic00d = buildSemanticOnly00dSubset(ruleDocs);
     layer3SurgicalDynamicPayload = [
-      `=== CHƯƠNG ${chapter.chapter_num} · STEP 5 TIER-2 SEMANTIC STYLE AUDIT ===`,
-      'Chỉ kiểm tra lỗi ngữ nghĩa (cảm xúc NPC ngoài POV, kết trailer, lặp cơ chế tĩnh, tối đa 3–5 thẻ GỌN cắt thừa).',
+      `=== CHƯƠNG ${chapter.chapter_num} · STEP 5 TIER-2 SEMANTIC STYLE AUDIT (${activeTone.toUpperCase()} · ${tier1.wordCount} từ) ===`,
+      'Chỉ kiểm tra lỗi ngữ nghĩa (cảm xúc NPC ngoài POV, kết trailer, lặp cơ chế tĩnh, cắt bôi chữ giữ nhịp 1.500–2.000 từ).',
       '--- OUTPUT CONTRACT (STRICT JSON StyleErrorCard[]) ---',
       '[{"id":"#1","type":"T2","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}]',
+      ...(semantic00d ? [`\n${semantic00d}`] : []),
       `\n--- TIER-1 CODE LINTER SUMMARY ---\n${tier1Summary}`,
       `\n--- FULL CHAPTER TEXT ---\n${chapterText}`,
     ].join('\n');
   }
 
   // =========================================================================
-  // GROUP D: Lock-In (Step 7 Delta Extraction)
-  // Places 00a. FIRST to share the immutable root prefix with Group A!
+  // GROUP D: Lock-In (Step 7 Delta Extraction — Filtered to chapter entities)
+  // Uses strictly 00a. as Layer 1 to share cache prefix across ALL steps!
   // =========================================================================
   else if (groupInfo.group === 'D') {
-    layer1FrozenCachePrefix = [getDocText(ruleDocs, '00a'), getDocText(ruleDocs, 'skill_lockin')]
-      .filter(Boolean)
-      .join('\n\n');
+    layer1FrozenCachePrefix = frozen00aPrefix;
+    layer2RoleOrTone = getDocText(ruleDocs, 'skill_lockin');
 
-    layer2RoleOrTone = '';
+    const finalDraftText = chapter.human_final_draft || chapter.ai_clean_draft || '';
+    const scannedDraftCodes = new Set(scanCodexAliasesInText(finalDraftText, hotCodex));
+    const draftUpper = finalDraftText.toUpperCase();
+    const touchedSet = new Set([
+      ...presentEntities,
+      ...scannedDraftCodes,
+      ...(outlineSpec?.scenes ?? []).flatMap((s) => s.codex_codes ?? []),
+    ]);
 
-    const touchedSet = new Set(presentEntities);
-    const touchedCodex = hotCodex.filter((c) => touchedSet.has(c.code));
+    const touchedCodex = hotCodex.filter(
+      (c) => c.category !== 'mechanic_law' && c.category !== 'foreshadowing' && touchedSet.has(c.code),
+    );
+    const touchedForeshadowing = hotCodex.filter(
+      (c) =>
+        (c.category === 'foreshadowing' || /^F-\d+/i.test(c.code)) &&
+        (touchedSet.has(c.code) || draftUpper.includes(c.code.toUpperCase())),
+    );
+    const touchedKm = knowledgeMatrix.filter(
+      (k) =>
+        draftUpper.includes(k.secret_code.toUpperCase()) ||
+        touchedSet.has(k.secret_code) ||
+        k.known_by.some((kb) => touchedSet.has(kb.entity_code)) ||
+        k.unknown_to.some((u) => touchedSet.has(u)),
+    );
+
+    const activeClusterIds = (() => {
+      const table = activeArc?.parsed_sections.beat_cluster_table ?? [];
+      if (table.length > 0) {
+        const matched = table.filter((r) =>
+          clusterMatchesChapterNum(r.cluster_id, chapter.chapter_num),
+        );
+        const list = matched.length > 0 ? matched : table.slice(0, 3);
+        return list.map((r) => `- ${r.cluster_id}${r.status ? ` ${r.status}` : ''}`);
+      }
+      return (activeArc?.parsed_sections.sec3_beat_clusters ?? [])
+        .slice(0, 3)
+        .map((line) => `- ${line.slice(0, 90)}`);
+    })();
 
     const l3: string[] = [
       `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 7 LOCK-IN DELTA EXTRACT ===`,
-      `\n--- HUMAN FINAL DRAFT ---\n${chapter.human_final_draft || chapter.ai_clean_draft}`,
-      `\n--- ACTIVE CODEX SUBSET TOUCHED (${touchedCodex.length}) ---`,
+      `\n--- HUMAN FINAL DRAFT ---\n${finalDraftText}`,
+      `\n--- THẺ CODEX XUẤT HIỆN (${touchedCodex.length}) ---`,
       ...touchedCodex.map((c) => `[${c.code}] ${c.name}: ${c.current_state}`),
     ];
 
-    if (rpgState) {
+    if (activeClusterIds.length > 0) {
+      l3.push(`\n--- CỤM NHỊP 03. LIÊN QUAN ---`, ...activeClusterIds);
+    }
+    if (touchedForeshadowing.length > 0) {
       l3.push(
-        `\n--- CURRENT RPG STATE (${rpgState.entity_code}) ---`,
-        JSON.stringify(
-          {
-            age: rpgState.age,
-            realm: rpgState.realm,
-            stats: rpgState.stats,
-            stat_caps: rpgState.stat_caps,
-            lilith_tier: rpgState.lilith_tier,
-            currency: rpgState.currency,
-            inventory: rpgState.inventory,
-          },
-          null,
-          2,
+        `\n--- PHỤC BÚT F-xxx LIÊN QUAN (${touchedForeshadowing.length}) ---`,
+        ...touchedForeshadowing.map((f) => `- [${f.code}] ${f.current_state || f.one_line_index}`),
+      );
+    }
+    if (touchedKm.length > 0) {
+      l3.push(
+        `\n--- MA TRẬN TRI THỨC LIÊN QUAN (${touchedKm.length}) ---`,
+        ...touchedKm.map(
+          (k) =>
+            `- [${k.secret_code}] ${k.fact_summary} (Chưa biết: ${k.unknown_to.join(', ') || '—'})`,
         ),
       );
     }
+    if (compactRpgLine) {
+      l3.push(`\n--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI ---\n${compactRpgLine}`);
+    }
 
     l3.push(
-      '\n--- OUTPUT CONTRACT (STRICT JSON LockinDelta — bridge_excerpt sẽ được code tính ghi đè) ---',
+      '\n--- OUTPUT CONTRACT (STRICT JSON LockinDelta — CHỈ trả biến động thực tế, bridge_excerpt code tự cắt) ---',
       '{"summary_short":"<=120 từ","no_repeat_checklist":"...","bridge_excerpt":"","rpg_delta":{"stat_changes":{},"skill_updates":[],"currency_delta":{},"inventory_add":[],"inventory_remove":[]},"codex_updates":[{"code":"CHAR_MC","action":"update","current_state":"..."}],"knowledge_updates":[],"foreshadowing_updates":[],"arc_03_marks":[],"milestone_alerts":[]}',
     );
 

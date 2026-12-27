@@ -23,6 +23,7 @@ interface AIProxyRequestBody {
   prefixCacheKey?: string;
   explicitCacheEnabled?: boolean;
   cacheTtlMinutes?: number;
+  cachedContentName?: string;
   // Backwards-compatible fields
   systemInstruction?: string;
   prompt?: string;
@@ -37,6 +38,7 @@ interface NormalizedTelemetry {
   outputTokens: number;
   cachedTokens: number;
   cacheMode: 'explicit' | 'implicit' | 'deepseek_disk' | 'none';
+  cacheName?: string;
   totalTokens: number;
   latencyMs: number;
   cacheHit: boolean;
@@ -61,7 +63,9 @@ function estimateCostUsd(
   const uncached = Math.max(0, inputTokens - cachedTokens);
   const rates =
     provider === 'deepseek'
-      ? { input: 0.27, cached: 0.07, output: 1.1 }
+      ? model === 'deepseek-reasoner'
+        ? { input: 0.55, cached: 0.14, output: 2.19 }
+        : { input: 0.27, cached: 0.07, output: 1.1 }
       : model === 'gemini-3.5-flash-lite'
         ? { input: 0.075, cached: 0.018, output: 0.3 }
         : { input: 0.15, cached: 0.0375, output: 0.6 };
@@ -273,17 +277,24 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
   const layer1EstTokens = estimateTokens(layer1);
   if (
     body.explicitCacheEnabled &&
-    body.prefixCacheKey &&
     layer1 &&
     layer1EstTokens >= 2048
   ) {
-    const cachedContentName = await tryGetOrCreateExplicitGeminiCache({
-      apiKey,
-      model,
-      prefixCacheKey: body.prefixCacheKey,
-      layer1FrozenPrefix: layer1,
-      ttlMinutes: body.cacheTtlMinutes ?? 45,
-    });
+    const providedHandle =
+      typeof body.cachedContentName === 'string' && body.cachedContentName.startsWith('cachedContents/')
+        ? body.cachedContentName
+        : null;
+    const cachedContentName =
+      providedHandle ??
+      (body.prefixCacheKey
+        ? await tryGetOrCreateExplicitGeminiCache({
+            apiKey,
+            model,
+            prefixCacheKey: body.prefixCacheKey,
+            layer1FrozenPrefix: layer1,
+            ttlMinutes: body.cacheTtlMinutes ?? 45,
+          })
+        : null);
 
     if (cachedContentName) {
       const explicitRes = await fetch(
@@ -335,6 +346,7 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
               outputTokens,
               cachedTokens,
               cacheMode: 'explicit',
+              cacheName: cachedContentName,
               totalTokens: json.usageMetadata?.totalTokenCount ?? inputTokens + outputTokens,
               latencyMs: Date.now() - startedAt,
               cacheHit: cachedTokens > 0,

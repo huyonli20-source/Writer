@@ -37,7 +37,8 @@ export interface OutlineSpec {
       text: string;
     }>;
     scene_end_hook: string;
-  }>; // <= 300 words total across 2-3 scenes
+    scene_break?: boolean;
+  }>; // <= 320 words total across 2-3 scenes
   audit_notes?: string[]; // Populated in Step 2
 }
 
@@ -80,6 +81,9 @@ export interface LockinDelta {
     name?: string;
     category?: string;
     one_line_index?: string;
+    public_layer?: string;
+    secret_layer?: string;
+    voice_speech?: string;
   }>;
   knowledge_updates: Array<{
     secret_code: string;

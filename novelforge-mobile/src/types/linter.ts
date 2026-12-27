@@ -31,10 +31,17 @@ export interface SceneClicheAlert {
   limit: number;
 }
 
+export interface AdjacentRepeatAlert {
+  sceneNo: number;
+  term: string;
+  sentenceSnippet: string;
+}
+
 export interface Tier1LintReport {
   matches: LintMatch[];
   clicheCounts: ClicheCount[];
   sceneClicheAlerts: SceneClicheAlert[];
+  adjacentRepeatAlerts?: AdjacentRepeatAlert[];
   errorCount: number;
   warningCount: number;
   styleCount: number;

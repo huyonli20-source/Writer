@@ -98,7 +98,9 @@ const AMBIGUOUS_SINGLE_WORDS = new Set([
 ]);
 
 const SKIP_COMMA_LIST_LABEL_RX =
-  /^(?:phạm vi cấm|nguyên tắc|lỗi cấu trúc|dùng sai khái niệm|hệ thống\s*\/|đại từ ngôi kể|xưng hô dàn nữ|danh xưng|người bản địa|thông báo trong khung|định danh vật chứa|từ thừa nghĩa|chồng động từ)/i;
+  /^(?:phạm vi cấm|nguyên tắc|lỗi cấu trúc|dùng sai khái niệm|hệ thống\s*\/|đại từ ngôi kể|xưng hô dàn nữ|danh xưng|người bản địa|thông báo trong khung|định danh vật chứa)/i;
+
+const FREQUENCY_CLICHE_LABELS_RX = /lặp dày|từ tủ ai|nhãn dẫn thoại|tần suất/i;
 
 /**
  * Strips trailing whitelist / reference notes such as "(Được dùng ...)", "(Tra 00c. ...)", "(Lưu ý: ...)"
@@ -134,6 +136,7 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
     replacements: string[],
     note: string,
     severity: 'error' | 'warning' | 'style',
+    kind: 'standard' | 'frequency_cliche' = 'standard',
   ) => {
     const normalized = normalizePhrase(term);
     if (normalized.length < 2 || normalized.length > 60) return;
@@ -153,6 +156,7 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
       flags: 'giu',
       severity,
       replacements: replacements.filter(Boolean),
+      ...(kind === 'frequency_cliche' ? { kind } : {}),
       note: note || currentSectionLabel,
     });
   };
@@ -247,7 +251,9 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
 
       if (!SKIP_COMMA_LIST_LABEL_RX.test(catLabel)) {
         const isClichéOrFrequency =
-          currentSectionNum === 4 || /lặp dày|từ tủ ai|nhãn dẫn thoại/i.test(catLabel);
+          currentSectionNum === 4 || FREQUENCY_CLICHE_LABELS_RX.test(catLabel);
+        const ruleKind: 'standard' | 'frequency_cliche' =
+          isClichéOrFrequency ? 'frequency_cliche' : 'standard';
         const chunks = splitTopLevelList(rawBody);
 
         for (const rawChunk of chunks) {
@@ -262,11 +268,66 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
             continue;
           }
 
-          // Extract inline parenthetical "(→ replacement)" or "(note)" (allowing trailing sentence period)
+          // Extract inline parenthetical "(→ replacement)" or "(example1, example2)" (allowing trailing sentence period)
           const parenMatch = chunk.match(/\(([^)]+)\)\s*[.;]?\s*$/);
           const parenText = parenMatch ? parenMatch[1].trim() : '';
           let headText = (parenMatch ? chunk.slice(0, parenMatch.index) : chunk).trim();
           if (!headText) continue;
+
+          // Handle category-with-examples entries in 00d, e.g.:
+          //   "gốc gọn (quát gọn, nói gọn, đứng gọn, hút gọn)"
+          //   "nhanh thừa nghĩa (liếc nhanh → liếc; quét nhanh → quan sát)"
+          //   "kèo (mọi biến thể: kèo này, chốt kèo...)"
+          //   "cực (cực nhanh, cực nhỏ)"
+          const isCategoryWithExamples =
+            parenText.length > 0 &&
+            !/^(?:->|=>|→)/.test(parenText) &&
+            (
+              /^gốc\s+/i.test(headText) ||
+              /thừa\s+nghĩa/i.test(headText) ||
+              /^mọi\s+biến\s+thể\s*:/i.test(parenText) ||
+              /^(?:cực|kèo|nhanh)$/i.test(normalizePhrase(headText))
+            );
+
+          if (isCategoryWithExamples) {
+            const inner = parenText
+              .replace(/^mọi\s+biến\s+thể\s*:\s*/i, '')
+              .replace(/\.{2,}|…/g, '')
+              .trim();
+            const exampleItems = inner.split(/[;,]+/).map((s) => s.trim()).filter(Boolean);
+            for (const ex of exampleItems) {
+              const exArrow = ex.match(/^(.+?)\s*(?:->|=>|→)\s*(.+)$/);
+              if (exArrow) {
+                const exBan = normalizePhrase(exArrow[1]);
+                const exReps = /cắt bỏ|xóa|bỏ thẳng/i.test(exArrow[2])
+                  ? []
+                  : splitCandidateTerms(exArrow[2]).slice(0, 4);
+                const exWords = exBan.split(/\s+/).filter(Boolean).length;
+                if (exBan.length >= 2 && exWords <= 6) {
+                  pushTerm(
+                    exBan,
+                    isClichéOrFrequency ? [] : exReps,
+                    `${catLabel} (${normalizePhrase(headText)})`,
+                    isClichéOrFrequency ? 'warning' : severity,
+                    ruleKind,
+                  );
+                }
+              } else {
+                const exBan = normalizePhrase(ex);
+                const exWords = exBan.split(/\s+/).filter(Boolean).length;
+                if (exBan.length >= 2 && exWords <= 6 && !/^(?:vd|ví dụ|v\.v)$/i.test(exBan)) {
+                  pushTerm(
+                    exBan,
+                    [],
+                    `${catLabel} (${normalizePhrase(headText)})`,
+                    isClichéOrFrequency ? 'warning' : severity,
+                    ruleKind,
+                  );
+                }
+              }
+            }
+            continue;
+          }
 
           // Handle quoted head followed by inline qualifier prose: `"quét" dùng cho mắt thường`, `"cô nương" với người quen`
           let inlineQualifier = '';
@@ -301,7 +362,7 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
             if (/[[\]…+"“”]|(?:\.{3})|[:()]/.test(variant)) continue;
             const wordCount = variant.split(/\s+/).filter(Boolean).length;
             if (wordCount > 6) continue;
-            if (wordCount === 1 && AMBIGUOUS_SINGLE_WORDS.has(variant.toLowerCase())) continue;
+            if (wordCount === 1 && AMBIGUOUS_SINGLE_WORDS.has(variant.toLowerCase()) && !isClichéOrFrequency) continue;
             if (wordCount === 1 && isConditional) continue;
 
             const itemSeverity: 'error' | 'warning' | 'style' =
@@ -310,7 +371,13 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
               ? `${catLabel}: ${normalizePhrase(parenText).slice(0, 90)}`
               : catLabel;
 
-            pushTerm(variant, isConditional || isClichéOrFrequency ? [] : replacements, note, itemSeverity);
+            pushTerm(
+              variant,
+              isConditional || isClichéOrFrequency ? [] : replacements,
+              note,
+              itemSeverity,
+              ruleKind,
+            );
           }
         }
         continue;
@@ -414,11 +481,40 @@ export function parse00cMarkdownToRules(markdown: string): StructuredRuleItem[] 
       continue;
     }
 
-    const arrowMatch = line.match(/^[-*•●\d.)\s]*(.+?)\s*(?:->|=>|→|:)\s*(.+)$/);
+    // Inverse mapping inside 00c positive bullets:
+    // e.g. `● **Biểu cảm quen tay:** thoáng sững (thay "khựng"), nhíu mày (thay chuẩn cho "chíu mày / cau mày")`
+    let matchedInverse = false;
+    const inverseRx = /([^,;()•●:–—-]+?)\s*\((?:thay(?:\s+chuẩn\s+cho)?|thay\s+cho)\s*["“”'«`]([^"“”'»`)]+)["“”'»`]\)/gi;
+    let inv: RegExpExecArray | null;
+    while ((inv = inverseRx.exec(line)) !== null) {
+      const goodTerm = normalizePhrase(inv[1].replace(/^[-*•●]\s*\*\*[^*]+\*\*:?\s*/, ''));
+      const badTermsRaw = inv[2];
+      if (goodTerm.length < 2 || goodTerm.length > 60) continue;
+      const badTerms = badTermsRaw
+        .split(/\s*[/,;]\s*/)
+        .map((b) => normalizePhrase(b))
+        .filter((b) => b.length >= 2 && b.length <= 50);
+      for (const bad of badTerms) {
+        matchedInverse = true;
+        const idx = rules.length + 1;
+        rules.push({
+          id: `auto_00c_${idx}`,
+          code: `00c.${String(idx).padStart(2, '0')}`,
+          label: bad,
+          pattern: bad,
+          replacements: [goodTerm],
+          note: currentLabel,
+        });
+      }
+    }
+    if (matchedInverse) continue;
+
+    // Only parse explicit arrow mappings (->, =>, →). Do NOT split plain "**Category:** word1, word2" on ":"
+    const arrowMatch = line.match(/^[-*•●\d.)\s]*(.+?)\s*(?:->|=>|→)\s*(.+)$/);
     if (arrowMatch) {
       const key = normalizePhrase(arrowMatch[1]);
       const reps = splitCandidateTerms(arrowMatch[2]).slice(0, 6);
-      if (key.length >= 2 && key.length <= 50 && reps.length > 0) {
+      if (key.length >= 2 && key.length <= 50 && reps.length > 0 && !/^\*\*/.test(arrowMatch[1].trim())) {
         const idx = rules.length + 1;
         rules.push({
           id: `auto_00c_${idx}`,
@@ -693,6 +789,22 @@ function extractDynamicKeywords(section: MarkdownSection): string[] {
     addPhrases(m[1]);
   }
 
+  // Also index unbolded Title-Cased Vietnamese/English domain terms (2-4 words) & bullet lead labels in IV (TẦNG A)
+  for (const rawLine of section.body.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    const bulletLabel = trimmed.match(/^[-*•●○]\s*([^:\n]{3,42}):/);
+    if (bulletLabel) {
+      addPhrases(bulletLabel[1]);
+    }
+  }
+  const domainTerms = section.body.match(/\b[A-ZĐÀ-Ỹ][\p{L}0-9]*(?:\s+[A-ZĐÀ-Ỹ][\p{L}0-9]*){1,3}\b/gu) ?? [];
+  for (const term of domainTerms.slice(0, 40)) {
+    const clean = term.trim().toLowerCase();
+    if (clean.length >= 5 && clean.length <= 36 && !STOP_WORDS.has(clean)) {
+      keywords.add(clean);
+    }
+  }
+
   return Array.from(keywords);
 }
 
@@ -785,4 +897,151 @@ export function extractRelevant00bBranches(
     totalBranches: sections.length,
     reductionPct,
   };
+}
+
+export interface ParsedLawCodexItem {
+  code: string;
+  name: string;
+  aliases: string[];
+  one_line_index: string;
+  public_layer: string;
+  current_state: string;
+  section_heading: string;
+  source: '00b';
+}
+
+export interface LawCodexDiffPreview {
+  toCreate: ParsedLawCodexItem[];
+  toUpdate: Array<{ incoming: ParsedLawCodexItem; existingCode: string; prevLen: number; nextLen: number }>;
+  unchangedCount: number;
+  toArchiveCodes: string[];
+}
+
+function slugifyLawCode(raw: string): string {
+  const cleaned = raw
+    .replace(/^[IVX\d]+[.):\-\s]+/i, '')
+    .replace(/\([^)]*\)/g, ' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase();
+  return `LAW_${(cleaned || 'RULE').slice(0, 28)}`;
+}
+
+/**
+ * Splits 00b. Markdown into granular LAW_* Codex entries so code-only keyword/alias scanning
+ * can load only the exact laws/settings appearing in a cluster, scene, or draft.
+ * Supports re-importing updated 00b. documents via diffLawCodexImport().
+ */
+export function parse00bMarkdownToLawItems(markdown: string): ParsedLawCodexItem[] {
+  const trimmed = unescapeGdocMd(markdown || '').trim();
+  if (!trimmed) return [];
+
+  const branches = splitIntoGranularBranches(trimmed).filter(
+    (s) => !(s.heading === 'Mở đầu' && s.fullText.length < 300),
+  );
+  const usedCodes = new Set<string>();
+  const items: ParsedLawCodexItem[] = [];
+
+  for (const sec of branches) {
+    const titlePart = sec.heading.includes('›')
+      ? sec.heading.split('›').slice(1).join(' ').trim()
+      : sec.heading.trim();
+    const baseCode = slugifyLawCode(titlePart);
+    let code = baseCode;
+    let suffix = 2;
+    while (usedCodes.has(code)) {
+      code = `${baseCode}_${suffix}`;
+      suffix += 1;
+    }
+    usedCodes.add(code);
+
+    const keywords = extractDynamicKeywords(sec);
+    const aliases = Array.from(
+      new Set(
+        [titlePart, ...keywords.slice(0, 12)]
+          .map((a) => a.trim())
+          .filter((a) => a.length >= 2 && a.length <= 42),
+      ),
+    ).slice(0, 12);
+
+    const bodyClean = sec.body.replace(/\n{3,}/g, '\n\n').trim();
+    const firstLine = bodyClean
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^[-*•●>#\s]+/, '').replace(/[*`]/g, '').trim())
+      .find((l) => l.length > 0) ?? titlePart;
+    const oneLine = firstLine.length > 90 ? `${firstLine.slice(0, 87)}...` : firstLine;
+
+    items.push({
+      code,
+      name: titlePart.slice(0, 80),
+      aliases,
+      one_line_index: oneLine,
+      public_layer: bodyClean,
+      current_state: `Nguồn 00b · ${sec.heading.slice(0, 60)}`,
+      section_heading: sec.heading,
+      source: '00b',
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Computes create / update / unchanged / archive diff when re-importing an updated 00b. doc
+ * into existing mechanic_law Codex entries. Only auto-archives entries previously tagged source='00b'.
+ */
+export function diffLawCodexImport(
+  incoming: ParsedLawCodexItem[],
+  existingCodex: Array<{
+    code: string;
+    category: string;
+    status: string;
+    public_layer: string;
+    name: string;
+    metadata?: Record<string, unknown>;
+  }>,
+): LawCodexDiffPreview {
+  const existingLaws = existingCodex.filter((c) => c.category === 'mechanic_law');
+  const existingByCode = new Map(existingLaws.map((c) => [c.code.trim().toUpperCase(), c]));
+  const incomingCodeSet = new Set(incoming.map((i) => i.code.trim().toUpperCase()));
+
+  const toCreate: ParsedLawCodexItem[] = [];
+  const toUpdate: LawCodexDiffPreview['toUpdate'] = [];
+  let unchangedCount = 0;
+
+  for (const item of incoming) {
+    const key = item.code.trim().toUpperCase();
+    const prev = existingByCode.get(key);
+    if (!prev) {
+      toCreate.push(item);
+      continue;
+    }
+    const prevText = (prev.public_layer || '').trim();
+    const nextText = item.public_layer.trim();
+    if (prevText === nextText && prev.status !== 'archived' && prev.name === item.name) {
+      unchangedCount += 1;
+    } else {
+      toUpdate.push({
+        incoming: item,
+        existingCode: prev.code,
+        prevLen: prevText.length,
+        nextLen: nextText.length,
+      });
+    }
+  }
+
+  const toArchiveCodes = existingLaws
+    .filter(
+      (c) =>
+        c.status !== 'archived' &&
+        c.metadata?.source === '00b' &&
+        !incomingCodeSet.has(c.code.trim().toUpperCase()),
+    )
+    .map((c) => c.code);
+
+  return { toCreate, toUpdate, unchangedCount, toArchiveCodes };
 }

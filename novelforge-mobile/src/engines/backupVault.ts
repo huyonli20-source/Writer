@@ -83,26 +83,33 @@ export async function restoreBackupSnapshot(
   const { codex_entries, knowledge_matrix, rpg_state, active_arc_outline, chapter, rule_docs } =
     snapshot.payload;
 
-  for (const entry of codex_entries) {
-    await adapter.saveCodexEntry(entry);
-  }
-  for (const km of knowledge_matrix) {
-    await adapter.saveKnowledgeEntry(km);
-  }
-  for (const rpg of rpg_state) {
-    await adapter.saveRpgState(rpg);
-  }
-  if (active_arc_outline) {
-    await adapter.saveArcOutline(active_arc_outline);
-  }
-  if (chapter) {
-    await adapter.saveChapter(chapter);
-  }
-  if (rule_docs && rule_docs.length > 0) {
-    for (const doc of rule_docs) {
-      await adapter.saveRuleDoc(doc);
-    }
-  }
+  // Delete post-snapshot records in codex_entries & knowledge_matrix for true rollback semantics
+  const [existingCodex, existingKnowledge] = await Promise.all([
+    adapter.getCodexEntries(snapshot.project_id),
+    adapter.getKnowledgeMatrix(snapshot.project_id),
+  ]);
+  const keepCodexIds = new Set(codex_entries.map((c) => c.id));
+  const keepKnowledgeIds = new Set(knowledge_matrix.map((k) => k.id));
+
+  await Promise.all([
+    ...existingCodex
+      .filter((c) => !keepCodexIds.has(c.id))
+      .map((c) => adapter.deleteCodexEntry(c.id)),
+    ...existingKnowledge
+      .filter((k) => !keepKnowledgeIds.has(k.id))
+      .map((k) => adapter.deleteKnowledgeEntry(k.id)),
+  ]);
+
+  await Promise.all([
+    ...codex_entries.map((entry) => adapter.saveCodexEntry(entry)),
+    ...knowledge_matrix.map((km) => adapter.saveKnowledgeEntry(km)),
+    ...rpg_state.map((rpg) => adapter.saveRpgState(rpg)),
+    ...(active_arc_outline ? [adapter.saveArcOutline(active_arc_outline)] : []),
+    ...(chapter ? [adapter.saveChapter(chapter)] : []),
+    ...(rule_docs && rule_docs.length > 0
+      ? rule_docs.map((doc) => adapter.saveRuleDoc(doc))
+      : []),
+  ]);
 
   return {
     codexEntries: codex_entries,

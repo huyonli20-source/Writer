@@ -131,6 +131,7 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
       prefixCacheKey: payload.prefixCacheKey,
       explicitCacheEnabled: payload.explicitCacheEnabled,
       cacheTtlMinutes: payload.cacheTtlMinutes,
+      cachedContentName: (payload as { cachedContentName?: string }).cachedContentName,
     },
     {
       GEMINI_API_KEY: context.env.GEMINI_API_KEY,
@@ -153,6 +154,7 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
       outputTokens: number;
       cachedTokens: number;
       cacheMode?: 'explicit' | 'implicit' | 'deepseek_disk' | 'none';
+      cacheName?: string;
       totalTokens: number;
       latencyMs: number;
       cacheHit: boolean;
@@ -161,25 +163,85 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
   };
 
   const completedAt = new Date().toISOString();
+  const currentStepKey = payload.stepKey ?? STEP_KEYS[payload.stepNumber - 1];
   const nextStepKey = payload.stepNumber < 7 ? STEP_KEYS[payload.stepNumber] : 'step7_lockin';
   let checkpointWarning: string | undefined;
 
-  // Persist checkpoint progression to Supabase if server-side credentials are configured
+  // Persist checkpoint progression (including checkpoint_data & step_logs) to Supabase if configured
   if (context.env.SUPABASE_URL && context.env.SUPABASE_SERVICE_ROLE_KEY) {
     const baseUrl = context.env.SUPABASE_URL.replace(/\/+$/, '');
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      apikey: context.env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${context.env.SUPABASE_SERVICE_ROLE_KEY}`,
+    };
     try {
+      let existingCheckpoint: Record<string, unknown> = {};
+      let existingLogs: Array<Record<string, unknown>> = [];
+      const getRes = await fetch(
+        `${baseUrl}/rest/v1/pipeline_runs?id=eq.${encodeURIComponent(payload.runId)}&select=checkpoint_data,step_logs`,
+        { headers: authHeaders },
+      );
+      if (getRes.ok) {
+        const rows = (await getRes.json()) as Array<{
+          checkpoint_data?: Record<string, unknown>;
+          step_logs?: Array<Record<string, unknown>>;
+        }>;
+        if (rows[0]?.checkpoint_data && typeof rows[0].checkpoint_data === 'object') {
+          existingCheckpoint = rows[0].checkpoint_data;
+        }
+        if (Array.isArray(rows[0]?.step_logs)) {
+          existingLogs = rows[0].step_logs;
+        }
+      }
+
+      const prevOutputs =
+        existingCheckpoint.step_outputs && typeof existingCheckpoint.step_outputs === 'object'
+          ? (existingCheckpoint.step_outputs as Record<string, string>)
+          : {};
+      const prevStatuses =
+        existingCheckpoint.step_statuses && typeof existingCheckpoint.step_statuses === 'object'
+          ? (existingCheckpoint.step_statuses as Record<string, string>)
+          : {};
+
+      const nextLogEntry = {
+        step: currentStepKey,
+        provider: aiResult.telemetry.provider,
+        model: aiResult.telemetry.model,
+        thinking: aiResult.telemetry.thinkingLevel ?? payload.thinkingLevel ?? 'low',
+        input_tokens: aiResult.telemetry.inputTokens,
+        cached_tokens: aiResult.telemetry.cachedTokens,
+        cache_hit_pct:
+          aiResult.telemetry.inputTokens > 0
+            ? Math.min(
+                100,
+                Math.round((aiResult.telemetry.cachedTokens / aiResult.telemetry.inputTokens) * 100),
+              )
+            : 0,
+        cache_mode: aiResult.telemetry.cacheMode ?? 'none',
+        output_tokens: aiResult.telemetry.outputTokens,
+        est_cost_usd: aiResult.telemetry.estimatedCostUsd ?? 0,
+        duration_ms: aiResult.telemetry.latencyMs,
+        completed_at: completedAt,
+      };
+
       const patchRes = await fetch(
         `${baseUrl}/rest/v1/pipeline_runs?id=eq.${encodeURIComponent(payload.runId)}`,
         {
           method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            apikey: context.env.SUPABASE_SERVICE_ROLE_KEY,
-            Authorization: `Bearer ${context.env.SUPABASE_SERVICE_ROLE_KEY}`,
-          },
+          headers: authHeaders,
           body: JSON.stringify({
             current_step: nextStepKey,
-            status: payload.stepNumber === 7 ? 'completed' : 'running',
+            status: payload.stepNumber === 7 ? 'completed' : 'paused_checkpoint',
+            checkpoint_data: {
+              ...existingCheckpoint,
+              step_outputs: { ...prevOutputs, [currentStepKey]: aiResult.text },
+              step_statuses: { ...prevStatuses, [currentStepKey]: 'completed' },
+            },
+            step_logs: [
+              ...existingLogs.filter((l) => l.step !== currentStepKey),
+              nextLogEntry,
+            ],
             updated_at: completedAt,
           }),
         },

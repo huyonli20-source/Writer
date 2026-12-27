@@ -110,6 +110,7 @@ export interface StructuredRuleItem {
   severity?: 'error' | 'warning' | 'style';
   replacements?: string[];
   tone_scope?: ToneKey[];
+  kind?: 'standard' | 'frequency_cliche';
   note: string;
 }
 

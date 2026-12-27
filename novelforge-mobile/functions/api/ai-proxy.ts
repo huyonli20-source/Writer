@@ -56,6 +56,7 @@ export interface ProxyPayload {
   prefixCacheKey?: string;
   explicitCacheEnabled?: boolean;
   cacheTtlMinutes?: number;
+  cachedContentName?: string;
   systemInstruction?: string;
   prompt?: string;
 }
@@ -78,7 +79,9 @@ function estimateCostUsd(
   const uncached = Math.max(0, inputTokens - cachedTokens);
   const rates =
     provider === 'deepseek'
-      ? { input: 0.27, cached: 0.07, output: 1.1 }
+      ? model === 'deepseek-reasoner'
+        ? { input: 0.55, cached: 0.14, output: 2.19 }
+        : { input: 0.27, cached: 0.07, output: 1.1 }
       : model === 'gemini-3.5-flash-lite'
         ? { input: 0.075, cached: 0.018, output: 0.3 }
         : { input: 0.15, cached: 0.0375, output: 0.6 };
@@ -301,13 +304,19 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
   const layer1EstTokens = estimateTokens(layer1);
   if (body.explicitCacheEnabled && layer1 && layer1EstTokens >= 2048) {
     try {
-      const cachedName = await tryGetOrCreateExplicitGeminiCache({
-        apiKey: geminiKey,
-        model,
-        prefixCacheKey: body.prefixCacheKey,
-        layer1FrozenPrefix: layer1,
-        ttlMinutes: body.cacheTtlMinutes ?? 45,
-      });
+      const providedHandle =
+        typeof body.cachedContentName === 'string' && body.cachedContentName.startsWith('cachedContents/')
+          ? body.cachedContentName
+          : null;
+      const cachedName =
+        providedHandle ??
+        (await tryGetOrCreateExplicitGeminiCache({
+          apiKey: geminiKey,
+          model,
+          prefixCacheKey: body.prefixCacheKey,
+          layer1FrozenPrefix: layer1,
+          ttlMinutes: body.cacheTtlMinutes ?? 45,
+        }));
       if (cachedName) {
         const thinkingBudget = mapThinkingBudget(safeThinking);
         const genRes = await fetch(
@@ -356,6 +365,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
                 outputTokens,
                 cachedTokens,
                 cacheMode: 'explicit',
+                cacheName: cachedName,
                 totalTokens: genJson.usageMetadata?.totalTokenCount ?? inputTokens + outputTokens,
                 latencyMs: Date.now() - startedAt,
                 cacheHit: cachedTokens > 0,

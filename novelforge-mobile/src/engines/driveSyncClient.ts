@@ -95,19 +95,33 @@ function getGoogleOAuth2Api(): GoogleAccountsOAuth2 | null {
   return g?.accounts?.oauth2 ?? null;
 }
 
+export const DRIVE_OAUTH_EXPIRED_EVENT = 'novelforge:drive-oauth-expired';
+const DRIVE_OAUTH_EXPIRY_BUFFER_MS = 60_000;
+
+function notifyOAuthExpired(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DRIVE_OAUTH_EXPIRED_EVENT));
+  }
+}
+
 function readOAuthSession(): StoredOAuthSession | null {
-  if (memoryOAuthSession && memoryOAuthSession.expiresAt > Date.now() + 30_000) {
+  if (memoryOAuthSession && memoryOAuthSession.expiresAt > Date.now() + DRIVE_OAUTH_EXPIRY_BUFFER_MS) {
     return memoryOAuthSession;
   }
+  const hadMemorySession = Boolean(memoryOAuthSession);
   try {
     const raw = globalThis.sessionStorage?.getItem(DRIVE_OAUTH_STORAGE_KEY);
-    if (!raw) return null;
+    if (!raw) {
+      memoryOAuthSession = null;
+      if (hadMemorySession) notifyOAuthExpired();
+      return null;
+    }
     const parsed = JSON.parse(raw) as Partial<StoredOAuthSession>;
     if (
       typeof parsed.accessToken === 'string' &&
       parsed.accessToken &&
       typeof parsed.expiresAt === 'number' &&
-      parsed.expiresAt > Date.now() + 30_000
+      parsed.expiresAt > Date.now() + DRIVE_OAUTH_EXPIRY_BUFFER_MS
     ) {
       memoryOAuthSession = {
         accessToken: parsed.accessToken,
@@ -117,6 +131,9 @@ function readOAuthSession(): StoredOAuthSession | null {
       return memoryOAuthSession;
     }
     globalThis.sessionStorage?.removeItem(DRIVE_OAUTH_STORAGE_KEY);
+    memoryOAuthSession = null;
+    notifyOAuthExpired();
+    return null;
   } catch {
     // Ignore restricted storage errors
   }

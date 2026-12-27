@@ -28,6 +28,12 @@ import {
   type ParsedHotProfile01,
   type ParsedRelationshipRow,
 } from '../../engines/codex01Parser';
+import {
+  diffLawCodexImport,
+  parse00bMarkdownToLawItems,
+  type LawCodexDiffPreview,
+  type ParsedLawCodexItem,
+} from '../../engines/ruleDocParser';
 import { createUuid } from '../../utils/uuid';
 import { HorizontalChipBar } from '../ui/MobilePrimitives';
 
@@ -39,9 +45,12 @@ interface CodexSheetProps {
   rpgState: RpgStateRecord | null;
   codexHistory: CodexHistoryRecord[];
   backupSnapshots: BackupSnapshotRecord[];
-  initialSubTab?: 'active' | 'rpg' | 'archive' | 'vault';
+  initialSubTab?: 'active' | 'laws' | 'rpg' | 'archive' | 'vault';
+  doc00bContent?: string;
   onSaveCodexEntry: (entry: CodexEntry) => Promise<void>;
+  onDeleteCodexEntry?: (entryId: string) => Promise<void>;
   onSaveKnowledgeEntry: (entry: KnowledgeMatrixEntry) => Promise<void>;
+  onDeleteKnowledgeEntry?: (entryId: string) => Promise<void>;
   onSaveRpgState: (state: RpgStateRecord) => Promise<void>;
   onCreateManualBackup: () => Promise<void>;
   onRestoreBackup: (snapshot: BackupSnapshotRecord) => Promise<void>;
@@ -51,6 +60,11 @@ interface CodexSheetProps {
     sourceName: string,
     parsedProfile?: ParsedHotProfile01,
     options?: { createBackup?: boolean },
+  ) => Promise<number>;
+  onImportLawCodexItems?: (
+    items: ParsedLawCodexItem[],
+    toArchiveCodes: string[],
+    sourceName: string,
   ) => Promise<number>;
 }
 
@@ -73,18 +87,35 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   codexHistory,
   backupSnapshots,
   initialSubTab = 'active',
+  doc00bContent,
   onSaveCodexEntry,
+  onDeleteCodexEntry,
   onSaveKnowledgeEntry,
+  onDeleteKnowledgeEntry,
   onSaveRpgState,
   onCreateManualBackup,
   onRestoreBackup,
   onPushBackupToDrive,
   onImportCodex01Items,
+  onImportLawCodexItems,
 }) => {
-  const [subTab, setSubTab] = useState<'active' | 'rpg' | 'archive' | 'vault'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'active' | 'laws' | 'rpg' | 'archive' | 'vault'>(initialSubTab);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [lawSearchQuery, setLawSearchQuery] = useState('');
+  const [pendingLawImport, setPendingLawImport] = useState<{
+    fileName: string;
+    items: ParsedLawCodexItem[];
+    diff: LawCodexDiffPreview;
+  } | null>(null);
+  const [importingLawFile, setImportingLawFile] = useState(false);
+  const lawFileInputRef = useRef<HTMLInputElement | null>(null);
   const [editingEntry, setEditingEntry] = useState<CodexEntry | null>(null);
+  const [editingAliasesText, setEditingAliasesText] = useState('');
+  const [codexFormError, setCodexFormError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showAddKnowledge, setShowAddKnowledge] = useState(false);
+  const [editingKmId, setEditingKmId] = useState<string | null>(null);
   const [newSecretCode, setNewSecretCode] = useState('');
   const [newFactSummary, setNewFactSummary] = useState('');
   const [newUnknownTo, setNewUnknownTo] = useState('');
@@ -100,6 +131,10 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   // Local editable RPG state draft synced from prop
   const [rpgDraft, setRpgDraft] = useState<RpgStateRecord | null>(rpgState);
   const [rpgSavedToast, setRpgSavedToast] = useState(false);
+
+  React.useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   React.useEffect(() => {
     setRpgDraft(rpgState);
@@ -158,22 +193,103 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     }
   };
 
-  const activeEntries = useMemo(
-    () =>
-      codexEntries.filter(
-        (e) =>
-          e.status !== 'archived' &&
-          (categoryFilter === 'all' || e.category === categoryFilter),
-      ),
-    [codexEntries, categoryFilter],
-  );
+  const activeEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return codexEntries.filter((e) => {
+      if (e.status === 'archived') return false;
+      if (categoryFilter !== 'all' && e.category !== categoryFilter) return false;
+      if (!q) return true;
+      return (
+        e.name.toLowerCase().includes(q) ||
+        e.code.toLowerCase().includes(q) ||
+        e.one_line_index.toLowerCase().includes(q) ||
+        e.aliases.some((a) => a.toLowerCase().includes(q))
+      );
+    });
+  }, [codexEntries, categoryFilter, searchQuery]);
 
   const archivedEntries = useMemo(
     () => codexEntries.filter((e) => e.status === 'archived'),
     [codexEntries],
   );
 
+  const lawEntries = useMemo(() => {
+    const q = lawSearchQuery.trim().toLowerCase();
+    return codexEntries.filter((e) => {
+      if (e.status === 'archived' || e.category !== 'mechanic_law') return false;
+      if (!q) return true;
+      return (
+        e.name.toLowerCase().includes(q) ||
+        e.code.toLowerCase().includes(q) ||
+        e.one_line_index.toLowerCase().includes(q) ||
+        e.public_layer.toLowerCase().includes(q) ||
+        (e.aliases ?? []).some((a) => a.toLowerCase().includes(q))
+      );
+    });
+  }, [codexEntries, lawSearchQuery]);
+
+  const handlePrepareLawImportFrom00b = () => {
+    if (!doc00bContent?.trim()) return;
+    const items = parse00bMarkdownToLawItems(doc00bContent);
+    const diff = diffLawCodexImport(items, codexEntries);
+    setPendingLawImport({ fileName: '00b. (hiện có trong ứng dụng)', items, diff });
+  };
+
+  const handleLawFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const items = parse00bMarkdownToLawItems(text);
+    const diff = diffLawCodexImport(items, codexEntries);
+    setPendingLawImport({ fileName: file.name, items, diff });
+  };
+
+  const handleConfirmLawImport = async () => {
+    if (!pendingLawImport || !onImportLawCodexItems || importingLawFile) return;
+    setImportingLawFile(true);
+    try {
+      await onImportLawCodexItems(
+        pendingLawImport.items,
+        pendingLawImport.diff.toArchiveCodes,
+        pendingLawImport.fileName,
+      );
+      setPendingLawImport(null);
+    } finally {
+      setImportingLawFile(false);
+    }
+  };
+
+  const handleCreateLawEntry = () => {
+    setCodexFormError(null);
+    setEditingAliasesText('');
+    setEditingEntry({
+      id: createUuid(),
+      project_id: projectId,
+      code: `LAW_${Date.now().toString().slice(-4)}`,
+      category: 'mechanic_law',
+      name: '',
+      aliases: [],
+      status: 'active',
+      one_line_index: '',
+      public_layer: '',
+      secret_layer: '',
+      voice_speech: '',
+      current_state: 'Luật thủ công',
+      metadata: { source: 'manual' },
+      updated_at: new Date().toISOString(),
+    });
+  };
+
+  const openEditCodex = (entry: CodexEntry) => {
+    setCodexFormError(null);
+    setEditingEntry(entry);
+    setEditingAliasesText((entry.aliases ?? []).join(', '));
+  };
+
   const handleCreateCodex = () => {
+    setCodexFormError(null);
+    setEditingAliasesText('');
     setEditingEntry({
       id: createUuid(),
       project_id: projectId,
@@ -194,9 +310,32 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
 
   const handleSaveEntryForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingEntry || !editingEntry.name.trim()) return;
+    if (!editingEntry || !editingEntry.name.trim()) {
+      setCodexFormError('Vui lòng nhập tên thực thể.');
+      return;
+    }
+    const cleanCode = editingEntry.code.trim();
+    if (!cleanCode) {
+      setCodexFormError('Mã Codex không được để trống.');
+      return;
+    }
+    const duplicate = codexEntries.find(
+      (c) => c.id !== editingEntry.id && c.code.trim().toUpperCase() === cleanCode.toUpperCase(),
+    );
+    if (duplicate) {
+      setCodexFormError(`Mã "${cleanCode}" đã tồn tại ở hồ sơ "${duplicate.name}".`);
+      return;
+    }
+    const parsedAliases = Array.from(
+      new Set(
+        editingAliasesText
+          .split(',')
+          .map((a) => a.trim())
+          .filter(Boolean),
+      ),
+    );
     let nextMetadata = editingEntry.metadata;
-    if (editingEntry.category === 'relationship' || editingEntry.code === 'REL_MATRIX') {
+    if (editingEntry.category === 'relationship' || cleanCode.toUpperCase() === 'REL_MATRIX') {
       const parsedRows = editingEntry.public_layer
         .split(/\r?\n/)
         .map((l) => l.replace(/^[-*•]\s*/, '').trim())
@@ -217,31 +356,68 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     }
     await onSaveCodexEntry({
       ...editingEntry,
+      code: cleanCode,
+      aliases: parsedAliases,
       metadata: nextMetadata,
       updated_at: new Date().toISOString(),
     });
+    setCodexFormError(null);
     setEditingEntry(null);
+  };
+
+  const handleOpenEditKnowledge = (km: KnowledgeMatrixEntry) => {
+    setEditingKmId(km.id);
+    setNewSecretCode(km.secret_code);
+    setNewFactSummary(km.fact_summary);
+    setNewUnknownTo(km.unknown_to.join(', '));
+    setShowAddKnowledge(true);
   };
 
   const handleAddKnowledge = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSecretCode.trim() || !newFactSummary.trim()) return;
+    const existing = editingKmId ? knowledgeMatrix.find((k) => k.id === editingKmId) : null;
     await onSaveKnowledgeEntry({
-      id: createUuid(),
+      id: existing?.id ?? createUuid(),
       project_id: projectId,
       secret_code: newSecretCode.trim(),
       fact_summary: newFactSummary.trim(),
-      known_by: [],
+      known_by: existing?.known_by ?? [],
       unknown_to: newUnknownTo
         .split(',')
-        .map((s) => s.trim())
+        .map((s) => s.trim().toUpperCase())
         .filter(Boolean),
-      hard_guardrail: true,
+      hard_guardrail: existing?.hard_guardrail ?? true,
       updated_at: new Date().toISOString(),
     });
+    setEditingKmId(null);
     setNewSecretCode('');
     setNewFactSummary('');
+    setNewUnknownTo('');
     setShowAddKnowledge(false);
+  };
+
+  const handleCreateDefaultRpg = async () => {
+    const fresh: RpgStateRecord = {
+      id: createUuid(),
+      project_id: projectId,
+      entity_code: 'CHAR_RYAN',
+      chapter_num: currentChapterNum,
+      is_current: true,
+      age: 24,
+      realm: 'Chưa thiết lập cảnh giới',
+      stats: { str: 10, con: 10, agi: 10, spi: 10, hidden_decimals: {} },
+      stat_caps: { cap_bonus_pct: 0, current_cap: 40 },
+      lilith_tier: 0,
+      skills: [],
+      techniques: [],
+      traits: [],
+      currency: { gold: 0, silver: 0, copper: 0, contribution: 0 },
+      inventory: [],
+      created_at: new Date().toISOString(),
+    };
+    setRpgDraft(fresh);
+    await onSaveRpgState(fresh);
   };
 
   const handleUpdateRpgCapBonus = (bonusPct: number) => {
@@ -296,12 +472,13 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Sticky 4 Sub-tabs */}
+      {/* Sticky 5 Sub-tabs */}
       <div className="sticky top-0 z-10 -mx-4 sm:-mx-5 px-4 sm:px-5 pt-0.5 pb-2 sepia:bg-[#F7F0DE]/95 dark:bg-[#13161E]/95 oled:bg-[#090A0D]/95 backdrop-blur-md">
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#141720] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
+        <div className="grid grid-cols-5 gap-1 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#141720] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
           {(
             [
               { id: 'active', label: '01. Dùng' },
+              { id: 'laws', label: 'Luật' },
               { id: 'rpg', label: 'Chỉ số' },
               { id: 'archive', label: '02. Kho' },
               { id: 'vault', label: 'Sao lưu' },
@@ -311,7 +488,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`min-h-[44px] px-1 rounded-xl text-xs font-semibold nf-tap whitespace-nowrap cursor-pointer ${
+              className={`min-h-[44px] px-1 rounded-xl text-[11px] sm:text-xs font-semibold nf-tap whitespace-nowrap cursor-pointer ${
                 subTab === tab.id
                   ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#232836] dark:text-[#F7F4EC] oled:bg-[#1A1E28] shadow-sm'
                   : 'text-[#6F5F4B] dark:text-[#8E95A2]'
@@ -386,6 +563,16 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             </button>
           </div>
 
+          {/* Search box */}
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Tìm theo tên, mã (CHAR_...), alias hoặc tóm tắt..."
+            aria-label="Tìm kiếm hồ sơ Codex"
+            className="w-full min-h-[42px] rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#262B38] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] px-3.5 text-xs focus:outline-none focus:border-[#C89B54]"
+          />
+
           {/* Local 01. File Import Preview */}
           {pendingImport && (
             <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/8 p-3.5 space-y-2.5 text-xs">
@@ -455,6 +642,11 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               onSubmit={handleSaveEntryForm}
               className="rounded-2xl border border-[#C89B54]/60 bg-white dark:bg-[#141720] p-4 space-y-3"
             >
+              {codexFormError && (
+                <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+                  {codexFormError}
+                </div>
+              )}
               <div className="grid grid-cols-3 gap-2">
                 <input
                   value={editingEntry.code}
@@ -497,6 +689,12 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs"
               />
               <input
+                value={editingAliasesText}
+                onChange={(e) => setEditingAliasesText(e.target.value)}
+                placeholder="Biệt danh / Aliases (cách nhau dấu phẩy để quét tự động ở Bước 2)"
+                className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 text-xs"
+              />
+              <input
                 value={editingEntry.one_line_index}
                 onChange={(e) =>
                   setEditingEntry({ ...editingEntry, one_line_index: e.target.value })
@@ -536,7 +734,10 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setEditingEntry(null)}
+                  onClick={() => {
+                    setCodexFormError(null);
+                    setEditingEntry(null);
+                  }}
                   className="min-h-[40px] px-3.5 rounded-xl text-xs text-neutral-500 cursor-pointer"
                 >
                   Hủy
@@ -554,14 +755,19 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
 
           {/* Active Entries List */}
           <div className="space-y-2.5">
+            {activeEntries.length === 0 && (
+              <p className="text-xs text-neutral-500 dark:text-[#8E95A2] text-center py-4">
+                Không tìm thấy hồ sơ Codex phù hợp.
+              </p>
+            )}
             {activeEntries.map((entry) => (
               <div
                 key={entry.id}
                 className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-2"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-neutral-500 dark:text-[#8E95A2]">
                       <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
                         {entry.code}
                       </span>
@@ -574,10 +780,10 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                       {entry.name}
                     </h4>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center sm:justify-end gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setEditingEntry(entry)}
+                      onClick={() => openEditCodex(entry)}
                       className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-600 dark:text-[#B4BAC5] cursor-pointer"
                     >
                       Sửa
@@ -591,10 +797,31 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                           updated_at: new Date().toISOString(),
                         })
                       }
-                      className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-500 hover:text-red-500 cursor-pointer"
+                      className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-500 hover:text-amber-600 cursor-pointer"
                     >
                       Lưu trữ
                     </button>
+                    {onDeleteCodexEntry &&
+                      (confirmDeleteId === entry.id ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onDeleteCodexEntry(entry.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          Xác nhận xóa
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(entry.id)}
+                          className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-400 hover:text-red-500 cursor-pointer"
+                        >
+                          Xóa
+                        </button>
+                      ))}
                   </div>
                 </div>
                 <p className="text-xs font-medium text-neutral-700 dark:text-[#D5D0C5]">
@@ -743,23 +970,41 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                     <span className="font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#D4A359]">
                       {km.secret_code}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSaveKnowledgeEntry({
-                          ...km,
-                          hard_guardrail: !km.hard_guardrail,
-                          updated_at: new Date().toISOString(),
-                        })
-                      }
-                      className={`text-[11px] font-medium cursor-pointer ${
-                        km.hard_guardrail
-                          ? 'text-red-600 dark:text-red-400'
-                          : 'text-neutral-400 dark:text-[#7E8594]'
-                      }`}
-                    >
-                      {km.hard_guardrail ? 'KHÓA CỨNG BẬT' : 'Ghi chú nhắc nhẹ'}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSaveKnowledgeEntry({
+                            ...km,
+                            hard_guardrail: !km.hard_guardrail,
+                            updated_at: new Date().toISOString(),
+                          })
+                        }
+                        className={`text-[11px] font-medium cursor-pointer ${
+                          km.hard_guardrail
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-neutral-400 dark:text-[#7E8594]'
+                        }`}
+                      >
+                        {km.hard_guardrail ? 'KHÓA CỨNG BẬT' : 'Ghi chú nhắc nhẹ'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditKnowledge(km)}
+                        className="text-[11px] text-neutral-500 hover:text-[#9A6B26] dark:hover:text-[#D4A359] cursor-pointer"
+                      >
+                        Sửa
+                      </button>
+                      {onDeleteKnowledgeEntry && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteKnowledgeEntry(km.id)}
+                          className="text-[11px] text-neutral-400 hover:text-red-500 cursor-pointer"
+                        >
+                          Xóa
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <p className="text-xs text-neutral-700 dark:text-[#D5D0C5]">{km.fact_summary}</p>
                   <div className="text-[11px] text-neutral-500 dark:text-[#8E95A2] space-y-0.5 pt-1">
@@ -782,7 +1027,213 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
         </div>
       )}
 
+      {/* TAB: LUẬT & THIẾT LẬP (00b. → LAW_*) */}
+      {subTab === 'laws' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-[#C89B54]/30 bg-[#C89B54]/8 p-3.5 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-[#8E5E1E] dark:text-[#E2B467] flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5" />
+                  Thẻ Luật & Thiết Lập ({lawEntries.length})
+                </h3>
+                <p className="text-[11px] text-[#5D4E3B] dark:text-[#A6ADB9] mt-0.5 leading-relaxed">
+                  Mỗi luật/thiết lập được gắn mã <code className="font-mono">LAW_*</code> và từ khóa kích hoạt. App tự quét từ khóa để chỉ nạp đúng luật liên quan — không nạp cả tệp 00b.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {onImportLawCodexItems && doc00bContent?.trim() && (
+                <button
+                  type="button"
+                  onClick={handlePrepareLawImportFrom00b}
+                  className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20 nf-tap cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Đồng bộ từ 00b.</span>
+                </button>
+              )}
+              {onImportLawCodexItems && (
+                <>
+                  <input
+                    ref={lawFileInputRef}
+                    type="file"
+                    accept=".md,.markdown,.txt"
+                    onChange={handleLawFilePicked}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => lawFileInputRef.current?.click()}
+                    className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-neutral-300 dark:border-[#2C3344] bg-white dark:bg-[#12151D] text-neutral-700 dark:text-[#D1D5DB] text-xs font-semibold nf-tap cursor-pointer"
+                  >
+                    <FileUp className="w-3.5 h-3.5" />
+                    <span>Nhập tệp 00b.</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={handleCreateLawEntry}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl bg-[#C89B54]/20 text-[#8E5E1E] dark:text-[#E2B467] text-xs font-semibold hover:bg-[#C89B54]/30 nf-tap cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Thêm luật</span>
+              </button>
+            </div>
+          </div>
+
+          {pendingLawImport && (
+            <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/8 p-3.5 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-semibold text-emerald-800 dark:text-emerald-200">
+                  Xem trước cập nhật luật: {pendingLawImport.fileName}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPendingLawImport(null)}
+                  className="p-1 text-neutral-500 hover:text-neutral-800 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2 text-[11px]">
+                <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">
+                  +{pendingLawImport.diff.toCreate.length} mới
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold">
+                  ~{pendingLawImport.diff.toUpdate.length} cập nhật
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-neutral-500/15 text-neutral-600 dark:text-neutral-300">
+                  ={pendingLawImport.diff.unchangedCount} giữ nguyên
+                </span>
+                {pendingLawImport.diff.toArchiveCodes.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold">
+                    -{pendingLawImport.diff.toArchiveCodes.length} lưu trữ
+                  </span>
+                )}
+              </div>
+              <div className="max-h-36 overflow-y-auto space-y-1 text-[11px]">
+                {pendingLawImport.diff.toCreate.slice(0, 6).map((it) => (
+                  <div key={it.code} className="truncate text-emerald-800 dark:text-emerald-200">
+                    + [{it.code}] {it.name}
+                  </div>
+                ))}
+                {pendingLawImport.diff.toUpdate.slice(0, 6).map((u) => (
+                  <div key={u.existingCode} className="truncate text-amber-800 dark:text-amber-200">
+                    ~ [{u.existingCode}] {u.incoming.name} ({u.prevLen}→{u.nextLen} ký tự)
+                  </div>
+                ))}
+                {pendingLawImport.diff.toArchiveCodes.slice(0, 4).map((code) => (
+                  <div key={code} className="truncate text-rose-700 dark:text-rose-300">
+                    - Lưu trữ [{code}] (không còn trong 00b.)
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmLawImport}
+                  disabled={importingLawFile}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {importingLawFile ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>Áp dụng ({pendingLawImport.items.length} thẻ)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingLawImport(null)}
+                  className="px-4 min-h-[40px] rounded-xl border border-neutral-300 dark:border-[#2C3344] text-xs font-medium cursor-pointer"
+                >
+                  Hủy
+                </button>
+              </div>
+            </div>
+          )}
+
+          <input
+            type="text"
+            value={lawSearchQuery}
+            onChange={(e) => setLawSearchQuery(e.target.value)}
+            placeholder="Tìm mã LAW_*, tên luật, từ khóa..."
+            className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#12151D] text-xs text-neutral-900 dark:text-[#F3F0E8] placeholder:text-neutral-400 focus:outline-none focus:border-[#C89B54]"
+          />
+
+          {lawEntries.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-neutral-300 dark:border-[#2B3140] p-6 text-center text-xs text-neutral-500 dark:text-[#8E95A2] space-y-1.5">
+              <p className="font-medium">Chưa có thẻ luật nào.</p>
+              <p className="text-[11px]">
+                Bấm “Đồng bộ từ 00b.” để tự tách từng nhánh luật/thiết lập thành thẻ <code className="font-mono">LAW_*</code> có từ khóa kích hoạt.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {lawEntries.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => openEditCodex(entry)}
+                  className="w-full text-left rounded-2xl border border-neutral-200 dark:border-[#242936] bg-white dark:bg-[#141822] hover:border-[#C89B54]/50 p-3.5 space-y-1.5 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#E2B467]">
+                          {entry.code}
+                        </span>
+                        <span className="text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
+                          {entry.name}
+                        </span>
+                      </div>
+                      {entry.one_line_index && (
+                        <p className="text-[11px] text-neutral-600 dark:text-[#9CA3AF] mt-1 line-clamp-2">
+                          {entry.one_line_index}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {(entry.aliases ?? []).length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {(entry.aliases ?? []).slice(0, 6).map((a) => (
+                        <span
+                          key={a}
+                          className="text-[10px] px-1.5 py-0.5 rounded-md bg-neutral-100 dark:bg-[#1C212E] text-neutral-600 dark:text-[#9CA3AF]"
+                        >
+                          {a}
+                        </span>
+                      ))}
+                      {(entry.aliases ?? []).length > 6 && (
+                        <span className="text-[10px] text-neutral-400">
+                          +{(entry.aliases ?? []).length - 6}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TAB 2: CHỈ SỐ & KHO ĐỒ */}
+      {subTab === 'rpg' && !rpgDraft && (
+        <div className="rounded-2xl border border-dashed border-neutral-300 dark:border-[#2A3040] bg-white/60 dark:bg-[#12151D] p-6 text-center space-y-3">
+          <p className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+            Chưa có bảng chỉ số RPG. Bạn có thể nhập tệp <strong>01. Hồ Sơ Nóng</strong> ở tab <strong>01. Dùng</strong> hoặc tạo bảng mới.
+          </p>
+          <button
+            type="button"
+            onClick={handleCreateDefaultRpg}
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tạo bảng chỉ số</span>
+          </button>
+        </div>
+      )}
+
       {subTab === 'rpg' && rpgDraft && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-3">
@@ -877,9 +1328,9 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             </div>
 
             {/* Lilith Mốc 0..6 Stepper */}
-            <div className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] flex items-center justify-between gap-3">
+            <div className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#C89B54]" />
+                <Sparkles className="w-4 h-4 text-[#C89B54] shrink-0" />
                 <span className="text-xs font-medium text-neutral-800 dark:text-[#EAE6DD]">
                   Mốc tiến hóa hệ thống (0–6)
                 </span>
@@ -980,7 +1431,12 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 >
                   <span className="text-neutral-800 dark:text-[#EAE6DD]">{item.name}</span>
                   <span className="text-[11px] text-neutral-500 dark:text-[#8E95A2] shrink-0 ml-2">
-                    {item.qty} · {item.location === 'dorm' ? 'Tại tiểu viện' : 'Mang theo'}
+                    {item.qty} ·{' '}
+                    {item.location === 'dorm'
+                      ? 'Tại tiểu viện'
+                      : item.location === 'spatial_ring'
+                        ? 'Vòng Không Gian'
+                        : 'Mang theo'}
                   </span>
                 </div>
               ))}

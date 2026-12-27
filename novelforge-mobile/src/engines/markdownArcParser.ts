@@ -48,7 +48,7 @@ function detectSectionIndex(heading: string): 1 | 2 | 3 | 4 | null {
 }
 
 function unescapeGoogleDocsMd(input: string): string {
-  return input.replace(/\\([.!#[\]()+\-*_])/g, '$1');
+  return input.replace(/\\([.!#[\]()+\-*_><~=|])/g, '$1');
 }
 
 function parseEra(raw: string, fallbackEra: ArcEra = 'Kỷ Nguyên I'): ArcEra {
@@ -74,6 +74,14 @@ interface MarkdownTable {
   rows: string[][];
 }
 
+function splitMarkdownTableRow(rowStr: string): string[] {
+  return rowStr
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '')
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.replace(/\\\|/g, '|').trim());
+}
+
 function extractMarkdownTables(block: string): MarkdownTable[] {
   const lines = block.split(/\r?\n/);
   const tables: MarkdownTable[] = [];
@@ -86,20 +94,13 @@ function extractMarkdownTables(block: string): MarkdownTable[] {
       line.includes('|') &&
       /^\|?[\s:-]+\|[\s|:-]*$/.test(nextLine)
     ) {
-      const parseRow = (rowStr: string): string[] =>
-        rowStr
-          .replace(/^\|/, '')
-          .replace(/\|$/, '')
-          .split('|')
-          .map((cell) => cell.trim());
-
-      const headers = parseRow(line);
+      const headers = splitMarkdownTableRow(line);
       const rows: string[][] = [];
       i += 2;
       while (i < lines.length && lines[i].trim().includes('|')) {
         const raw = lines[i].trim();
         if (!/^\|?[\s:-]+\|[\s|:-]*$/.test(raw)) {
-          rows.push(parseRow(raw));
+          rows.push(splitMarkdownTableRow(raw));
         }
         i += 1;
       }
@@ -130,6 +131,37 @@ function parseKnownEntities(raw: string): Array<{ entity_code: string; since_cha
   return out;
 }
 
+function resolveNaturalEntityCode(raw: string): string {
+  const stripped = raw
+    .replace(/\([^)]*\)/g, '')
+    .replace(/^(?:quản\s*gia|phó\s*hội\s*trưởng|hội\s*trưởng|đội\s*trưởng|tiểu\s*thư|công\s*chúa|bá\s*tước|nam\s*tước|đại\s*nhân)\s+/i, '')
+    .trim();
+  const ascii = stripped
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase()
+    .slice(0, 24);
+  return ascii ? `CHAR_${ascii}` : 'NOTE';
+}
+
+function parseNaturalEntitiesFromCell(raw: string): string[] {
+  const explicit = extractEntityCodes(raw);
+  if (explicit.length > 0) return explicit;
+  return Array.from(
+    new Set(
+      raw
+        .split(/[,;&+/]+/)
+        .map((p) => p.replace(/\([^)]*\)/g, '').replace(/[*`[\]]/g, '').trim())
+        .filter((p) => p.length >= 2 && p.length <= 36 && !/^(?:chưa|không|cấm|mọi|tất cả|—|-)$/i.test(p))
+        .map((p) => resolveNaturalEntityCode(p)),
+    ),
+  );
+}
+
 function parseSection1Tables(block: string): {
   foreshadowing: V2ForeshadowingRow[];
   knowledge: V2KnowledgeMatrixRow[];
@@ -140,43 +172,129 @@ function parseSection1Tables(block: string): {
 
   for (const tbl of tables) {
     const joinedHeader = tbl.headers.join(' ').toLowerCase();
+    const isForeshadowTable =
+      /phục bút|foreshadow/.test(joinedHeader) &&
+      !/đã biết|chưa biết|known|unknown/.test(joinedHeader);
     const isKnowledgeTable =
+      !isForeshadowTable &&
       /đã biết|chưa biết|knowledge|bí mật|known|unknown|guardrail/.test(joinedHeader);
 
     if (isKnowledgeTable) {
-      for (const row of tbl.rows) {
-        const secretCode = (row[0] ?? '').replace(/[[\]`*]/g, '').trim();
-        const factSummary = (row[1] ?? '').trim();
-        const knownRaw = (row[2] ?? '').trim();
-        const unknownRaw = (row[3] ?? '').trim();
-        if (!secretCode && !factSummary) continue;
+      const colCount = tbl.headers.length;
+      const isThreeColCharacterCentric =
+        colCount === 3 ||
+        (/đối tượng|nhân vật/.test((tbl.headers[0] ?? '').toLowerCase()) &&
+          /đã biết/.test((tbl.headers[1] ?? '').toLowerCase()) &&
+          /chưa biết|cấm lộ/.test((tbl.headers[2] ?? '').toLowerCase()));
 
-        const knownEntities = parseKnownEntities(knownRaw);
-        const unknownEntities = extractEntityCodes(unknownRaw);
-        const combined = `${knownRaw} ${unknownRaw} ${factSummary}`;
-        knowledge.push({
-          secret_code: secretCode || `SEC_${knowledge.length + 1}`,
-          fact_summary: factSummary || secretCode,
-          known_by_raw: knownRaw || '—',
-          unknown_to_raw: unknownRaw || '—',
-          known_entities: knownEntities,
-          unknown_entities: unknownEntities,
-          hard_guardrail: /CẤM LỘ|CHƯA BIẾT|HARD/i.test(combined) || unknownEntities.length > 0,
-        });
+      if (isThreeColCharacterCentric) {
+        for (const row of tbl.rows) {
+          const subjectRaw = unescapeGoogleDocsMd(row[0] ?? '').replace(/[*`]/g, '').trim();
+          const knownRaw = unescapeGoogleDocsMd(row[1] ?? '').replace(/\*\*/g, '').trim();
+          const unknownRaw = unescapeGoogleDocsMd(row[2] ?? '').replace(/\*\*/g, '').trim();
+          if (!subjectRaw && !knownRaw && !unknownRaw) continue;
+
+          const isGlobalGuardrail = /rào chắn|toàn chặng|chung/i.test(subjectRaw);
+          const slug = resolveNaturalEntityCode(subjectRaw).replace(/^CHAR_/, '');
+          const secretCode = isGlobalGuardrail ? 'KM_GLOBAL_GUARDRAIL' : `KM_${slug || knowledge.length + 1}`;
+          const subjectEntities = isGlobalGuardrail ? [] : parseNaturalEntitiesFromCell(subjectRaw);
+          const hasUnknownColContent = Boolean(unknownRaw && !/^(?:—|-|không có|chưa có)$/i.test(unknownRaw));
+          const hasKnownColContent = Boolean(knownRaw && !/^(?:—|-|không có|chưa có)$/i.test(knownRaw));
+          // Prevent putting the same entity into BOTH known_entities and unknown_entities
+          // (which breaks Fog-of-War and causes buildSection1SyncPayload to strip unknown_to on re-sync).
+          const knownEntities =
+            isGlobalGuardrail || !hasKnownColContent || hasUnknownColContent
+              ? []
+              : subjectEntities.map((code) => ({
+                  entity_code: code,
+                  since_chapter: 1,
+                }));
+          const unknownEntities = isGlobalGuardrail
+            ? []
+            : hasUnknownColContent
+              ? subjectEntities
+              : extractEntityCodes(unknownRaw);
+
+          knowledge.push({
+            secret_code: secretCode,
+            fact_summary: `${subjectRaw}: ${hasUnknownColContent ? `CẤM LỘ: ${unknownRaw}` : knownRaw}`,
+            known_by_raw: knownRaw || '—',
+            unknown_to_raw: unknownRaw || '—',
+            known_entities: knownEntities,
+            unknown_entities: unknownEntities,
+            hard_guardrail: isGlobalGuardrail || hasUnknownColContent || unknownEntities.length > 0,
+          });
+        }
+      } else {
+        for (const row of tbl.rows) {
+          const secretCode = unescapeGoogleDocsMd(row[0] ?? '').replace(/[[\]`*]/g, '').trim();
+          const factSummary = unescapeGoogleDocsMd(row[1] ?? '').trim();
+          const knownRaw = unescapeGoogleDocsMd(row[2] ?? '').trim();
+          const unknownRaw = unescapeGoogleDocsMd(row[3] ?? '').trim();
+          if (!secretCode && !factSummary) continue;
+
+          const knownEntities = parseKnownEntities(knownRaw);
+          const unknownEntities = extractEntityCodes(unknownRaw);
+          const combined = `${knownRaw} ${unknownRaw} ${factSummary}`;
+          knowledge.push({
+            secret_code: secretCode || `SEC_${knowledge.length + 1}`,
+            fact_summary: factSummary || secretCode,
+            known_by_raw: knownRaw || '—',
+            unknown_to_raw: unknownRaw || '—',
+            known_entities: knownEntities,
+            unknown_entities: unknownEntities,
+            hard_guardrail: /CẤM LỘ|CHƯA BIẾT|HARD/i.test(combined) || unknownEntities.length > 0,
+          });
+        }
       }
     } else {
+      const h0 = (tbl.headers[0] ?? '').toLowerCase();
+      const h1 = (tbl.headers[1] ?? '').toLowerCase();
+      const isReal03ForeshadowFormat =
+        /mã.*phục bút|phục bút/.test(h0) && /trạng thái|loại/.test(h1);
+
       for (const row of tbl.rows) {
-        const code = (row[0] ?? '').replace(/[[\]`*]/g, '').trim();
-        const summary = (row[1] ?? '').trim();
-        const status = (row[2] ?? 'open').trim();
-        const target = (row[3] ?? '').trim();
-        if (!code && !summary) continue;
-        foreshadowing.push({
-          code: code || `F-00${foreshadowing.length + 1}`,
-          summary: summary || code,
-          status,
-          target: target || undefined,
-        });
+        const col0 = unescapeGoogleDocsMd(row[0] ?? '').replace(/[`*]/g, '').trim();
+        const col1 = unescapeGoogleDocsMd(row[1] ?? '').replace(/[`*]/g, '').trim();
+        const col2 = unescapeGoogleDocsMd(row[2] ?? '').replace(/[`*]/g, '').trim();
+        const col3 = unescapeGoogleDocsMd(row[3] ?? '').replace(/[`*]/g, '').trim();
+        if (!col0 && !col1) continue;
+
+        if (isReal03ForeshadowFormat) {
+          const codes = Array.from(new Set((col0.match(/\bF-\d{2,4}\b/gi) ?? []).map((c) => c.toUpperCase())));
+          const cleanDesc = col0
+            .replace(/^(?:F-\d{2,4}(?:\s*\[[^\]]*\])?(?:\s*[&,/+]\s*F-\d{2,4}(?:\s*\[[^\]]*\])?)*)\s*[.:\-—]?\s*/i, '')
+            .trim();
+          const status = col1 || 'open';
+          const summary = [cleanDesc, col2].filter(Boolean).join(' — ') || col0;
+          if (codes.length > 0) {
+            for (const code of codes) {
+              foreshadowing.push({
+                code,
+                summary,
+                status,
+                target: col3 || undefined,
+              });
+            }
+          } else {
+            foreshadowing.push({
+              code: `F-00${foreshadowing.length + 1}`,
+              summary,
+              status,
+              target: col3 || undefined,
+            });
+          }
+        } else {
+          const cleanCol0 = col0.replace(/[[\]]/g, '').trim();
+          const fCodes = cleanCol0.match(/\bF-\d{2,4}\b/gi);
+          const cleanCode = fCodes ? fCodes[0].toUpperCase() : cleanCol0;
+          foreshadowing.push({
+            code: cleanCode || `F-00${foreshadowing.length + 1}`,
+            summary: col1 || col0,
+            status: col2 || 'open',
+            target: col3 || undefined,
+          });
+        }
       }
     }
   }
@@ -184,7 +302,8 @@ function parseSection1Tables(block: string): {
   // Bullet fallback if no pipe tables exist in Section I
   if (foreshadowing.length === 0) {
     for (const line of splitBullets(block)) {
-      const fMatch = line.match(/\[?(F-\d{2,4})\]?\s*[:\-—]?\s*(.+)/i);
+      const cleanLine = unescapeGoogleDocsMd(line);
+      const fMatch = cleanLine.match(/\[?(F-\d{2,4})\]?\s*[:\-—]?\s*(.+)/i);
       if (fMatch) {
         foreshadowing.push({
           code: fMatch[1].toUpperCase(),
@@ -200,7 +319,25 @@ function parseSection1Tables(block: string): {
 
 function parseSection2CharDelta(block: string): V2CharDeltaItem[] {
   const items: V2CharDeltaItem[] = [];
-  for (const line of splitBullets(block)) {
+  for (const rawLine of block.split(/\r?\n/)) {
+    const line = unescapeGoogleDocsMd(rawLine)
+      .replace(/^\s*(?:>\s*)*(?:[-*•●]|\d+[.)])\s*/, '')
+      .trim();
+    if (!line || line.startsWith('|') || /^[-:| ]+$/.test(line) || /^\*?\(/.test(line)) continue;
+
+    // 1. Bold natural name: `- **Ryan:** ...` or `> * **Vivian Violet:** ...`
+    const boldMatch = line.match(/^\*\*([^*:]{2,50}):\*\*\s*(.+)$/) ||
+      line.match(/^\*\*([^*]{2,50})\*\*\s*[:\-—]\s*(.+)$/);
+    if (boldMatch) {
+      const rawName = boldMatch[1].trim();
+      const entityCode = /^(?:CHAR|NPC|FAC|LOC)_[A-Z0-9_]+$/i.test(rawName)
+        ? rawName.toUpperCase()
+        : resolveNaturalEntityCode(rawName);
+      items.push({ entity_code: entityCode, delta: boldMatch[2].trim() });
+      continue;
+    }
+
+    // 2. ALL-CAPS code: `[CHAR_RYAN]: ...`
     const match = line.match(/^\[?([A-Z0-9_]{3,})\]?\s*[:\-—]\s*(.+)$/);
     if (match) {
       items.push({ entity_code: match[1], delta: match[2].trim() });
@@ -218,20 +355,27 @@ function parseBeatRowMeta(text: string): {
   pov_blindspot: string;
   status: string;
 } {
+  const clean = unescapeGoogleDocsMd(text).replace(/\*\*/g, '');
   const pacing: string[] = [];
-  if (text.includes('[»]')) pacing.push('[»]');
-  if (text.includes('[◎]')) pacing.push('[◎]');
-  if (text.includes('||')) pacing.push('||');
+  if (clean.includes('[»]')) pacing.push('[»]');
+  if (clean.includes('[◎]')) pacing.push('[◎]');
+  if (clean.includes('||')) pacing.push('||');
 
-  const toneMatches = Array.from(new Set((text.match(/\bT[1-4]\b/g) ?? [])));
-  const hookMatch = text.match(/Hook\s*[:\-—]\s*([^|\n]+)/i);
-  const blindMatch = text.match(/\[MC CHƯA BIẾT[^\]]*\]/i);
-  const statusMatch = text.match(/\[(?:ĐANG CHẠY|ĐÃ XONG|CHƯA VIẾT)[^\]]*\]/i);
+  const toneMatches = Array.from(new Set((clean.match(/\bT[1-4]\b/g) ?? [])));
+  const hookMatches: string[] = [];
+  const hookRx = /(?:Hook\s*\d*(?:\s*\([^)]*\))?|Móc\s*câu)\s*[:\-—]\s*([^|\n]+?)(?=\s*(?:★|\[Δ\]|\bHook\s*\d*|\bMóc\s*câu\b|\|\n|$|\|))/gi;
+  let hm: RegExpExecArray | null;
+  while ((hm = hookRx.exec(clean)) !== null) {
+    const hVal = hm[1].replace(/\*\*/g, '').trim();
+    if (hVal) hookMatches.push(hVal);
+  }
+  const blindMatch = clean.match(/\[MC CHƯA BIẾT[^\]]*\]/i);
+  const statusMatch = clean.match(/\[(?:ĐANG CHẠY|ĐÃ XONG|CHƯA VIẾT)[^\]]*\]/i);
 
   return {
     pacing_markers: pacing,
     tone_tags: toneMatches,
-    hook: hookMatch ? hookMatch[1].trim() : '',
+    hook: hookMatches.join(' | '),
     pov_blindspot: blindMatch ? blindMatch[0].trim() : '',
     status: statusMatch ? statusMatch[0].trim() : '',
   };
@@ -247,12 +391,14 @@ function parseSection3Beats(block: string): {
 
   if (tables.length > 0) {
     for (const tbl of tables) {
+      const h3Lower = (tbl.headers[3] ?? '').toLowerCase();
+      const col3IsGuardrail = /neo|cấm lộ|guardrail|ràng buộc/.test(h3Lower);
       for (const row of tbl.rows) {
-        const col0 = (row[0] ?? '').trim();
-        const col1 = (row[1] ?? '').trim();
-        const col2 = (row[2] ?? '').trim();
-        const col3 = (row[3] ?? '').trim();
-        const combined = [col0, col1, col2, col3].join(' ');
+        const col0 = unescapeGoogleDocsMd(row[0] ?? '').replace(/\*\*/g, '').trim();
+        const col1 = unescapeGoogleDocsMd(row[1] ?? '').trim();
+        const col2 = unescapeGoogleDocsMd(row[2] ?? '').trim();
+        const col3 = unescapeGoogleDocsMd(row[3] ?? '').trim();
+        const combined = [col0, col1, col2, col3].join(' | ');
         const meta = parseBeatRowMeta(combined);
 
         beatRows.push({
@@ -260,7 +406,7 @@ function parseSection3Beats(block: string): {
           pacing_markers: meta.pacing_markers,
           summary: col1 || col0,
           tone_tags: meta.tone_tags.length > 0 ? meta.tone_tags : col2 ? [col2] : [],
-          hook: meta.hook || col3,
+          hook: meta.hook || (col3IsGuardrail ? '' : col3),
           pov_blindspot: meta.pov_blindspot,
           status: meta.status,
         });
@@ -387,7 +533,11 @@ export function parseV2ArcMarkdown(
       }
     }
 
-    const secHeadingMatch = line.match(/^#{1,2}\s+(.+)$/);
+    const secHeadingMatch =
+      line.match(/^#{1,2}\s+(.+)$/) ||
+      (line.length <= 100 && !/[.!?]$/.test(line)
+        ? line.match(/^(?:\*\*)?((?:I|II|III|IV)\.\s+[A-ZĐÀ-Ỹ][^*]+?)(?:\*\*)?$/)
+        : null);
     if (secHeadingMatch) {
       const cleanHeading = unescapeGoogleDocsMd(secHeadingMatch[1]).replace(/^\*+|\*+$/g, '').trim();
       if (/^0[\s.)\-:]/.test(cleanHeading)) {
@@ -582,9 +732,8 @@ export function applyArc03StatusMarks(
           .replace(/\|$/, '')
           .split('|')
           .map((c) => c.trim());
-        const lastIdx = cells.length - 1;
-        const cleanedLast = cells[lastIdx].replace(statusTagRx, '').trim();
-        cells[lastIdx] = cleanedLast ? `${cleanedLast} ${match.new_status}` : match.new_status;
+        const cleanedCol0 = cells[0].replace(statusTagRx, '').trim();
+        cells[0] = cleanedCol0 ? `${match.new_status} ${cleanedCol0}` : match.new_status;
         return `${hasLeading ? '| ' : ''}${cells.join(' | ')}${hasTrailing ? ' |' : ''}`;
       }
 
@@ -658,15 +807,68 @@ export function buildSection1SyncPayload(params: {
     }
   }
 
+function resolveCanonicalEntityCode(
+  rawCode: string,
+  codexEntries: CodexEntry[],
+): string {
+  const upper = rawCode.trim().toUpperCase();
+  if (!upper) return upper;
+  if (codexEntries.some((c) => c.code.trim().toUpperCase() === upper)) {
+    return upper;
+  }
+
+  const charEntries = codexEntries.filter((c) => c.category === 'character');
+  const bare = upper.replace(/^CHAR_/, '');
+
+  // Match against character aliases or display name
+  for (const ch of charEntries) {
+    const aliasCodes = [ch.name, ...(ch.aliases ?? [])]
+      .map((a) =>
+        a
+          .replace(/\([^)]*\)/g, '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/g, 'd')
+          .replace(/Đ/g, 'D')
+          .replace(/[^a-zA-Z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .toUpperCase(),
+      )
+      .filter(Boolean);
+    if (aliasCodes.includes(bare)) {
+      return ch.code.trim().toUpperCase();
+    }
+  }
+
+  // Unique prefix match (e.g. CHAR_VIVIAN -> CHAR_VIVIAN_VIOLET)
+  const prefixMatches = charEntries.filter((c) =>
+    c.code.trim().toUpperCase().startsWith(`${upper}_`),
+  );
+  if (prefixMatches.length === 1) {
+    return prefixMatches[0].code.trim().toUpperCase();
+  }
+
+  return upper;
+}
+
   // 2. Knowledge Matrix table (ĐÃ BIẾT / CHƯA BIẾT) -> knowledge_matrix
+  const allCodexForLookup = [...existingCodex, ...codexToUpsert];
   for (const kmRow of arc.parsed_sections.knowledge_matrix_table ?? []) {
     const existing = existingKnowledge.find(
       (k) => k.secret_code.toUpperCase() === kmRow.secret_code.toUpperCase(),
     );
+    const resolvedKnown = kmRow.known_entities.map((ke) => ({
+      ...ke,
+      entity_code: resolveCanonicalEntityCode(ke.entity_code, allCodexForLookup),
+    }));
+    const resolvedUnknown = Array.from(
+      new Set(kmRow.unknown_entities.map((u) => resolveCanonicalEntityCode(u, allCodexForLookup))),
+    );
+
     if (existing) {
       const mergedKnown = [...existing.known_by];
-      for (const ke of kmRow.known_entities) {
-        if (!mergedKnown.some((x) => x.entity_code === ke.entity_code)) {
+      for (const ke of resolvedKnown) {
+        if (!mergedKnown.some((x) => x.entity_code.trim().toUpperCase() === ke.entity_code)) {
           mergedKnown.push({
             entity_code: ke.entity_code,
             since_chapter: ke.since_chapter,
@@ -675,8 +877,8 @@ export function buildSection1SyncPayload(params: {
         }
       }
       const mergedUnknown = Array.from(
-        new Set([...existing.unknown_to, ...kmRow.unknown_entities]),
-      ).filter((u) => !mergedKnown.some((k) => k.entity_code === u));
+        new Set([...existing.unknown_to.map((u) => u.trim().toUpperCase()), ...resolvedUnknown]),
+      ).filter((u) => !mergedKnown.some((k) => k.entity_code.trim().toUpperCase() === u));
 
       knowledgeToUpsert.push({
         ...existing,
@@ -692,12 +894,12 @@ export function buildSection1SyncPayload(params: {
         project_id: projectId,
         secret_code: kmRow.secret_code,
         fact_summary: kmRow.fact_summary,
-        known_by: kmRow.known_entities.map((ke) => ({
+        known_by: resolvedKnown.map((ke) => ({
           entity_code: ke.entity_code,
           since_chapter: ke.since_chapter,
           note: `Đồng bộ từ ${arc.arc_code}`,
         })),
-        unknown_to: kmRow.unknown_entities,
+        unknown_to: resolvedUnknown,
         hard_guardrail: kmRow.hard_guardrail,
         updated_at: now,
       });

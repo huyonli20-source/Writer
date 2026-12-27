@@ -268,7 +268,11 @@ function applyParsedArtifactsToCheckpoint(
         cp.selected_codex_codes = Array.from(codes);
       }
     }
-    if (stepKey === 'step1_outline' && ctx.settings.fastOutlineMode) {
+    const isAllTone1 =
+      cp.outline_spec &&
+      cp.outline_spec.scenes.length > 0 &&
+      cp.outline_spec.scenes.every((s) => s.tone_key === 'tone_1');
+    if (stepKey === 'step1_outline' && (ctx.settings.fastOutlineMode || isAllTone1)) {
       if (cp.outline_spec) {
         const missed = scanAliasesInOutline(cp.outline_spec, ctx.codexEntries);
         cp.alias_detected_codes = missed;
@@ -279,8 +283,9 @@ function applyParsedArtifactsToCheckpoint(
         }
       }
       cp.step_statuses.step2_outline_audit = 'completed';
-      cp.step_outputs.step2_outline_audit =
-        'Đã gộp vào Bước 1 (Chế độ Dàn ý 1 lượt: tự nạp 00b./00c. & quét alias tự động).';
+      cp.step_outputs.step2_outline_audit = isAllTone1
+        ? 'Tự bỏ qua Bước 2 cho chương Đời thường (Tông 1) — đã quét Alias-Regex thuần code (0đ).'
+        : 'Đã gộp vào Bước 1 (Chế độ Dàn ý 1 lượt: pre-scan Alias-Regex thuần code).';
       if (ctx.settings.checkpoint1PauseEnabled) {
         pauseAtCheckpoint = 'checkpoint1_outline';
       }
@@ -288,9 +293,21 @@ function applyParsedArtifactsToCheckpoint(
       pauseAtCheckpoint = 'checkpoint1_outline';
     }
   } else if (stepKey === 'step4_logic_audit') {
-    const parsed = extractJsonFromOutput<LogicErrorCard[]>(outputText);
+    const parsed = extractJsonFromOutput<
+      LogicErrorCard[] | { logic_cards?: LogicErrorCard[]; style_cards?: StyleErrorCard[] }
+    >(outputText);
     if (Array.isArray(parsed)) {
       cp.logic_cards = parsed;
+    } else if (parsed && typeof parsed === 'object') {
+      if (Array.isArray(parsed.logic_cards)) {
+        cp.logic_cards = parsed.logic_cards;
+      }
+      if (Array.isArray(parsed.style_cards)) {
+        cp.style_cards = parsed.style_cards;
+        cp.step_statuses.step5_style_audit = 'completed';
+        cp.step_outputs.step5_style_audit =
+          'Đã gộp vào Bước 4 (Soi Logic & Văn Phong 1 lượt — có thể chạy lại riêng thủ công nếu muốn).';
+      }
     }
   } else if (stepKey === 'step5_style_audit') {
     const parsed = extractJsonFromOutput<StyleErrorCard[]>(outputText);
@@ -475,12 +492,14 @@ export async function executePipelineStep(
     const outlineSpec =
       runningRun.checkpoint_data.outline_spec ?? buildFallbackOutlineFromChapter(ctx.chapter);
 
-    if (
-      stepKey === 'step3_draft' &&
+    const distinctSceneTones = new Set(outlineSpec.scenes.map((s) => s.tone_key).filter(Boolean));
+    const shouldSplitScenes =
       runningRun.mode === 'scene_by_scene' &&
       ctx.sceneNo === undefined &&
-      outlineSpec.scenes.length > 1
-    ) {
+      outlineSpec.scenes.length > 1 &&
+      distinctSceneTones.size > 1;
+
+    if (stepKey === 'step3_draft' && shouldSplitScenes) {
       const slot = getStepSlot(ctx.settings, stepKey);
       const sceneDrafts: Record<number, string> = { ...(runningRun.checkpoint_data.scene_drafts ?? {}) };
       let totalIn = 0;
@@ -491,6 +510,10 @@ export async function executePipelineStep(
       let lastCacheMode: PipelineStepLog['cache_mode'] = 'none';
 
       for (const sc of outlineSpec.scenes) {
+        // Resume support: skip already-completed scenes in checkpoint_data.scene_drafts
+        if (sceneDrafts[sc.scene_no] && sceneDrafts[sc.scene_no].trim().length > 0) {
+          continue;
+        }
         const compiled = compileThreeLayerContext({
           project: ctx.project,
           ruleDocs: ctx.ruleDocs,
@@ -537,12 +560,28 @@ export async function executePipelineStep(
         totalCost += res.log.est_cost_usd;
         totalMs += res.log.duration_ms;
         lastCacheMode = res.log.cache_mode;
+
+        // Checkpoint immediately after each scene finishes so a later failure never loses or re-bills earlier scenes
+        runningRun.checkpoint_data = {
+          ...runningRun.checkpoint_data,
+          active_scene_no: sc.scene_no,
+          scene_drafts: { ...sceneDrafts },
+        };
+        runningRun.updated_at = new Date().toISOString();
+        await ctx.adapter.savePipelineRun(runningRun);
       }
 
-      outputText = outlineSpec.scenes
-        .map((sc) => sceneDrafts[sc.scene_no] || '')
-        .filter(Boolean)
-        .join('\n\n***\n\n');
+      const stitchedParts: string[] = [];
+      for (let i = 0; i < outlineSpec.scenes.length; i += 1) {
+        const sc = outlineSpec.scenes[i];
+        const text = (sceneDrafts[sc.scene_no] || '').trim();
+        if (!text) continue;
+        if (stitchedParts.length > 0) {
+          stitchedParts.push(sc.scene_break === true ? '\n\n***\n\n' : '\n\n');
+        }
+        stitchedParts.push(text);
+      }
+      outputText = stitchedParts.join('');
 
       stepLog = {
         step: 'step3_draft',
@@ -631,18 +670,34 @@ export async function executePipelineStep(
         ...runningRun.checkpoint_data,
         scene_drafts: nextDrafts,
       };
-      outputText = Object.keys(nextDrafts)
+      const sortedNos = Object.keys(nextDrafts)
         .map(Number)
-        .sort((a, b) => a - b)
-        .map((n) => nextDrafts[n])
-        .filter(Boolean)
-        .join('\n\n***\n\n');
+        .sort((a, b) => a - b);
+      const specScenes = runningRun.checkpoint_data.outline_spec?.scenes ?? [];
+      const stitchedParts: string[] = [];
+      for (const n of sortedNos) {
+        const part = (nextDrafts[n] || '').trim();
+        if (!part) continue;
+        if (stitchedParts.length > 0) {
+          const meta = specScenes.find((s) => s.scene_no === n);
+          stitchedParts.push(meta?.scene_break === true ? '\n\n***\n\n' : '\n\n');
+        }
+        stitchedParts.push(part);
+      }
+      outputText = stitchedParts.join('');
     }
 
     const parsedRes = applyParsedArtifactsToCheckpoint(nextRunBase, stepKey, outputText, ctx);
-    const nextStep =
-      stepKey === 'step1_outline' && ctx.settings.fastOutlineMode
-        ? 'step3_draft'
+    const step2Skipped =
+      stepKey === 'step1_outline' &&
+      parsedRes.checkpoint.step_statuses.step2_outline_audit === 'completed';
+    const step5Merged =
+      stepKey === 'step4_logic_audit' &&
+      parsedRes.checkpoint.step_statuses.step5_style_audit === 'completed';
+    const nextStep = step2Skipped
+      ? 'step3_draft'
+      : step5Merged
+        ? 'step6_patch'
         : getNextStepKey(stepKey);
 
     const completedRun: PipelineRunRecord = {
@@ -947,7 +1002,8 @@ export async function commitAtomicLockinDelta(
   const newHistory: CodexHistoryRecord[] = [];
 
   for (const cu of delta.codex_updates) {
-    const idx = nextCodex.findIndex((c) => c.code === cu.code);
+    const cuCodeUpper = cu.code.trim().toUpperCase();
+    const idx = nextCodex.findIndex((c) => c.code.trim().toUpperCase() === cuCodeUpper);
     if (idx >= 0) {
       const before = structuredClone(nextCodex[idx]);
       const updated: CodexEntry = {
@@ -969,7 +1025,7 @@ export async function commitAtomicLockinDelta(
         id: createUuid(),
         project_id: project.id,
         chapter_num: chapter.chapter_num,
-        entity_code: cu.code,
+        entity_code: before.code,
         change_type: cu.action === 'archive' ? 'archived' : 'updated',
         before_snapshot: { current_state: before.current_state, status: before.status },
         after_snapshot: { current_state: updated.current_state, status: updated.status },
@@ -981,15 +1037,15 @@ export async function commitAtomicLockinDelta(
       const created: CodexEntry = {
         id: createUuid(),
         project_id: project.id,
-        code: cu.code,
+        code: cu.code.trim(),
         category: (cu.category as CodexCategory) || 'character',
         name: cu.name,
         aliases: [],
         status: 'active',
         one_line_index: cu.one_line_index || cu.current_state || cu.name,
-        public_layer: cu.current_state || '',
-        secret_layer: '',
-        voice_speech: '',
+        public_layer: cu.public_layer ?? cu.current_state ?? '',
+        secret_layer: cu.secret_layer ?? '',
+        voice_speech: cu.voice_speech ?? '',
         current_state: cu.current_state || '',
         metadata: {},
         updated_at: now,
@@ -1001,7 +1057,7 @@ export async function commitAtomicLockinDelta(
         id: createUuid(),
         project_id: project.id,
         chapter_num: chapter.chapter_num,
-        entity_code: cu.code,
+        entity_code: created.code,
         change_type: 'created',
         before_snapshot: null,
         after_snapshot: { name: created.name, current_state: created.current_state },
@@ -1014,7 +1070,8 @@ export async function commitAtomicLockinDelta(
 
   // Foreshadowing updates (F-xxx)
   for (const fu of delta.foreshadowing_updates) {
-    const idx = nextCodex.findIndex((c) => c.code === fu.code);
+    const fuCodeUpper = fu.code.trim().toUpperCase();
+    const idx = nextCodex.findIndex((c) => c.code.trim().toUpperCase() === fuCodeUpper);
     if (idx >= 0) {
       const before = structuredClone(nextCodex[idx]);
       const updated: CodexEntry = {
@@ -1032,7 +1089,7 @@ export async function commitAtomicLockinDelta(
           id: createUuid(),
           project_id: project.id,
           chapter_num: chapter.chapter_num,
-          entity_code: fu.code,
+          entity_code: before.code,
           change_type: 'foreshadow_closed',
           before_snapshot: { current_state: before.current_state },
           after_snapshot: { current_state: updated.current_state, status: 'closed' },
@@ -1047,10 +1104,12 @@ export async function commitAtomicLockinDelta(
   // Knowledge Matrix updates
   const nextKnowledge = structuredClone(knowledgeMatrix);
   for (const ku of delta.knowledge_updates) {
-    const idx = nextKnowledge.findIndex((k) => k.secret_code === ku.secret_code);
+    const kuSecretUpper = ku.secret_code.trim().toUpperCase();
+    const kuEntityUpper = ku.learned_by_entity.trim().toUpperCase();
+    const idx = nextKnowledge.findIndex((k) => k.secret_code.trim().toUpperCase() === kuSecretUpper);
     if (idx >= 0) {
       const km = nextKnowledge[idx];
-      const alreadyKnown = km.known_by.some((k) => k.entity_code === ku.learned_by_entity);
+      const alreadyKnown = km.known_by.some((k) => k.entity_code.trim().toUpperCase() === kuEntityUpper);
       const updatedKm: KnowledgeMatrixEntry = {
         ...km,
         known_by: alreadyKnown
@@ -1058,12 +1117,12 @@ export async function commitAtomicLockinDelta(
           : [
               ...km.known_by,
               {
-                entity_code: ku.learned_by_entity,
+                entity_code: ku.learned_by_entity.trim().toUpperCase(),
                 since_chapter: ku.since_chapter || chapter.chapter_num,
                 note: ku.note || `Học tại Ch.${chapter.chapter_num}`,
               },
             ],
-        unknown_to: km.unknown_to.filter((u) => u !== ku.learned_by_entity),
+        unknown_to: km.unknown_to.filter((u) => u.trim().toUpperCase() !== kuEntityUpper),
         updated_at: now,
       };
       nextKnowledge[idx] = updatedKm;
@@ -1072,11 +1131,11 @@ export async function commitAtomicLockinDelta(
       const createdKm: KnowledgeMatrixEntry = {
         id: createUuid(),
         project_id: project.id,
-        secret_code: ku.secret_code,
+        secret_code: ku.secret_code.trim(),
         fact_summary: ku.fact_summary,
         known_by: [
           {
-            entity_code: ku.learned_by_entity,
+            entity_code: ku.learned_by_entity.trim().toUpperCase(),
             since_chapter: ku.since_chapter || chapter.chapter_num,
             note: ku.note || '',
           },
@@ -1222,8 +1281,8 @@ export async function commitAtomicLockinDelta(
     id: createUuid(),
     project_id: project.id,
     chapter_num: chapter.chapter_num,
-    ai_text: aiText.slice(0, 600),
-    human_text: humanText.slice(0, 600),
+    ai_text: aiText.slice(0, 4000),
+    human_text: humanText.slice(0, 4000),
     retention_rate: retention,
     analyzed_in_batch_id: null,
     created_at: now,

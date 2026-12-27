@@ -350,18 +350,141 @@ export class SupabaseAdapter implements StorageAdapter {
     };
   }
 
+  private async batchUpsert(
+    table: string,
+    rows: Array<Record<string, unknown>>,
+    onConflict?: string,
+    chunkSize = 100,
+  ): Promise<void> {
+    if (rows.length === 0) return;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      const chunk = rows.slice(i, i + chunkSize);
+      const { error } = onConflict
+        ? await this.client.from(table).upsert(chunk, { onConflict })
+        : await this.client.from(table).upsert(chunk);
+      if (error) throw new Error(error.message);
+    }
+  }
+
+  private async buildTableBuckets(dump: StudioDatabaseDump): Promise<
+    Array<{ name: string; count: number; rows: Array<Record<string, unknown>>; onConflict?: string }>
+  > {
+    const user_id = await this.uid();
+    return [
+      {
+        name: 'projects',
+        count: dump.projects.length,
+        rows: dump.projects.map((x) => ({ ...x, id: ensureUuid(x.id), user_id })),
+      },
+      {
+        name: 'rule_docs',
+        count: dump.rule_docs.length,
+        onConflict: 'project_id,doc_key',
+        rows: dump.rule_docs.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+      {
+        name: 'codex_entries',
+        count: dump.codex_entries.length,
+        rows: dump.codex_entries.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+      {
+        name: 'knowledge_matrix',
+        count: dump.knowledge_matrix.length,
+        rows: dump.knowledge_matrix.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+      {
+        name: 'rpg_state',
+        count: dump.rpg_state.length,
+        rows: dump.rpg_state.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+      {
+        name: 'arc_outlines',
+        count: dump.arc_outlines.length,
+        rows: dump.arc_outlines.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+      {
+        name: 'chapters',
+        count: dump.chapters.length,
+        rows: dump.chapters.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+      {
+        name: 'codex_history',
+        count: dump.codex_history.length,
+        rows: dump.codex_history.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+      {
+        name: 'human_edit_diffs',
+        count: dump.human_edit_diffs.length,
+        rows: dump.human_edit_diffs.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+      {
+        name: 'backup_snapshots',
+        count: dump.backup_snapshots.length,
+        rows: dump.backup_snapshots.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+      {
+        name: 'pipeline_runs',
+        count: dump.pipeline_runs.length,
+        rows: dump.pipeline_runs.map((x) => ({
+          ...x,
+          id: ensureUuid(x.id),
+          project_id: ensureUuid(x.project_id),
+          user_id,
+        })),
+      },
+    ];
+  }
+
   async importAll(dump: StudioDatabaseDump): Promise<void> {
-    for (const x of dump.projects) await this.saveProject(x);
-    for (const x of dump.rule_docs) await this.saveRuleDoc(x);
-    for (const x of dump.codex_entries) await this.saveCodexEntry(x);
-    for (const x of dump.knowledge_matrix) await this.saveKnowledgeEntry(x);
-    for (const x of dump.rpg_state) await this.saveRpgState(x);
-    for (const x of dump.arc_outlines) await this.saveArcOutline(x);
-    for (const x of dump.chapters) await this.saveChapter(x);
-    for (const x of dump.codex_history) await this.saveCodexHistory(x);
-    for (const x of dump.human_edit_diffs) await this.saveHumanEditDiff(x);
-    for (const x of dump.backup_snapshots) await this.saveBackupSnapshot(x);
-    for (const x of dump.pipeline_runs) await this.savePipelineRun(x);
+    const buckets = await this.buildTableBuckets(dump);
+    for (const b of buckets) {
+      await this.batchUpsert(b.name, b.rows, b.onConflict);
+    }
   }
 
   async syncFromLocal(
@@ -370,19 +493,7 @@ export class SupabaseAdapter implements StorageAdapter {
   ): Promise<void> {
     onProgress({ stage: 'preparing', message: 'Reading local IndexedDB...', syncedCount: 0, totalCount: 0 });
     const dump = await local.exportAll();
-    const buckets: Array<{ name: string; run: () => Promise<void>; count: number }> = [
-      { name: 'projects', count: dump.projects.length, run: async () => { for (const x of dump.projects) await this.saveProject(x); } },
-      { name: 'rule_docs', count: dump.rule_docs.length, run: async () => { for (const x of dump.rule_docs) await this.saveRuleDoc(x); } },
-      { name: 'codex_entries', count: dump.codex_entries.length, run: async () => { for (const x of dump.codex_entries) await this.saveCodexEntry(x); } },
-      { name: 'knowledge_matrix', count: dump.knowledge_matrix.length, run: async () => { for (const x of dump.knowledge_matrix) await this.saveKnowledgeEntry(x); } },
-      { name: 'rpg_state', count: dump.rpg_state.length, run: async () => { for (const x of dump.rpg_state) await this.saveRpgState(x); } },
-      { name: 'arc_outlines', count: dump.arc_outlines.length, run: async () => { for (const x of dump.arc_outlines) await this.saveArcOutline(x); } },
-      { name: 'chapters', count: dump.chapters.length, run: async () => { for (const x of dump.chapters) await this.saveChapter(x); } },
-      { name: 'codex_history', count: dump.codex_history.length, run: async () => { for (const x of dump.codex_history) await this.saveCodexHistory(x); } },
-      { name: 'human_edit_diffs', count: dump.human_edit_diffs.length, run: async () => { for (const x of dump.human_edit_diffs) await this.saveHumanEditDiff(x); } },
-      { name: 'backup_snapshots', count: dump.backup_snapshots.length, run: async () => { for (const x of dump.backup_snapshots) await this.saveBackupSnapshot(x); } },
-      { name: 'pipeline_runs', count: dump.pipeline_runs.length, run: async () => { for (const x of dump.pipeline_runs) await this.savePipelineRun(x); } },
-    ];
+    const buckets = await this.buildTableBuckets(dump);
 
     const totalCount = buckets.reduce((acc, b) => acc + b.count, 0);
     let syncedCount = 0;
@@ -390,7 +501,7 @@ export class SupabaseAdapter implements StorageAdapter {
     try {
       for (const b of buckets) {
         onProgress({ stage: b.name, message: `Syncing ${b.name} (${b.count})...`, syncedCount, totalCount });
-        await b.run();
+        await this.batchUpsert(b.name, b.rows, b.onConflict);
         syncedCount += b.count;
       }
       onProgress({ stage: 'done', message: `Synced all ${syncedCount} records across 11 tables to Supabase.`, syncedCount, totalCount });
