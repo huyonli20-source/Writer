@@ -193,62 +193,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Studio settings"
+      onClick={onClose}
     >
-      <div className="w-full sm:max-w-2xl max-h-[min(90dvh,100%)] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-neutral-200 dark:border-[#262C3A] bg-[#F8F7F4] dark:bg-[#11141B] shadow-2xl overflow-hidden pb-safe">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-2xl max-h-[min(92dvh,100%)] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#F7F0DE] dark:border-[#262C3A] dark:bg-[#11141B] oled:border-[#1E222C] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
+      >
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-neutral-200 dark:border-[#1E222E] flex items-center justify-between shrink-0">
-          <div>
-            <h2 className="font-display text-base font-semibold text-neutral-950 dark:text-[#F7F4EC]">
+        <div className="px-4 sm:px-5 py-3.5 border-b sepia:border-[#DFD2B6] dark:border-[#1E222E] oled:border-[#1B1E26] flex items-center justify-between shrink-0">
+          <div className="min-w-0">
+            <h2 className="font-display text-lg font-semibold text-[#231B12] dark:text-[#F7F4EC] truncate">
               Cài đặt NovelForge
             </h2>
-            <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
-              Chọn mô hình AI · Lưu trữ kép · Tài liệu luật &amp; Kiểm tra xung đột
+            <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] truncate mt-0.5">
+              Mô hình AI · Lưu trữ kép · Tài liệu luật &amp; Xung đột
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
+            className="min-h-[44px] min-w-[44px] -mr-1.5 flex items-center justify-center rounded-xl text-[#6F5F4B] hover:text-[#231B12] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer shrink-0"
             aria-label="Đóng cài đặt"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Sub-nav */}
-        <div className="px-5 pt-3 grid grid-cols-3 gap-1.5">
-          {(
-            [
-              { id: 'models', label: 'Mô hình AI', icon: Cpu },
-              { id: 'storage', label: 'Lưu trữ & Đồng bộ', icon: Database },
-              { id: 'rules', label: `Tài liệu luật (${ruleDocs.length})`, icon: FileCode2 },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`min-h-[40px] rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
-                  tab === t.id
-                    ? 'border-[#C89B54] bg-[#C89B54]/12 text-[#9A6B26] dark:text-[#E2B467]'
-                    : 'border-neutral-200 dark:border-[#232836] text-neutral-500 dark:text-[#8E95A2]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+        {/* Sticky Sub-nav */}
+        <div className="px-4 sm:px-5 pt-3 pb-2 shrink-0">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#141720] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
+            {(
+              [
+                { id: 'models', label: 'Mô hình AI', icon: Cpu },
+                { id: 'storage', label: 'Lưu trữ', icon: Database },
+                { id: 'rules', label: `Luật (${ruleDocs.length})`, icon: FileCode2 },
+              ] as const
+            ).map((t) => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 nf-tap whitespace-nowrap cursor-pointer ${
+                    tab === t.id
+                      ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#232836] dark:text-[#F7F4EC] oled:bg-[#1A1E28] shadow-sm'
+                      : 'text-[#6F5F4B] dark:text-[#8E95A2]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 py-3 sm:p-5 space-y-4">
           {savedNotice && (
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
               {savedNotice}

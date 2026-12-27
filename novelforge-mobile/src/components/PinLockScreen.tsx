@@ -73,14 +73,14 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({ onUnlocked }) => {
                 type="button"
                 onClick={() => setShowPin((prev) => !prev)}
                 aria-label={showPin ? 'Ẩn mã PIN' : 'Hiện mã PIN'}
-                className="absolute right-1 min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-[#6F5F4B] dark:text-[#8E95A2] hover:text-[#231B12] dark:hover:text-[#F3F0E8] cursor-pointer"
+                className="absolute right-0.5 min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#6F5F4B] dark:text-[#8E95A2] hover:text-[#231B12] dark:hover:text-[#F3F0E8] nf-tap cursor-pointer"
               >
                 {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
           </div>
 
-          <label className="flex items-center gap-2.5 text-xs text-[#5D4E3B] dark:text-[#A6ADB9] cursor-pointer select-none">
+          <label className="flex items-center gap-2.5 min-h-[44px] text-xs text-[#5D4E3B] dark:text-[#A6ADB9] cursor-pointer select-none">
             <input
               type="checkbox"
               checked={remember}
@@ -102,7 +102,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({ onUnlocked }) => {
           <button
             type="submit"
             disabled={!pin.trim() || submitting}
-            className="w-full min-h-[46px] rounded-xl bg-[#C89B54] hover:bg-[#B88943] disabled:opacity-50 disabled:cursor-not-allowed text-[#14110B] font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full min-h-[48px] rounded-xl bg-[#C89B54] hover:bg-[#B88943] disabled:opacity-50 disabled:cursor-not-allowed text-[#14110B] font-semibold text-sm flex items-center justify-center gap-2 nf-tap cursor-pointer"
           >
             <ShieldCheck className="w-4 h-4" />
             <span>{submitting ? 'Đang xác thực...' : 'Mở khóa phòng viết'}</span>

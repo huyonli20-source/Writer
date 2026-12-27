@@ -108,52 +108,52 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-[#C89B54]/45 bg-[#C89B54]/6 dark:bg-[#131722] p-3.5 space-y-3 text-xs">
+    <div className="rounded-2xl border border-[#C89B54]/45 sepia:bg-[#FAF5E8] dark:bg-[#131722] oled:bg-[#0B0C10] p-4 space-y-3 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-semibold text-neutral-900 dark:text-[#F3F0E8] min-w-0">
+        <div className="flex items-center gap-2 font-semibold text-[#231B12] dark:text-[#F3F0E8] min-w-0">
           <CloudDownload className="w-4 h-4 text-[#C89B54] shrink-0" />
           <span className="truncate">{title}</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             disabled={loadingList}
             onClick={() => fetchFiles(searchQuery)}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-neutral-200 dark:border-[#272D3B] text-neutral-600 dark:text-[#A6ADB9] hover:border-[#C89B54] disabled:opacity-50 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border sepia:border-[#D5C6A5] dark:border-[#272D3B] text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54] disabled:opacity-50 nf-tap cursor-pointer"
             title="Làm mới danh sách Drive"
             aria-label="Làm mới danh sách Drive"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${loadingList ? 'animate-spin' : ''}`} />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
+            className="min-h-[44px] min-w-[44px] -mr-1 flex items-center justify-center rounded-xl text-[#6F5F4B] hover:text-[#231B12] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] nf-tap cursor-pointer"
             aria-label="Đóng bảng chọn Drive"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
       </div>
 
-      <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">{confirmHint}</p>
+      <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2]">{confirmHint}</p>
 
       {configured && (
-        <form onSubmit={handleSearchSubmit} className="flex gap-1.5">
+        <form onSubmit={handleSearchSubmit} className="flex gap-2">
           <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#6F5F4B] dark:text-[#8E95A2] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm theo tên tệp (.md / Google Docs)..."
-              className="w-full min-h-[36px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#0D1017] pl-8 pr-3 text-xs text-neutral-900 dark:text-[#F3F0E8]"
+              className="w-full min-h-[44px] rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#262B38] dark:bg-[#0D1017] oled:bg-black pl-9 pr-3 text-xs text-[#231B12] dark:text-[#F3F0E8]"
             />
           </div>
           <button
             type="submit"
             disabled={loadingList}
-            className="min-h-[36px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-white dark:bg-[#171B26] font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] cursor-pointer"
+            className="min-h-[44px] px-4 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#272D3B] dark:bg-[#171B26] font-semibold text-[#231B12] dark:text-[#D5D0C5] hover:border-[#C89B54] nf-tap cursor-pointer"
           >
             Tìm
           </button>
@@ -163,25 +163,25 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-[11px] text-red-700 dark:text-red-300"
+          className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300"
         >
           {error}
         </div>
       )}
 
       {loadingList ? (
-        <div className="py-5 flex items-center justify-center gap-2 text-neutral-500 dark:text-[#8E95A2]">
+        <div className="py-5 flex items-center justify-center gap-2 text-[#6F5F4B] dark:text-[#8E95A2]">
           <Loader2 className="w-4 h-4 animate-spin text-[#C89B54]" />
           <span>Đang lấy danh sách tệp từ Google Drive...</span>
         </div>
       ) : files.length === 0 ? (
         !error && (
-          <div className="py-4 text-center text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+          <div className="py-4 text-center text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
             Không tìm thấy tài liệu Google Docs hoặc tệp văn bản nào phù hợp.
           </div>
         )
       ) : (
-        <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5">
+        <div className="max-h-60 overflow-y-auto space-y-2 pr-0.5">
           {files.map((file) => {
             const isBusy = loadingFileId === file.id;
             return (
@@ -190,7 +190,7 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
                 type="button"
                 disabled={Boolean(loadingFileId)}
                 onClick={() => handlePickFile(file)}
-                className="w-full min-h-[44px] rounded-xl border border-neutral-200 dark:border-[#242A38] bg-white dark:bg-[#0E1118] hover:border-[#C89B54] px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors disabled:opacity-60 cursor-pointer"
+                className="w-full min-h-[48px] rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8] dark:border-[#242A38] dark:bg-[#0E1118] oled:bg-black hover:border-[#C89B54] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left nf-tap disabled:opacity-60 cursor-pointer"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   {file.isGoogleDoc ? (
@@ -199,10 +199,10 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
                     <FileCode2 className="w-4 h-4 text-[#C89B54] shrink-0" />
                   )}
                   <div className="min-w-0">
-                    <div className="font-medium text-neutral-900 dark:text-[#F3F0E8] truncate">
+                    <div className="font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
                       {file.name}
                     </div>
-                    <div className="text-[10px] font-mono text-neutral-500 dark:text-[#8E95A2]">
+                    <div className="text-[11px] font-mono text-[#6F5F4B] dark:text-[#8E95A2]">
                       {file.isGoogleDoc ? 'Tài liệu Google Docs' : 'Tệp văn bản (.md/.txt)'} ·{' '}
                       {formatUpdatedAt(file.updatedAt)}
                     </div>
@@ -211,7 +211,7 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
                 {isBusy ? (
                   <Loader2 className="w-4 h-4 animate-spin text-[#C89B54] shrink-0" />
                 ) : (
-                  <span className="text-[10px] font-semibold text-[#9A6B26] dark:text-[#E2B467] shrink-0">
+                  <span className="text-xs font-semibold text-[#8E5E1E] dark:text-[#E2B467] shrink-0">
                     Kéo về
                   </span>
                 )}

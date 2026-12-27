@@ -44,7 +44,7 @@ export const BottomPill: React.FC<BottomPillProps> = ({
     >
       <nav
         aria-label="Thanh điều hướng phòng viết"
-        className={`w-full max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#292E3B] dark:bg-[#141720]/98 oled:border-[#1F232D] oled:bg-[#0A0B0F]/98 sm:backdrop-blur-md shadow-xl shadow-black/15 dark:shadow-black/60 p-1 grid grid-cols-4 gap-1 ${
+        className={`w-full max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/95 dark:border-[#292E3B] dark:bg-[#141720]/95 oled:border-[#222632] oled:bg-[#0A0B0F]/95 backdrop-blur-md shadow-xl shadow-black/15 dark:shadow-black/60 p-1.5 grid grid-cols-4 gap-1 ${
           hidden ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
       >
@@ -56,21 +56,26 @@ export const BottomPill: React.FC<BottomPillProps> = ({
               key={item.id}
               type="button"
               onClick={() => onSelectSheet(item.id)}
-              className={`relative min-h-[46px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              aria-current={isActive ? 'page' : undefined}
+              className={`relative min-h-[50px] rounded-xl flex flex-col items-center justify-center gap-1 nf-tap cursor-pointer ${
                 isActive
-                  ? 'bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
+                  ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467] shadow-xs'
                   : 'text-[#5D4E3B] dark:text-[#969DA9] hover:text-[#231B12] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#1D212D]'
               }`}
             >
               <div className="relative">
-                <Icon className="w-[19px] h-[19px]" />
+                <Icon className="w-5 h-5" />
                 {item.meta && (
-                  <span className="absolute -top-1.5 -right-3 text-[10px] font-mono tabular-nums font-semibold text-[#9A6B26] dark:text-[#D4A359]">
-                    {item.meta}
-                  </span>
+                  item.meta === '•' ? (
+                    <span className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-[#C89B54] animate-pulse" />
+                  ) : (
+                    <span className="absolute -top-1.5 -right-3.5 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-mono tabular-nums font-bold flex items-center justify-center leading-none">
+                      {item.meta}
+                    </span>
+                  )
                 )}
               </div>
-              <span className="text-[10px] font-medium tracking-tight whitespace-nowrap">
+              <span className="text-[11px] font-semibold tracking-tight whitespace-nowrap leading-none">
                 {item.label}
               </span>
             </button>

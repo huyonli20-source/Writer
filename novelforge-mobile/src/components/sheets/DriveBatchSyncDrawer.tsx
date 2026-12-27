@@ -191,29 +191,33 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-xs pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-[2px] pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Đồng bộ hàng loạt từ Google Drive"
+      onClick={onClose}
     >
-      <div className="w-full sm:max-w-xl max-h-[min(88dvh,100%)] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-neutral-200 dark:border-[#262C3A] bg-[#F8F7F4] dark:bg-[#11141B] shadow-2xl overflow-hidden pb-safe">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-xl max-h-[min(90dvh,100%)] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#F7F0DE] dark:border-[#262C3A] dark:bg-[#11141B] oled:border-[#1E222C] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
+      >
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-neutral-200 dark:border-[#1E222E] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 border-b sepia:border-[#DFD2B6] dark:border-[#1E222E] oled:border-[#1B1E26] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 font-display text-sm font-semibold text-neutral-950 dark:text-[#F7F4EC]">
-              <CloudDownload className="w-4 h-4 text-[#C89B54]" />
-              <span>Đồng bộ hàng loạt từ Drive</span>
+            <div className="flex items-center gap-2 font-display text-base font-semibold text-[#231B12] dark:text-[#F7F4EC]">
+              <CloudDownload className="w-4 h-4 text-[#C89B54] shrink-0" />
+              <span className="truncate">Đồng bộ hàng loạt từ Drive</span>
             </div>
-            <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2] truncate">
+            <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] truncate mt-0.5">
               Tự nhận diện loại tài liệu và chụp bản sao lưu trước khi ghi đè
             </p>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               disabled={loading}
               onClick={loadFiles}
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-neutral-200 dark:border-[#262C3A] text-neutral-600 dark:text-[#A6ADB9] cursor-pointer"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border sepia:border-[#D5C6A5] dark:border-[#262C3A] text-[#5D4E3B] dark:text-[#A6ADB9] nf-tap cursor-pointer"
               aria-label="Làm mới"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -221,7 +225,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
+              className="min-h-[44px] min-w-[44px] -mr-1 flex items-center justify-center rounded-xl text-[#6F5F4B] hover:text-[#231B12] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] nf-tap cursor-pointer"
               aria-label="Đóng ngăn kéo"
             >
               <X className="w-5 h-5" />
@@ -230,17 +234,17 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
         </div>
 
         {/* Filters */}
-        <div className="px-5 pt-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1.5">
+        <div className="px-4 sm:px-5 pt-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {FILTER_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setFilter(opt.id)}
-                className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === opt.id
-                    ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#8C5E1A] dark:text-[#E2B467]'
-                    : 'border-neutral-200 dark:border-[#232836] text-neutral-500 dark:text-[#8E95A2]'
+                    ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
+                    : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#141720] oled:bg-[#0B0C10] text-[#5D4E3B] dark:text-[#8E95A2]'
                 }`}
               >
                 {opt.label}
@@ -251,7 +255,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
             <button
               type="button"
               onClick={toggleSelectAllVisible}
-              className="text-[11px] font-medium text-[#9A6B26] dark:text-[#E2B467] hover:underline cursor-pointer"
+              className="min-h-[44px] px-2 text-xs font-semibold text-[#8E5E1E] dark:text-[#E2B467] hover:underline whitespace-nowrap shrink-0 nf-tap cursor-pointer"
             >
               {filteredFiles.every((f) => selectedIds.has(f.id)) ? 'Bỏ chọn' : 'Chọn tất cả'}
             </button>
@@ -259,7 +263,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
+        <div className="flex-1 overflow-y-auto px-4 py-4 sm:p-5 space-y-3 text-xs">
           {summary && (
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-700 dark:text-emerald-300">
               {summary}

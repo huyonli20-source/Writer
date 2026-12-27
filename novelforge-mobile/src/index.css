@@ -31,27 +31,39 @@
   --nf-canvas: #f4ecd8;
   --nf-surface: #faf5e8;
   --nf-surface-subtle: #ede3cb;
+  --nf-surface-elevated: #fffcf4;
   --nf-border: #ddd0b3;
+  --nf-border-subtle: #e7dcc3;
   --nf-ink: #2a2117;
   --nf-ink-muted: #6f5f4b;
+  --nf-accent: #c89b54;
+  --nf-accent-ink: #8c5e1a;
 }
 
 html.dark {
   --nf-canvas: #0e1014;
   --nf-surface: #13161e;
   --nf-surface-subtle: #181c26;
+  --nf-surface-elevated: #1b202b;
   --nf-border: #232836;
+  --nf-border-subtle: #1d212d;
   --nf-ink: #eae6dd;
   --nf-ink-muted: #8e95a2;
+  --nf-accent: #c89b54;
+  --nf-accent-ink: #e2b467;
 }
 
 html.dark.theme-oled {
   --nf-canvas: #000000;
   --nf-surface: #090a0d;
   --nf-surface-subtle: #111318;
+  --nf-surface-elevated: #14171f;
   --nf-border: #1d2029;
+  --nf-border-subtle: #161922;
   --nf-ink: #f0eee9;
   --nf-ink-muted: #8a909d;
+  --nf-accent: #c89b54;
+  --nf-accent-ink: #e2b467;
 }
 
 .nf-canvas-bg {
@@ -62,6 +74,59 @@ html.dark.theme-oled {
 .nf-surface-bg {
   background-color: var(--nf-surface);
   border-color: var(--nf-border);
+}
+
+.nf-elevated-bg {
+  background-color: var(--nf-surface-elevated);
+  border-color: var(--nf-border);
+}
+
+/* Tactile mobile press feedback */
+.nf-tap {
+  transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  touch-action: manipulation;
+}
+.nf-tap:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Hide scrollbars on horizontal chip/tab rails while keeping touch scroll smooth */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes nf-sheet-up {
+  from {
+    opacity: 0.7;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes nf-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-nf-sheet-up {
+  animation: nf-sheet-up 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-nf-fade-in {
+  animation: nf-fade-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .font-reader-serif {

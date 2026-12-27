@@ -357,28 +357,35 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   return (
     <div
       onScroll={handleScroll}
-      className={`h-screen overflow-y-auto pt-12 px-4 sm:px-6 lg:px-10 ${
-        isKeyboardOpen ? 'pb-20' : 'pb-28'
+      className={`h-screen overflow-y-auto pt-14 px-4 sm:px-6 lg:px-10 ${
+        isKeyboardOpen ? 'pb-24' : 'pb-28'
       }`}
     >
       <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Main 95% Viewport Distraction-Free Manuscript Canvas */}
         <article className="lg:col-span-8 max-w-[68ch] w-full mx-auto space-y-5">
           {/* Quiet Editorial Chapter Header */}
-          <header className="pt-3 pb-4 border-b sepia:border-[#DDD0B3] dark:border-[#1E222B] oled:border-[#1B1E26] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
-                <span>{arc ? `${arc.arc_code} ${arc.era}` : chapter.arc_code}</span>
-                <span aria-hidden="true">·</span>
-                <span>Góc nhìn: {povCharacter?.name ?? (chapter.outline_json?.pov_code || 'Chưa chọn')}</span>
-                <span aria-hidden="true">·</span>
-                <span>{toneLabel}</span>
-                <span aria-hidden="true">·</span>
-                <span>{CHAPTER_STATUS_LABELS[chapter.status] ?? chapter.status}</span>
-              </div>
+          <header className="pt-2 pb-4 border-b sepia:border-[#DDD0B3] dark:border-[#1E222B] oled:border-[#1B1E26] space-y-3.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
+              <span className="font-medium text-[#8E5E1E] dark:text-[#D4A359]">
+                {arc ? `${arc.arc_code} ${arc.era}` : chapter.arc_code}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{povCharacter?.name ?? (chapter.outline_json?.pov_code || 'Chưa chọn')}</span>
+              <span aria-hidden="true">·</span>
+              <span className="truncate">{toneLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span>{CHAPTER_STATUS_LABELS[chapter.status] ?? chapter.status}</span>
+            </div>
 
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight leading-snug text-[#231B12] dark:text-[#F7F4EC]">
+              Chương {chapter.chapter_num}: {chapter.title}
+            </h1>
+
+            {/* Segmented Mode Control + Quick Utility Actions */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-0.5">
               {/* Segmented Inline Lint View vs Direct Write Mode */}
-              <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#151820] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
+              <div className="grid grid-cols-2 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#151820] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
                 <button
                   type="button"
                   onClick={() => {
@@ -386,13 +393,13 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                     setCanvasMode('lint');
                     setIsTextareaFocused(false);
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[44px] rounded-xl text-xs font-semibold nf-tap whitespace-nowrap cursor-pointer ${
                     canvasMode === 'lint'
-                      ? 'sepia:bg-[#FAF5E8] sepia:text-[#2A2117] dark:bg-[#232836] dark:text-[#F7F4EC] oled:bg-[#1A1E28] shadow-xs'
+                      ? 'sepia:bg-[#FAF5E8] sepia:text-[#2A2117] dark:bg-[#232836] dark:text-[#F7F4EC] oled:bg-[#1A1E28] shadow-sm'
                       : 'text-[#6F5F4B] dark:text-[#8E95A2]'
                   }`}
                 >
-                  <Eye className="w-3.5 h-3.5" />
+                  <Eye className="w-4 h-4 shrink-0" />
                   <span>Quét từ cấm</span>
                 </button>
                 <button
@@ -401,63 +408,59 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                     setCanvasMode('write');
                     setSelectedMatchId(null);
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[44px] rounded-xl text-xs font-semibold nf-tap whitespace-nowrap cursor-pointer ${
                     canvasMode === 'write'
-                      ? 'sepia:bg-[#FAF5E8] sepia:text-[#2A2117] dark:bg-[#232836] dark:text-[#F7F4EC] oled:bg-[#1A1E28] shadow-xs'
+                      ? 'sepia:bg-[#FAF5E8] sepia:text-[#2A2117] dark:bg-[#232836] dark:text-[#F7F4EC] oled:bg-[#1A1E28] shadow-sm'
                       : 'text-[#6F5F4B] dark:text-[#8E95A2]'
                   }`}
                 >
-                  <Edit3 className="w-3.5 h-3.5" />
+                  <Edit3 className="w-4 h-4 shrink-0" />
                   <span>Khung viết</span>
                 </button>
               </div>
-            </div>
 
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#231B12] dark:text-[#F7F4EC]">
-              Chương {chapter.chapter_num}: {chapter.title}
-            </h1>
+              {/* Mobile Quick Utility Strip: TTS Proofread + Speed + Chép đăng truyện */}
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={handleToggleTts}
+                  className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
+                    ttsSpeaking
+                      ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
+                      : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54]'
+                  }`}
+                >
+                  {ttsSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-4 h-4" />}
+                  <span>{ttsSpeaking ? 'Dừng đọc' : 'Nghe duyệt'}</span>
+                </button>
 
-            {/* Mobile Quick Utility Strip: TTS Proofread + Chép đăng truyện */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <button
-                type="button"
-                onClick={handleToggleTts}
-                className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                  ttsSpeaking
-                    ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
-                    : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54]'
-                }`}
-              >
-                {ttsSpeaking ? <Square className="w-3 h-3" /> : <Volume2 className="w-3.5 h-3.5" />}
-                <span>{ttsSpeaking ? 'Dừng đọc' : 'Nghe duyệt'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idx = TTS_RATES.indexOf(ttsRate as (typeof TTS_RATES)[number]);
+                    const nextRate = TTS_RATES[(idx + 1) % TTS_RATES.length];
+                    setTtsRate(nextRate);
+                  }}
+                  className="min-h-[44px] min-w-[48px] px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] font-mono text-xs font-medium text-[#6F5F4B] dark:text-[#A6ADB9] hover:border-[#C89B54] nf-tap shrink-0 cursor-pointer"
+                  title="Đổi tốc độ đọc giọng tiếng Việt"
+                >
+                  {ttsRate}x
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const idx = TTS_RATES.indexOf(ttsRate as (typeof TTS_RATES)[number]);
-                  const nextRate = TTS_RATES[(idx + 1) % TTS_RATES.length];
-                  setTtsRate(nextRate);
-                }}
-                className="min-h-[34px] px-2 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#242934] oled:border-[#1F232D] font-mono text-[11px] text-[#6F5F4B] dark:text-[#8E95A2] hover:border-[#C89B54] cursor-pointer"
-                title="Đổi tốc độ đọc giọng tiếng Việt"
-              >
-                {ttsRate}x
-              </button>
-
-              <button
-                type="button"
-                onClick={handleCopyPublish}
-                className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] text-xs font-medium text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54] transition-colors cursor-pointer"
-                title="Dọn dòng trống dư và ghép sẵn tiêu đề chương để đăng truyện"
-              >
-                {copiedPublish ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
-                ) : (
-                  <ClipboardCopy className="w-3.5 h-3.5" />
-                )}
-                <span>{copiedPublish ? 'Đã chép sạch' : 'Chép đăng truyện'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleCopyPublish}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] text-xs font-medium text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Dọn dòng trống dư và ghép sẵn tiêu đề chương để đăng truyện"
+                >
+                  {copiedPublish ? (
+                    <Check className="w-4 h-4 text-emerald-500" />
+                  ) : (
+                    <ClipboardCopy className="w-4 h-4" />
+                  )}
+                  <span>{copiedPublish ? 'Đã chép sạch' : 'Chép đăng'}</span>
+                </button>
+              </div>
             </div>
           </header>
 
@@ -469,15 +472,15 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 aria-label="Thanh chèn nhanh ký tự đặc thù"
                 className={
                   isKeyboardOpen
-                    ? 'fixed bottom-2 left-2 right-2 z-40 mx-auto max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3142] dark:bg-[#141824]/98 oled:border-[#1F232D] oled:bg-[#0A0C12]/98 shadow-xl p-1 grid grid-cols-6 gap-1'
-                    : 'rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] p-1 grid grid-cols-6 gap-1'
+                    ? 'fixed bottom-2 left-2 right-2 z-40 mx-auto max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3142] dark:bg-[#141824]/98 oled:border-[#1F232D] oled:bg-[#0A0C12]/98 backdrop-blur-md shadow-2xl p-1.5 grid grid-cols-6 gap-1'
+                    : 'rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] p-1.5 grid grid-cols-6 gap-1'
                 }
               >
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => handleQuickInsert('[', ']')}
-                  className="min-h-[38px] rounded-lg font-mono text-xs font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 cursor-pointer"
+                  className="min-h-[44px] rounded-xl font-mono text-xs font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 nf-tap cursor-pointer"
                   title="Chèn cặp ngoặc vuông [...]"
                 >
                   [...]
@@ -486,7 +489,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => handleQuickInsert('"', '"')}
-                  className="min-h-[38px] rounded-lg font-mono text-xs font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 cursor-pointer"
+                  className="min-h-[44px] rounded-xl font-mono text-xs font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 nf-tap cursor-pointer"
                   title='Chèn cặp ngoặc thoại "..."'
                 >
                   &quot;...&quot;
@@ -495,7 +498,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => handleQuickInsert('\n\n***\n\n')}
-                  className="min-h-[38px] rounded-lg font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#E2B467] hover:bg-[#C89B54]/15 cursor-pointer"
+                  className="min-h-[44px] rounded-xl font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#E2B467] hover:bg-[#C89B54]/15 nf-tap cursor-pointer"
                   title="Chèn dấu ngắt cảnh ***"
                 >
                   ***
@@ -504,7 +507,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => handleQuickInsert('— ')}
-                  className="min-h-[38px] rounded-lg font-mono text-sm font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 cursor-pointer"
+                  className="min-h-[44px] rounded-xl font-mono text-sm font-semibold text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 nf-tap cursor-pointer"
                   title="Chèn gạch ngang thoại —"
                 >
                   —
@@ -515,9 +518,9 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   disabled={undoStack.length === 0}
                   onClick={handleUndo}
                   aria-label="Hoàn tác"
-                  className="min-h-[38px] rounded-lg flex items-center justify-center text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 disabled:opacity-35 cursor-pointer"
+                  className="min-h-[44px] rounded-xl flex items-center justify-center text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 disabled:opacity-35 nf-tap cursor-pointer"
                 >
-                  <Undo2 className="w-3.5 h-3.5" />
+                  <Undo2 className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
@@ -525,9 +528,9 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   disabled={redoStack.length === 0}
                   onClick={handleRedo}
                   aria-label="Làm lại"
-                  className="min-h-[38px] rounded-lg flex items-center justify-center text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 disabled:opacity-35 cursor-pointer"
+                  className="min-h-[44px] rounded-xl flex items-center justify-center text-[#5D4E3B] dark:text-[#EAE6DD] hover:bg-[#C89B54]/15 disabled:opacity-35 nf-tap cursor-pointer"
                 >
-                  <Redo2 className="w-3.5 h-3.5" />
+                  <Redo2 className="w-4 h-4" />
                 </button>
               </div>
 
@@ -549,14 +552,14 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
           ) : (
             <div className="space-y-4">
               {lintReport.matches.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-1 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#141720] oled:border-[#1D2029] oled:bg-[#0B0C10] text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
                   <span>Chạm cụm từ gạch chân đỏ để chọn từ thay thế 1 chạm theo bảng 00c.</span>
                   <button
                     type="button"
                     onClick={onApplyAllDeterministicFixes}
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#D4A359] font-medium hover:bg-[#C89B54]/25 transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#C89B54]/20 text-[#8E5E1E] dark:text-[#E2B467] font-semibold hover:bg-[#C89B54]/28 nf-tap whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Wand2 className="w-3.5 h-3.5" />
+                    <Wand2 className="w-4 h-4" />
                     <span>Áp dụng sửa ({lintReport.matches.length})</span>
                   </button>
                 </div>

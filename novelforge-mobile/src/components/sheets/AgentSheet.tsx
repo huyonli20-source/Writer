@@ -23,6 +23,7 @@ import { formatVnd } from '../../engines/aiClient';
 import { compileThreeLayerContext } from '../../engines/contextCompiler';
 import { getStepSlot, summarizeRunTelemetry } from '../../engines/pipelineEngine';
 import { PIPELINE_STEPS_META } from '../../storage/pipelineMeta';
+import { CollapsibleSection, HorizontalChipBar, SheetActionFooter } from '../ui/MobilePrimitives';
 import type {
   AIProvider,
   ArcOutlineRecord,
@@ -566,42 +567,42 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
 
       {/* Trạm dừng 1 Banner (after Step 2 Outline Audit) */}
       {activeRun?.checkpoint_data.awaiting_checkpoint === 'checkpoint1_outline' && outlineSpec && (
-        <div className="rounded-2xl border border-[#C89B54] bg-[#C89B54]/10 p-4 space-y-2.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+        <div className="rounded-2xl border border-[#C89B54] bg-[#C89B54]/10 p-4 space-y-3 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
               Trạm dừng 1 · Duyệt Dàn Ý Trước Khi Viết
             </span>
             <button
               type="button"
               disabled={isRunning}
               onClick={() => onRunSingleStep('step3_draft')}
-              className="min-h-[36px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] font-semibold cursor-pointer"
+              className="min-h-[44px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] font-semibold nf-tap cursor-pointer"
             >
               Duyệt &amp; Chạy Bước 3
             </button>
           </div>
-          <p className="text-neutral-700 dark:text-[#D5D0C5]">{outlineSpec.chapter_goal}</p>
+          <p className="text-[#5D4E3B] dark:text-[#D5D0C5] leading-relaxed">{outlineSpec.chapter_goal}</p>
           {activeRun.checkpoint_data.alias_detected_codes &&
             activeRun.checkpoint_data.alias_detected_codes.length > 0 && (
-              <div className="text-[11px] font-mono text-[#9A6B26] dark:text-[#D4A359]">
+              <div className="text-xs font-mono text-[#9A6B26] dark:text-[#D4A359]">
                 Quét biệt danh bổ sung: {activeRun.checkpoint_data.alias_detected_codes.join(', ')}
               </div>
             )}
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             {outlineSpec.scenes.map((sc) => (
               <div
                 key={sc.scene_no}
-                className="rounded-xl bg-white/80 dark:bg-[#12151D] border border-neutral-200/80 dark:border-[#232836] p-2.5 space-y-1"
+                className="rounded-xl sepia:bg-[#FAF5E8] sepia:border-[#DFD2B6] dark:bg-[#12151D] dark:border-[#232836] oled:bg-[#0B0C10] oled:border-[#1E222C] border p-3 space-y-1.5"
               >
-                <div className="flex items-center justify-between font-mono text-[11px] text-neutral-500">
+                <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">
                   <span>
                     Cảnh {sc.scene_no} · {sc.tone_key} · Góc nhìn {sc.pov_code}
                   </span>
                   <span>{sc.codex_codes.join(', ')}</span>
                 </div>
                 {sc.beats.map((b, i) => (
-                  <div key={i} className="text-neutral-800 dark:text-[#EAE6DD]">
-                    <span className="font-mono text-[10px] text-[#9A6B26] dark:text-[#D4A359] mr-1.5">
+                  <div key={i} className="text-[#2A2117] dark:text-[#EAE6DD] leading-relaxed">
+                    <span className="font-mono text-[11px] text-[#9A6B26] dark:text-[#D4A359] mr-1.5">
                       [{b.speed}]
                     </span>
                     {b.text}
@@ -613,38 +614,12 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
         </div>
       )}
 
-      {/* Primary Action Bar + Manual Paste-Back */}
-      <div className="flex flex-wrap items-center gap-2">
-        {isRunning ? (
-          <button
-            type="button"
-            onClick={onPauseRun}
-            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-amber-600 text-white text-xs font-semibold cursor-pointer"
-          >
-            <Pause className="w-4 h-4" />
-            <span>Dừng tại trạm</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onRunOrResume}
-            className="flex-1 min-w-full sm:min-w-0 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#d5a962] transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Play className="w-4 h-4" />
-            <span>
-              {activeRun && telemetry.completedSteps > 0
-                ? `Chạy tiếp từ Bước ${
-                    PIPELINE_STEPS_META.find((m) => m.key === activeRun.current_step)?.index ?? ''
-                  }`
-                : 'Chạy Trợ lý tự động 7 bước'}
-            </span>
-          </button>
-        )}
-
+      {/* Secondary Tools Rail (Thumb-friendly 44px chips) */}
+      <HorizontalChipBar ariaLabel="Công cụ lệnh AI">
         <button
           type="button"
           onClick={() => setShowPromptModal(true)}
-          className="min-h-[44px] inline-flex items-center gap-1.5 px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] cursor-pointer"
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#272D3B] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-xs font-medium text-[#5D4E3B] dark:text-[#D5D0C5] hover:border-[#C89B54] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Eye className="w-4 h-4" />
           <span>Xem lệnh AI</span>
@@ -653,7 +628,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
         <button
           type="button"
           onClick={handleCopyPrompt}
-          className="min-h-[44px] inline-flex items-center gap-1.5 px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54] cursor-pointer"
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#272D3B] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-xs font-medium text-[#5D4E3B] dark:text-[#D5D0C5] hover:border-[#C89B54] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
         >
           {copiedPrompt ? (
             <Check className="w-4 h-4 text-emerald-500" />
@@ -666,31 +641,21 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
         <button
           type="button"
           onClick={() => setShowPasteBox((v) => !v)}
-          className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 rounded-xl border text-xs font-medium cursor-pointer ${
+          className={`min-h-[44px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
             showPasteBox
-              ? 'border-[#C89B54] bg-[#C89B54]/12 text-[#9A6B26] dark:text-[#E2B467]'
-              : 'border-neutral-200 dark:border-[#272D3B] text-neutral-700 dark:text-[#D5D0C5]'
+              ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#E2B467]'
+              : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#272D3B] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-[#5D4E3B] dark:text-[#D5D0C5]'
           }`}
         >
           <ClipboardPaste className="w-4 h-4" />
           <span>Dán kết quả ngoài</span>
         </button>
-
-        <button
-          type="button"
-          onClick={onResetRun}
-          className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-neutral-200 dark:border-[#272D3B] text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
-          aria-label="Đặt lại phiên chạy trợ lý"
-          title="Đặt lại phiên chạy trợ lý"
-        >
-          <RotateCcw className="w-4 h-4" />
-        </button>
-      </div>
+      </HorizontalChipBar>
 
       {/* Chế độ dán kết quả chạy ngoài */}
       {showPasteBox && (
-        <div className="rounded-2xl border border-[#C89B54]/60 bg-white dark:bg-[#141720] p-3.5 space-y-2.5 text-xs">
-          <div className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
+        <div className="rounded-2xl border border-[#C89B54]/60 sepia:bg-[#FAF5E8] dark:bg-[#141720] oled:bg-[#0B0C10] p-4 space-y-3 text-xs">
+          <div className="font-semibold text-[#231B12] dark:text-[#F3F0E8]">
             Chế độ thủ công · Dán kết quả chạy ngoài cho {selectedMeta?.title ?? selectedStep} (0đ)
           </div>
           <textarea
@@ -698,13 +663,13 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
             value={pasteDraft}
             onChange={(e) => setPasteDraft(e.target.value)}
             placeholder="Dán kết quả dàn ý / thẻ soi lỗi / biến động khóa sổ hoặc văn xuôi Bước 3 tại đây..."
-            className="w-full rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0D1016] p-2.5 text-xs font-mono"
+            className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#262B38] dark:bg-[#0D1016] oled:bg-black p-3 text-xs font-mono text-[#231B12] dark:text-[#F3F0E8] focus:outline-none focus:border-[#C89B54]"
           />
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowPasteBox(false)}
-              className="min-h-[38px] px-3 rounded-xl text-neutral-500 cursor-pointer"
+              className="min-h-[44px] px-4 rounded-xl text-[#6F5F4B] dark:text-[#8E95A2] nf-tap cursor-pointer"
             >
               Hủy
             </button>
@@ -712,7 +677,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
               type="button"
               disabled={!pasteDraft.trim()}
               onClick={handleApplyExternalPaste}
-              className="min-h-[38px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] font-semibold disabled:opacity-40 cursor-pointer"
+              className="min-h-[44px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] font-semibold disabled:opacity-40 nf-tap cursor-pointer"
             >
               Lưu vào Trạm dừng &amp; Tiếp tục
             </button>
@@ -720,8 +685,8 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
         </div>
       )}
 
-      {/* 7-Step Selector Strip */}
-      <div className="grid grid-cols-7 gap-1">
+      {/* 7-Step Horizontal Scrollable Selector Strip */}
+      <HorizontalChipBar ariaLabel="Chọn bước trong quy trình 7 bước">
         {PIPELINE_STEPS_META.map((step) => {
           const st = activeRun?.checkpoint_data.step_statuses[step.key] ?? 'pending';
           const isSelected = selectedStep === step.key;
@@ -730,35 +695,39 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
               key={step.key}
               type="button"
               onClick={() => setSelectedStep(step.key)}
-              className={`min-h-[52px] rounded-xl border p-1 flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              className={`min-h-[54px] min-w-[78px] px-2.5 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 shrink-0 nf-tap cursor-pointer ${
                 isSelected
-                  ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
+                  ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8E5E1E] dark:text-[#E2B467] shadow-xs'
                   : st === 'completed'
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                     : st === 'failed'
                       ? 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400'
-                      : 'border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] text-neutral-500 dark:text-[#8E95A2]'
+                      : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] text-[#5D4E3B] dark:text-[#8E95A2]'
               }`}
             >
-              <span className="font-mono text-[11px] font-semibold">B{step.index}</span>
-              <span className="text-[9px] leading-tight truncate max-w-full">{step.shortLabel}</span>
+              <span className="font-mono text-xs font-bold leading-none">
+                B{step.index}{st === 'completed' ? ' ✓' : ''}
+              </span>
+              <span className="text-[11px] font-medium leading-tight whitespace-nowrap">
+                {step.shortLabel}
+              </span>
             </button>
           );
         })}
-      </div>
+      </HorizontalChipBar>
 
       {/* Selected Step Inspector */}
       {selectedMeta && (
-        <section className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-3.5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+        <section className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] p-4 space-y-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="font-display text-base font-semibold text-[#231B12] dark:text-[#F3F0E8]">
                 {selectedMeta.title}
               </h3>
-              <p className="text-xs text-neutral-500 dark:text-[#8E95A2] mt-0.5">
+              <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] mt-1 leading-relaxed">
                 {selectedMeta.description}
               </p>
-              <div className="mt-1.5 text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+              <div className="mt-1.5 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
                 {selectedMeta.isPureCode
                   ? 'Bộ xử lý tự động trên máy · Không tốn phí AI (0đ)'
                   : `${
@@ -780,9 +749,9 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                     : undefined,
                 )
               }
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-[#C89B54]/60 text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] hover:bg-[#C89B54]/10 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-[#C89B54]/70 bg-[#C89B54]/10 text-xs font-semibold text-[#8E5E1E] dark:text-[#E2B467] hover:bg-[#C89B54]/18 disabled:opacity-50 nf-tap shrink-0 cursor-pointer"
             >
-              <StepForward className="w-3.5 h-3.5" />
+              <StepForward className="w-4 h-4" />
               <span>
                 {selectedStep === 'step3_draft' && activeMode === 'scene_by_scene'
                   ? `Chạy Cảnh ${selectedSceneNo}`
@@ -793,95 +762,90 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
 
           {/* Group B Scene-by-Scene Selector */}
           {selectedStep === 'step3_draft' && activeMode === 'scene_by_scene' && sceneCount > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <HorizontalChipBar ariaLabel="Chọn cảnh để viết">
               {Array.from({ length: sceneCount }, (_, idx) => idx + 1).map((num) => (
                 <button
                   key={num}
                   type="button"
                   onClick={() => setSelectedSceneNo(num)}
-                  className={`min-h-[34px] px-3 rounded-xl border text-xs font-medium cursor-pointer ${
+                  className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
                     selectedSceneNo === num
-                      ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
-                      : 'border-neutral-200 dark:border-[#262B38] text-neutral-500 dark:text-[#8E95A2]'
+                      ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8E5E1E] dark:text-[#E2B467]'
+                      : 'sepia:border-[#D5C6A5] dark:border-[#262B38] text-[#5D4E3B] dark:text-[#8E95A2]'
                   }`}
                 >
                   Cảnh {num} {activeRun?.checkpoint_data.scene_drafts?.[num] ? '✓' : ''}
                 </button>
               ))}
-            </div>
+            </HorizontalChipBar>
           )}
 
-          {/* Bộ biên dịch ngữ cảnh 3 tầng & Rào chắn */}
+          {/* Bộ biên dịch ngữ cảnh 3 tầng & Rào chắn (Collapsible to reduce mobile clutter) */}
           {compiledPreview.cacheGroup !== 'PURE_CODE' && (
-            <div className="rounded-xl border border-neutral-200/80 dark:border-[#222735] bg-neutral-50/70 dark:bg-[#0D1016] p-3 space-y-2 text-[11px]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-neutral-800 dark:text-[#EAE6DD]">
-                  <Layers className="w-3.5 h-3.5 text-[#C89B54]" />
-                  <span>
-                    {cacheGroupViLabel[compiledPreview.cacheGroup] ?? compiledPreview.cacheGroupLabel}
-                  </span>
-                </span>
-                <span className="font-mono text-neutral-500 dark:text-[#8E95A2]">
-                  Mã đệm #{compiledPreview.prefixHash}
-                </span>
-              </div>
+            <CollapsibleSection
+              title={cacheGroupViLabel[compiledPreview.cacheGroup] ?? compiledPreview.cacheGroupLabel}
+              subtitle={`Mã đệm #${compiledPreview.prefixHash} · T1 ~${compiledPreview.estimatedLayer1Tokens.toLocaleString('vi-VN')} · T2 ~${compiledPreview.estimatedLayer2Tokens.toLocaleString('vi-VN')} · T3 ~${compiledPreview.estimatedLayer3Tokens.toLocaleString('vi-VN')}`}
+              icon={<Layers className="w-4 h-4" />}
+              defaultOpen={false}
+            >
+              <div className="space-y-2.5 text-xs">
+                <div className="grid grid-cols-3 gap-2 tabular-nums">
+                  <div className="rounded-xl sepia:bg-[#F4ECD8] sepia:border-[#DFD2B6] dark:bg-[#0E1118] dark:border-[#222735] oled:bg-black border p-2.5">
+                    <div className="text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">Tầng 1 · Đệm</div>
+                    <div className="font-mono font-semibold text-[#231B12] dark:text-[#F3F0E8] mt-0.5">
+                      ~{compiledPreview.estimatedLayer1Tokens.toLocaleString('vi-VN')}
+                    </div>
+                  </div>
+                  <div className="rounded-xl sepia:bg-[#F4ECD8] sepia:border-[#DFD2B6] dark:bg-[#0E1118] dark:border-[#222735] oled:bg-black border p-2.5">
+                    <div className="text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">Tầng 2 · Tông</div>
+                    <div className="font-mono font-semibold text-[#231B12] dark:text-[#F3F0E8] mt-0.5">
+                      ~{compiledPreview.estimatedLayer2Tokens.toLocaleString('vi-VN')}
+                    </div>
+                  </div>
+                  <div className="rounded-xl sepia:bg-[#F4ECD8] sepia:border-[#DFD2B6] dark:bg-[#0E1118] dark:border-[#222735] oled:bg-black border p-2.5">
+                    <div className="text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">Tầng 3 · Động</div>
+                    <div className="font-mono font-semibold text-[#231B12] dark:text-[#F3F0E8] mt-0.5">
+                      ~{compiledPreview.estimatedLayer3Tokens.toLocaleString('vi-VN')}
+                    </div>
+                  </div>
+                </div>
 
-              <div className="grid grid-cols-3 gap-2 tabular-nums">
-                <div className="rounded-lg bg-white dark:bg-[#141720] border border-neutral-200/70 dark:border-[#222735] p-2">
-                  <div className="text-[10px] text-neutral-400">Tầng 1 · Bộ nhớ đệm cố định</div>
-                  <div className="font-mono font-semibold text-neutral-900 dark:text-[#F3F0E8]">
-                    ~{compiledPreview.estimatedLayer1Tokens.toLocaleString('vi-VN')}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-white dark:bg-[#141720] border border-neutral-200/70 dark:border-[#222735] p-2">
-                  <div className="text-[10px] text-neutral-400">Tầng 2 · Vai trò / Tông giọng</div>
-                  <div className="font-mono font-semibold text-neutral-900 dark:text-[#F3F0E8]">
-                    ~{compiledPreview.estimatedLayer2Tokens.toLocaleString('vi-VN')}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-white dark:bg-[#141720] border border-neutral-200/70 dark:border-[#222735] p-2">
-                  <div className="text-[10px] text-neutral-400">Tầng 3 · Dữ liệu chương động</div>
-                  <div className="font-mono font-semibold text-neutral-900 dark:text-[#F3F0E8]">
-                    ~{compiledPreview.estimatedLayer3Tokens.toLocaleString('vi-VN')}
-                  </div>
+                <div className="flex items-start gap-1.5 text-red-700/90 dark:text-red-400/90 pt-1.5 border-t sepia:border-[#EAE0C8] dark:border-[#1E222E]">
+                  <ShieldBan className="w-4 h-4 mt-0.5 shrink-0" />
+                  <span>Tách biệt chống nhiễu: {compiledPreview.hardFirewallBlocked.join(' · ')}</span>
                 </div>
               </div>
-
-              <div className="flex items-start gap-1.5 text-red-700/90 dark:text-red-400/90 pt-1 border-t border-neutral-200/70 dark:border-[#1E222E]">
-                <ShieldBan className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                <span>Tách biệt chống nhiễu: {compiledPreview.hardFirewallBlocked.join(' · ')}</span>
-              </div>
-            </div>
+            </CollapsibleSection>
           )}
 
           {/* Bước 6 Lỗi cứng (tự sửa) & Gợi ý sửa mềm */}
           {selectedStep === 'step6_patch' && (hardPatches.length > 0 || softCards.length > 0) && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               {hardPatches.length > 0 && (
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                     Lỗi cứng đã tự động sửa ({hardPatches.filter((h) => !h.undone).length})
                   </div>
                   {hardPatches.map((sp) => (
                     <div
                       key={sp.id}
-                      className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
+                      className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 text-xs ${
                         sp.undone
-                          ? 'border-neutral-200 dark:border-[#242936] opacity-50 line-through'
+                          ? 'sepia:border-[#DFD2B6] dark:border-[#242936] opacity-50 line-through'
                           : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-900 dark:text-emerald-100'
                       }`}
                     >
                       <div className="min-w-0 truncate">
-                        <span className="font-mono text-[10px] mr-1.5">{sp.ruleCode}</span>
+                        <span className="font-mono text-[11px] mr-1.5">{sp.ruleCode}</span>
                         <span>“{sp.before}” → “{sp.after || '[XÓA]'}”</span>
                       </div>
                       {!sp.undone && (
                         <button
                           type="button"
                           onClick={() => onUndoHardPatch(sp)}
-                          className="inline-flex items-center gap-1 min-h-[32px] px-2 rounded-lg border border-emerald-500/40 text-[11px] font-medium cursor-pointer shrink-0"
+                          className="inline-flex items-center gap-1 min-h-[44px] px-3 rounded-xl border border-emerald-500/40 text-xs font-medium nf-tap cursor-pointer shrink-0"
                         >
-                          <Undo2 className="w-3 h-3" />
+                          <Undo2 className="w-3.5 h-3.5" />
                           <span>Hoàn tác</span>
                         </button>
                       )}
@@ -891,16 +855,16 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
               )}
 
               {softCards.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-neutral-800 dark:text-[#EAE6DD]">
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#231B12] dark:text-[#EAE6DD]">
                       Gợi ý sửa mềm (Văn phong &amp; Logic nhẹ · 0 tốn phí)
                     </span>
                     {pendingSoftCount > 0 && (
                       <button
                         type="button"
                         onClick={onAcceptAllSoftFixes}
-                        className="min-h-[32px] px-2.5 rounded-lg bg-[#C89B54] text-[#0E1014] text-[11px] font-semibold cursor-pointer"
+                        className="min-h-[44px] px-3.5 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold nf-tap cursor-pointer"
                       >
                         Chấp nhận tất cả ({pendingSoftCount})
                       </button>
@@ -909,39 +873,39 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                   {softCards.map((card) => (
                     <div
                       key={card.id}
-                      className="rounded-xl border border-neutral-200 dark:border-[#242936] bg-neutral-50/70 dark:bg-[#0F1218] p-3 space-y-1.5 text-xs"
+                      className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/70 dark:border-[#242936] dark:bg-[#0F1218] oled:bg-black p-3.5 space-y-2 text-xs"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-[11px] font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                        <span className="font-mono text-xs font-semibold text-[#8E5E1E] dark:text-[#E2B467]">
                           {card.badge} · {card.action === 'DELETE' ? 'Xóa bỏ' : 'Thay thế'}
                         </span>
-                        <span className="text-[11px] text-neutral-400">
+                        <span className="text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
                           {softStatusLabel[card.status] ?? card.status}
                         </span>
                       </div>
-                      <div className="text-neutral-900 dark:text-[#F3F0E8]">“{card.quote}”</div>
+                      <div className="text-[#231B12] dark:text-[#F3F0E8] leading-relaxed">“{card.quote}”</div>
                       {card.action === 'REPLACE' && (
-                        <div className="text-emerald-700 dark:text-emerald-400">
+                        <div className="text-emerald-700 dark:text-emerald-400 leading-relaxed">
                           → “{card.replacement}”
                         </div>
                       )}
-                      <div className="text-neutral-500 dark:text-[#8E95A2]">{card.reason}</div>
+                      <div className="text-[#6F5F4B] dark:text-[#8E95A2]">{card.reason}</div>
                       {card.status === 'pending' && (
-                        <div className="flex items-center gap-2 pt-1">
+                        <div className="grid grid-cols-2 gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => onRespondSoftFix(card, 'accepted')}
-                            className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold nf-tap cursor-pointer"
                           >
-                            <Check className="w-3.5 h-3.5" />
+                            <Check className="w-4 h-4" />
                             <span>Chấp nhận</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => onRespondSoftFix(card, 'rejected')}
-                            className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-lg border border-neutral-300 dark:border-[#2E3545] text-[11px] text-neutral-600 dark:text-[#B4BAC5] cursor-pointer"
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#2E3545] text-xs font-medium text-[#5D4E3B] dark:text-[#B4BAC5] nf-tap cursor-pointer"
                           >
-                            <X className="w-3.5 h-3.5" />
+                            <X className="w-4 h-4" />
                             <span>Bỏ qua</span>
                           </button>
                         </div>
@@ -955,18 +919,18 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
 
           {/* Trạm dừng 2 (Bắt buộc) — Xem trước biến động trước khi Khóa sổ chương */}
           {selectedStep === 'step7_lockin' && lockinDelta && (
-            <div className="rounded-2xl border border-[#C89B54] bg-[#C89B54]/10 p-3.5 space-y-2.5 text-xs">
-              <div className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+            <div className="rounded-2xl border border-[#C89B54] bg-[#C89B54]/10 p-4 space-y-3 text-xs">
+              <div className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
                 Trạm dừng 2 (Bắt buộc) · Xem trước biến động trước khi Khóa sổ chương
               </div>
-              <div className="space-y-1 text-neutral-700 dark:text-[#D5D0C5]">
+              <div className="space-y-1.5 text-[#5D4E3B] dark:text-[#D5D0C5] leading-relaxed">
                 <div>
                   <strong>Tóm tắt:</strong> {lockinDelta.summary_short}
                 </div>
                 <div>
                   <strong>Danh sách cấm lặp:</strong> {lockinDelta.no_repeat_checklist || '—'}
                 </div>
-                <div className="text-[11px] text-[#9A6B26] dark:text-[#D4A359]">
+                <div className="text-xs font-medium text-[#8E5E1E] dark:text-[#E2B467]">
                   Hồ sơ: {lockinDelta.codex_updates.length} · Nhận thức:{' '}
                   {lockinDelta.knowledge_updates.length} · Phục bút:{' '}
                   {lockinDelta.foreshadowing_updates.length} · Đánh dấu Chặng 03:{' '}
@@ -984,24 +948,24 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                     setCommittingDelta(false);
                   }
                 }}
-                className="w-full min-h-[44px] rounded-xl bg-[#C89B54] text-[#0E1014] font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-sm font-semibold flex items-center justify-center gap-2 nf-tap cursor-pointer"
               >
-                <Lock className="w-4 h-4" />
+                <Lock className="w-4 h-4 shrink-0" />
                 <span>
                   {committingDelta
                     ? 'Đang xác nhận lưu đồng bộ...'
-                    : 'Xác nhận lưu (Kho sao lưu → Hồ sơ → Lịch sử → Chặng 03)'}
+                    : 'Xác nhận lưu đồng bộ & Khóa sổ'}
                 </span>
               </button>
             </div>
           )}
 
           {selectedLog && (
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-              <CheckCircle2 className="w-3.5 h-3.5" />
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{selectedLog.model}</span>
               <span>·</span>
-              <span>Tiết kiệm đệm {selectedLog.cache_hit_pct}%</span>
+              <span>Đệm {selectedLog.cache_hit_pct}%</span>
               <span>·</span>
               <span>{selectedLog.duration_ms}ms</span>
               <span>·</span>
@@ -1018,28 +982,69 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
           )}
 
           {selectedOutput ? (
-            <div className="space-y-2.5">
-              <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl bg-neutral-50 dark:bg-[#0D1016] border border-neutral-200/80 dark:border-[#202532] p-3 text-xs leading-relaxed text-neutral-800 dark:text-[#E5E0D5] font-sans">
+            <div className="space-y-3">
+              <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl sepia:bg-[#F4ECD8] sepia:border-[#DFD2B6] dark:bg-[#0D1016] dark:border-[#202532] oled:bg-black border p-3 text-xs leading-relaxed text-[#2A2117] dark:text-[#E5E0D5] font-sans">
                 {selectedOutput}
               </pre>
               {(selectedStep === 'step3_draft' || selectedStep === 'step6_patch') && (
                 <button
                   type="button"
                   onClick={() => onCommitProseToCanvas(selectedOutput)}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#D4A359] text-xs font-semibold hover:bg-[#C89B54]/25 cursor-pointer"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#C89B54]/18 text-[#8E5E1E] dark:text-[#E2B467] text-xs font-semibold hover:bg-[#C89B54]/28 nf-tap cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5" />
+                  <Upload className="w-4 h-4" />
                   <span>Đưa bản thảo này lên Khung viết</span>
                 </button>
               )}
             </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-neutral-200 dark:border-[#262C3A] p-4 text-xs text-neutral-500 dark:text-[#8E95A2]">
+            <div className="rounded-xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#262C3A] p-4 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
               Chưa có kết quả lưu tại trạm dừng này. Bấm “Chạy bước này” hoặc dùng “Chép lệnh” + “Dán kết quả ngoài” (0đ).
             </div>
           )}
         </section>
       )}
+
+      {/* Thumb-Zone Sticky Primary Run Bar */}
+      <SheetActionFooter>
+        <div className="flex items-center gap-2">
+          {isRunning ? (
+            <button
+              type="button"
+              onClick={onPauseRun}
+              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-amber-600 text-white text-sm font-semibold nf-tap cursor-pointer"
+            >
+              <Pause className="w-4 h-4" />
+              <span>Dừng tại trạm</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onRunOrResume}
+              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-sm font-semibold hover:bg-[#d5a962] nf-tap whitespace-nowrap cursor-pointer"
+            >
+              <Play className="w-4 h-4" />
+              <span>
+                {activeRun && telemetry.completedSteps > 0
+                  ? `Chạy tiếp từ Bước ${
+                      PIPELINE_STEPS_META.find((m) => m.key === activeRun.current_step)?.index ?? ''
+                    }`
+                  : 'Chạy Trợ lý tự động 7 bước'}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onResetRun}
+            className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#272D3B] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-[#6F5F4B] hover:text-[#231B12] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] nf-tap shrink-0 cursor-pointer"
+            aria-label="Đặt lại phiên chạy trợ lý"
+            title="Đặt lại phiên chạy trợ lý"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+        </div>
+      </SheetActionFooter>
 
       {/* Hộp xem trước nội dung lệnh gửi AI */}
       {showPromptModal && (
@@ -1052,14 +1057,14 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-2xl max-h-[min(86dvh,100%)] sm:max-h-[86dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe"
+            className="w-full sm:max-w-2xl max-h-[min(86dvh,100%)] sm:max-h-[86dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
           >
             <div className="px-4 py-3 border-b sepia:border-[#DFD2B6] dark:border-[#222733] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
-                <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F7F4EC] truncate">
+                <h4 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F7F4EC] truncate">
                   Nội dung lệnh gửi AI · {selectedMeta?.title ?? selectedStep}
                 </h4>
-                <div className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-[#8E95A2]">
+                <div className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#8E95A2]">
                   Tầng 1 ~{compiledPreview.estimatedLayer1Tokens} · Tầng 2 ~
                   {compiledPreview.estimatedLayer2Tokens} · Tầng 3 ~
                   {compiledPreview.estimatedLayer3Tokens} (Mã đệm #{compiledPreview.prefixHash})
@@ -1069,23 +1074,23 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyPrompt}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold nf-tap cursor-pointer"
                 >
-                  {copiedPrompt ? <Check className="w-3.5 h-3.5" /> : <ClipboardCopy className="w-3.5 h-3.5" />}
-                  <span>{copiedPrompt ? 'Đã chép' : 'Chép toàn bộ lệnh'}</span>
+                  {copiedPrompt ? <Check className="w-4 h-4" /> : <ClipboardCopy className="w-4 h-4" />}
+                  <span>{copiedPrompt ? 'Đã chép' : 'Chép lệnh'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowPromptModal(false)}
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#6F5F4B] hover:text-[#231B12] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] nf-tap cursor-pointer"
                   aria-label="Đóng hộp xem lệnh"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
             <div className="flex-1 overflow-y-auto p-4">
-              <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-neutral-800 dark:text-[#E5E0D5]">
+              <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-[#2A2117] dark:text-[#E5E0D5]">
                 {compiledPreview.fullPromptText}
               </pre>
             </div>
