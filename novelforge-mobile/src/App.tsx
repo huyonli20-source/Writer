@@ -275,17 +275,49 @@ export default function App() {
         activeAdapter.getChapters(activeProject.id),
       ]);
 
+      let hydratedChapters = loadedChapters;
+      try {
+        const rescueRaw = localStorage.getItem('novelforge_draft_rescue_v1');
+        if (rescueRaw) {
+          const rescue = JSON.parse(rescueRaw) as {
+            chapterId?: string;
+            content?: string;
+            savedAt?: number;
+          };
+          if (rescue.chapterId && typeof rescue.content === 'string') {
+            const target = loadedChapters.find((c) => c.id === rescue.chapterId);
+            if (target && target.human_final_draft !== rescue.content) {
+              const recovered: ChapterRecord = {
+                ...target,
+                human_final_draft: rescue.content,
+                word_count: countWords(rescue.content),
+                bridge_excerpt: computeBridgeExcerpt(rescue.content),
+              };
+              hydratedChapters = loadedChapters.map((c) =>
+                c.id === recovered.id ? recovered : c,
+              );
+              void activeAdapter.saveChapter(recovered).catch(() => {
+                pendingChapterSavesRef.current.set(recovered.id, recovered);
+              });
+            }
+          }
+          localStorage.removeItem('novelforge_draft_rescue_v1');
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
       setProject(activeProject);
       setRuleDocs(loadedRuleDocs);
       setCodexEntries(loadedCodex);
       setKnowledgeMatrix(loadedKnowledge);
       setRpgStates(loadedRpg);
       setArcs(loadedArcs);
-      setChapters(loadedChapters);
+      setChapters(hydratedChapters);
 
       const defaultChapter =
-        loadedChapters.find((c) => c.chapter_num === activeProject.current_chapter) ??
-        loadedChapters[loadedChapters.length - 1];
+        hydratedChapters.find((c) => c.chapter_num === activeProject.current_chapter) ??
+        hydratedChapters[hydratedChapters.length - 1];
       if (defaultChapter) {
         setActiveChapterId(defaultChapter.id);
       }
@@ -464,7 +496,22 @@ export default function App() {
         word_count: countWords(nextContent),
       };
       setChapters((prev) => prev.map((c) => (c.id === updatedBase.id ? updatedBase : c)));
+      pendingChapterSavesRef.current.set(updatedBase.id, updatedBase);
       setSaveState('unsaved');
+
+      // Synchronous emergency mirror so instant page reload / crash / cloud lag never loses typing
+      try {
+        localStorage.setItem(
+          'novelforge_draft_rescue_v1',
+          JSON.stringify({
+            chapterId: updatedBase.id,
+            content: nextContent,
+            savedAt: Date.now(),
+          }),
+        );
+      } catch {
+        // Ignore quota errors
+      }
 
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
@@ -484,6 +531,11 @@ export default function App() {
           if (adapterRef.current) {
             await adapterRef.current.saveChapter(updatedWithBridge);
             pendingChapterSavesRef.current.delete(updatedWithBridge.id);
+          }
+          try {
+            localStorage.removeItem('novelforge_draft_rescue_v1');
+          } catch {
+            // Ignore storage errors
           }
           setChapters((prev) =>
             prev.map((c) =>
