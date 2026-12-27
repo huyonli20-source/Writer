@@ -19,7 +19,7 @@ export const InlineLintPopup: React.FC<InlineLintPopupProps> = ({
     <div
       role="dialog"
       aria-label={`Sửa lỗi từ cấm ${match.ruleCode}`}
-      className="fixed bottom-24 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40 rounded-2xl border border-neutral-200 dark:border-[#2C3240] bg-white/98 dark:bg-[#171B24]/98 backdrop-blur-md shadow-2xl p-4 space-y-3"
+      className="fixed bottom-24 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40 rounded-2xl border border-neutral-200 dark:border-[#2C3240] bg-white/98 dark:bg-[#171B24]/98 sm:backdrop-blur-md shadow-2xl p-4 space-y-3"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">

@@ -44,7 +44,7 @@ export const BottomPill: React.FC<BottomPillProps> = ({
     >
       <nav
         aria-label="Thanh điều hướng phòng viết"
-        className={`w-full max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/95 dark:border-[#292E3B] dark:bg-[#141720]/95 oled:border-[#1F232D] oled:bg-[#0A0B0F]/95 backdrop-blur-md shadow-xl shadow-black/15 dark:shadow-black/60 p-1 grid grid-cols-4 gap-1 ${
+        className={`w-full max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#292E3B] dark:bg-[#141720]/98 oled:border-[#1F232D] oled:bg-[#0A0B0F]/98 sm:backdrop-blur-md shadow-xl shadow-black/15 dark:shadow-black/60 p-1 grid grid-cols-4 gap-1 ${
           hidden ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
       >

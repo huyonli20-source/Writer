@@ -56,7 +56,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-black/55 backdrop-blur-xs pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-black/60 sm:backdrop-blur-xs pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}

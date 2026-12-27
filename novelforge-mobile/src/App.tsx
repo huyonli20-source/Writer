@@ -182,7 +182,13 @@ export default function App() {
   const [driveBatchConfig, setDriveBatchConfig] = useState<DriveBridgeConfig | null>(null);
   const [hideTopBar, setHideTopBar] = useState(false);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
-  const [pinChecked, setPinChecked] = useState(false);
+  const [pinChecked, setPinChecked] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('novelforge_pin_required_hint') !== 'true';
+    } catch {
+      return true;
+    }
+  });
   const [pinRequired, setPinRequired] = useState(false);
   const [pinLocked, setPinLocked] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'unsaved'>('saved');
@@ -260,10 +266,6 @@ export default function App() {
         loadedRpg,
         loadedArcs,
         loadedChapters,
-        loadedHistory,
-        loadedDiffs,
-        loadedBackups,
-        loadedRuns,
       ] = await Promise.all([
         activeAdapter.getRuleDocs(activeProject.id),
         activeAdapter.getCodexEntries(activeProject.id),
@@ -271,10 +273,6 @@ export default function App() {
         activeAdapter.getRpgStates(activeProject.id),
         activeAdapter.getArcOutlines(activeProject.id),
         activeAdapter.getChapters(activeProject.id),
-        activeAdapter.getCodexHistory(activeProject.id),
-        activeAdapter.getHumanEditDiffs(activeProject.id),
-        activeAdapter.getBackupSnapshots(activeProject.id),
-        activeAdapter.getPipelineRuns(activeProject.id),
       ]);
 
       setProject(activeProject);
@@ -284,10 +282,6 @@ export default function App() {
       setRpgStates(loadedRpg);
       setArcs(loadedArcs);
       setChapters(loadedChapters);
-      setCodexHistory(loadedHistory);
-      setHumanEditDiffs(loadedDiffs);
-      setBackupSnapshots(loadedBackups);
-      setPipelineRuns(loadedRuns);
 
       const defaultChapter =
         loadedChapters.find((c) => c.chapter_num === activeProject.current_chapter) ??
@@ -295,9 +289,27 @@ export default function App() {
       if (defaultChapter) {
         setActiveChapterId(defaultChapter.id);
       }
+
+      // Unblock editor render immediately; hydrate secondary tables in the background
+      setLoading(false);
+
+      Promise.all([
+        activeAdapter.getCodexHistory(activeProject.id),
+        activeAdapter.getHumanEditDiffs(activeProject.id),
+        activeAdapter.getBackupSnapshots(activeProject.id),
+        activeAdapter.getPipelineRuns(activeProject.id),
+      ])
+        .then(([loadedHistory, loadedDiffs, loadedBackups, loadedRuns]) => {
+          setCodexHistory(loadedHistory);
+          setHumanEditDiffs(loadedDiffs);
+          setBackupSnapshots(loadedBackups.slice(0, 20));
+          setPipelineRuns(loadedRuns);
+        })
+        .catch((bgErr) => {
+          console.warn('Background secondary table hydration failed:', bgErr);
+        });
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Không thể khởi tạo không gian làm việc.');
-    } finally {
       setLoading(false);
     }
   }, []);
@@ -310,6 +322,11 @@ export default function App() {
         if (!active) return;
         setPinRequired(health.pinRequired);
         setPinLocked(health.pinRequired && !health.pinValid);
+        try {
+          localStorage.setItem('novelforge_pin_required_hint', health.pinRequired ? 'true' : 'false');
+        } catch {
+          // Ignore storage quota errors
+        }
       })
       .finally(() => {
         if (active) setPinChecked(true);
@@ -318,6 +335,11 @@ export default function App() {
     const handlePinRequired = () => {
       setPinRequired(true);
       setPinLocked(true);
+      try {
+        localStorage.setItem('novelforge_pin_required_hint', 'true');
+      } catch {
+        // Ignore
+      }
     };
     window.addEventListener(PIN_REQUIRED_EVENT, handlePinRequired);
     return () => {
@@ -379,13 +401,12 @@ export default function App() {
   const handleChangeContent = useCallback(
     (nextContent: string) => {
       if (!activeChapter) return;
-      const updated: ChapterRecord = {
+      const updatedBase: ChapterRecord = {
         ...activeChapter,
         human_final_draft: nextContent,
         word_count: countWords(nextContent),
-        bridge_excerpt: computeBridgeExcerpt(nextContent),
       };
-      setChapters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setChapters((prev) => prev.map((c) => (c.id === updatedBase.id ? updatedBase : c)));
       setSaveState('unsaved');
 
       if (saveTimerRef.current) {
@@ -393,10 +414,21 @@ export default function App() {
       }
       saveTimerRef.current = window.setTimeout(async () => {
         setSaveState('saving');
+        const updatedWithBridge: ChapterRecord = {
+          ...updatedBase,
+          bridge_excerpt: computeBridgeExcerpt(nextContent),
+        };
         try {
           if (adapterRef.current) {
-            await adapterRef.current.saveChapter(updated);
+            await adapterRef.current.saveChapter(updatedWithBridge);
           }
+          setChapters((prev) =>
+            prev.map((c) =>
+              c.id === updatedWithBridge.id && c.human_final_draft === nextContent
+                ? { ...c, bridge_excerpt: updatedWithBridge.bridge_excerpt }
+                : c,
+            ),
+          );
           setSaveState('saved');
         } catch {
           setSaveState('unsaved');
@@ -439,7 +471,7 @@ export default function App() {
       activeArcOutline: activeArc,
       chapter: activeChapter,
     });
-    setBackupSnapshots((prev) => [snap, ...prev]);
+    setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
 
     const res = applyDeterministicPatches(
       activeChapter.human_final_draft || '',
@@ -621,7 +653,7 @@ export default function App() {
         activeArcOutline: prevArc,
         chapter: activeChapter,
       });
-      setBackupSnapshots((prev) => [snap, ...prev]);
+      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
       await adapterRef.current.saveArcOutline(updatedArc);
       setArcs((prev) => prev.map((a) => (a.id === updatedArc.id ? updatedArc : a)));
       showToast(`Đã sao lưu pre_upload_${updatedArc.arc_code} & cập nhật raw_md.`);
@@ -803,7 +835,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       chapter: activeChapter,
       ruleDocs,
     });
-    setBackupSnapshots((prev) => [snap, ...prev]);
+    setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
     showToast('Đã chụp Backup Vault thành công.');
   }, [
     project,
@@ -911,7 +943,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         allChapters: chapters,
       });
 
-      setBackupSnapshots((prev) => [result.snapshot, ...prev]);
+      setBackupSnapshots((prev) => [result.snapshot, ...prev].slice(0, 20));
       setCodexEntries(result.updatedCodex);
       setKnowledgeMatrix(result.updatedKnowledge);
       if (result.updatedRpg) {
@@ -989,7 +1021,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       activeArcOutline: activeArc,
       chapter: activeChapter,
     });
-    setBackupSnapshots((prev) => [snap, ...prev]);
+    setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
 
     const humanText = activeChapter.human_final_draft || '';
     const aiText = activeChapter.ai_clean_draft || humanText;
@@ -1374,7 +1406,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         chapter: activeChapter,
         ruleDocs,
       });
-      setBackupSnapshots((prev) => [snap, ...prev]);
+      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
       const compiled = compileStructuredRulesForDoc(doc.doc_key, doc.content_md);
       const normalizedDoc: RuleDocRecord = {
         ...doc,
@@ -1444,7 +1476,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         chapter: activeChapter,
         ruleDocs,
       });
-      setBackupSnapshots((prev) => [snap, ...prev]);
+      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
 
       let updatedRules = 0;
       let updatedArcs = 0;
@@ -1575,7 +1607,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
           chapter: activeChapter,
           ruleDocs,
         });
-        setBackupSnapshots((prev) => [snap, ...prev]);
+        setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
       }
 
       const nextCodex = [...codexEntries];

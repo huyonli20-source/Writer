@@ -103,10 +103,32 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const [ttsRate, setTtsRate] = useState<number>(1.2);
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
+  const [localDraft, setLocalDraft] = useState<string>(chapter.human_final_draft || '');
   const lastScrollY = useRef(0);
+  const lastHiddenRef = useRef<boolean | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastUndoAtRef = useRef<number>(0);
+  const commitTimerRef = useRef<number | null>(null);
+  const pendingDraftRef = useRef<string | null>(null);
+  const lastCommittedRef = useRef<string>(chapter.human_final_draft || '');
+  const onChangeContentRef = useRef(onChangeContent);
+  onChangeContentRef.current = onChangeContent;
 
   const isKeyboardOpen = useVirtualKeyboardOpen(canvasMode === 'write' && isTextareaFocused);
+
+  const flushPendingDraft = () => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    if (pendingDraftRef.current !== null) {
+      const textToCommit = pendingDraftRef.current;
+      pendingDraftRef.current = null;
+      lastCommittedRef.current = textToCommit;
+      onChangeContentRef.current(textToCommit);
+    }
+  };
 
   useEffect(() => {
     onVirtualKeyboardChange?.(isKeyboardOpen);
@@ -114,6 +136,10 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
 
   useEffect(() => {
     return () => {
+      flushPendingDraft();
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
       onVirtualKeyboardChange?.(false);
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -121,14 +147,38 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     };
   }, [onVirtualKeyboardChange]);
 
+  // Sync external updates (e.g. AI commit, 1-tap lint fix, undo hard patch) into localDraft
+  useEffect(() => {
+    const incoming = chapter.human_final_draft || '';
+    if (incoming !== lastCommittedRef.current) {
+      if (commitTimerRef.current !== null) {
+        window.clearTimeout(commitTimerRef.current);
+        commitTimerRef.current = null;
+      }
+      pendingDraftRef.current = null;
+      lastCommittedRef.current = incoming;
+      setLocalDraft(incoming);
+    }
+  }, [chapter.human_final_draft]);
+
   // Reset undo/redo and stop TTS when switching chapter
   useEffect(() => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    pendingDraftRef.current = null;
+    const incoming = chapter.human_final_draft || '';
+    lastCommittedRef.current = incoming;
+    setLocalDraft(incoming);
     setUndoStack([]);
     setRedoStack([]);
+    lastUndoAtRef.current = 0;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setTtsSpeaking(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapter.id]);
 
   const selectedMatch = useMemo(
@@ -138,19 +188,29 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const y = e.currentTarget.scrollTop;
-    if (y > 56 && y > lastScrollY.current + 10) {
-      onScrollDirectionChange(true);
-    } else if (y < lastScrollY.current - 10 || y <= 36) {
-      onScrollDirectionChange(false);
-    }
-    lastScrollY.current = y;
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      let nextHidden = lastHiddenRef.current;
+      if (y > 56 && y > lastScrollY.current + 10) {
+        nextHidden = true;
+      } else if (y < lastScrollY.current - 10 || y <= 36) {
+        nextHidden = false;
+      }
+      lastScrollY.current = y;
+      if (nextHidden !== null && nextHidden !== lastHiddenRef.current) {
+        lastHiddenRef.current = nextHidden;
+        onScrollDirectionChange(nextHidden);
+      }
+    });
   };
 
-  const manuscriptText = chapter.human_final_draft || '';
+  const manuscriptText = localDraft;
 
   const renderedSegments = useMemo(() => {
+    const lintBaseText = chapter.human_final_draft || '';
     if (lintReport.matches.length === 0) {
-      return [{ type: 'text' as const, value: manuscriptText, key: 'plain-0' }];
+      return [{ type: 'text' as const, value: lintBaseText, key: 'plain-0' }];
     }
 
     const parts: Array<
@@ -163,7 +223,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
       if (match.start > cursor) {
         parts.push({
           type: 'text',
-          value: manuscriptText.slice(cursor, match.start),
+          value: lintBaseText.slice(cursor, match.start),
           key: `t-${cursor}`,
         });
       }
@@ -171,47 +231,74 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
       cursor = match.end;
     }
 
-    if (cursor < manuscriptText.length) {
-      parts.push({ type: 'text', value: manuscriptText.slice(cursor), key: `t-${cursor}` });
+    if (cursor < lintBaseText.length) {
+      parts.push({ type: 'text', value: lintBaseText.slice(cursor), key: `t-${cursor}` });
     }
     return parts;
-  }, [manuscriptText, lintReport.matches]);
+  }, [chapter.human_final_draft, lintReport.matches]);
 
   const handleTapReplacement = async (match: LintMatch, replacement: string) => {
     await onApplySingleFix(match, replacement);
     setSelectedMatchId(null);
   };
 
-  const pushUndoSnapshot = (prevText: string) => {
-    setUndoStack((prev) => (prev[prev.length - 1] === prevText ? prev : [...prev.slice(-39), prevText]));
+  const pushUndoSnapshot = (prevText: string, nextText: string, force = false) => {
+    const now = Date.now();
+    const isLargeChange = Math.abs(nextText.length - prevText.length) > 20;
+    const shouldPush =
+      force || undoStack.length === 0 || isLargeChange || now - lastUndoAtRef.current >= 1000;
+    if (!shouldPush) return;
+    lastUndoAtRef.current = now;
+    setUndoStack((prev) => (prev[prev.length - 1] === prevText ? prev : [...prev.slice(-29), prevText]));
     setRedoStack([]);
   };
 
-  const handleEditorChange = (nextText: string) => {
-    pushUndoSnapshot(manuscriptText);
-    onChangeContent(nextText);
+  const scheduleCommit = (nextText: string) => {
+    pendingDraftRef.current = nextText;
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+    }
+    commitTimerRef.current = window.setTimeout(() => {
+      commitTimerRef.current = null;
+      if (pendingDraftRef.current !== null) {
+        const textToCommit = pendingDraftRef.current;
+        pendingDraftRef.current = null;
+        lastCommittedRef.current = textToCommit;
+        onChangeContentRef.current(textToCommit);
+      }
+    }, 250);
+  };
+
+  const handleEditorChange = (nextText: string, forceUndo = false) => {
+    pushUndoSnapshot(manuscriptText, nextText, forceUndo);
+    setLocalDraft(nextText);
+    scheduleCommit(nextText);
   };
 
   const handleUndo = () => {
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
     setUndoStack((st) => st.slice(0, -1));
-    setRedoStack((st) => [...st.slice(-39), manuscriptText]);
-    onChangeContent(prev);
+    setRedoStack((st) => [...st.slice(-29), manuscriptText]);
+    setLocalDraft(prev);
+    pendingDraftRef.current = prev;
+    flushPendingDraft();
   };
 
   const handleRedo = () => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
     setRedoStack((st) => st.slice(0, -1));
-    setUndoStack((st) => [...st.slice(-39), manuscriptText]);
-    onChangeContent(next);
+    setUndoStack((st) => [...st.slice(-29), manuscriptText]);
+    setLocalDraft(next);
+    pendingDraftRef.current = next;
+    flushPendingDraft();
   };
 
   const handleQuickInsert = (before: string, after = '') => {
     const el = textareaRef.current;
     if (!el) {
-      handleEditorChange(`${manuscriptText}${before}${after}`);
+      handleEditorChange(`${manuscriptText}${before}${after}`, true);
       return;
     }
     const start = el.selectionStart ?? manuscriptText.length;
@@ -219,7 +306,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     const selected = manuscriptText.slice(start, end);
     const inserted = `${before}${selected}${after}`;
     const nextText = `${manuscriptText.slice(0, start)}${inserted}${manuscriptText.slice(end)}`;
-    handleEditorChange(nextText);
+    handleEditorChange(nextText, true);
     const cursorPos = selected ? start + inserted.length : start + before.length;
     requestAnimationFrame(() => {
       el.focus();
@@ -228,6 +315,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   };
 
   const handleToggleTts = () => {
+    flushPendingDraft();
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     if (ttsSpeaking) {
       window.speechSynthesis.cancel();
@@ -250,6 +338,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   };
 
   const handleCopyPublish = async () => {
+    flushPendingDraft();
     const formatted = formatForPublish(chapter.chapter_num, chapter.title, manuscriptText);
     try {
       await navigator.clipboard.writeText(formatted);
@@ -293,6 +382,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    flushPendingDraft();
                     setCanvasMode('lint');
                     setIsTextareaFocused(false);
                   }}
@@ -379,7 +469,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 aria-label="Thanh chèn nhanh ký tự đặc thù"
                 className={
                   isKeyboardOpen
-                    ? 'fixed bottom-2 left-2 right-2 z-40 mx-auto max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/95 dark:border-[#2A3142] dark:bg-[#141824]/95 oled:border-[#1F232D] oled:bg-[#0A0C12]/95 backdrop-blur-md shadow-xl p-1 grid grid-cols-6 gap-1'
+                    ? 'fixed bottom-2 left-2 right-2 z-40 mx-auto max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3142] dark:bg-[#141824]/98 oled:border-[#1F232D] oled:bg-[#0A0C12]/98 shadow-xl p-1 grid grid-cols-6 gap-1'
                     : 'rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] p-1 grid grid-cols-6 gap-1'
                 }
               >
@@ -446,7 +536,10 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 value={manuscriptText}
                 onChange={(e) => handleEditorChange(e.target.value)}
                 onFocus={() => setIsTextareaFocused(true)}
-                onBlur={() => setIsTextareaFocused(false)}
+                onBlur={() => {
+                  setIsTextareaFocused(false);
+                  flushPendingDraft();
+                }}
                 rows={24}
                 aria-label="Khung viết bản thảo chương"
                 placeholder="Viết trực tiếp trên khung viết hoặc chạm mục Trợ lý ở thanh dưới để chạy quy trình 7 bước..."

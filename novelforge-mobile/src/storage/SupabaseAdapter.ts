@@ -22,6 +22,7 @@ import { ensureUuid } from '../utils/uuid';
 export class SupabaseAdapter implements StorageAdapter {
   readonly mode = 'cloud' as const;
   private client: SupabaseClient;
+  private cachedUserId: string | null | undefined = undefined;
 
   constructor(config: SupabaseConfig) {
     if (!config.url || !config.anonKey) {
@@ -34,27 +35,42 @@ export class SupabaseAdapter implements StorageAdapter {
 
   async getCurrentUser(): Promise<User | null> {
     const { data, error } = await this.client.auth.getUser();
-    if (error) return null;
+    if (error) {
+      this.cachedUserId = null;
+      return null;
+    }
+    this.cachedUserId = data.user?.id ?? null;
     return data.user;
   }
 
   async signInWithPassword(email: string, password: string): Promise<User> {
     const { data, error } = await this.client.auth.signInWithPassword({ email, password });
     if (error || !data.user) throw new Error(error?.message || 'Supabase sign-in failed.');
+    this.cachedUserId = data.user.id;
     return data.user;
   }
 
   async signUpWithPassword(email: string, password: string): Promise<User | null> {
     const { data, error } = await this.client.auth.signUp({ email, password });
     if (error) throw new Error(error.message);
+    this.cachedUserId = data.user?.id ?? null;
     return data.user;
   }
 
   async signOut(): Promise<void> {
+    this.cachedUserId = null;
     await this.client.auth.signOut();
   }
 
   private async uid(): Promise<string | null> {
+    if (this.cachedUserId !== undefined) {
+      return this.cachedUserId;
+    }
+    const { data } = await this.client.auth.getSession();
+    if (data.session?.user?.id) {
+      this.cachedUserId = data.session.user.id;
+      return this.cachedUserId;
+    }
     const u = await this.getCurrentUser();
     return u?.id ?? null;
   }

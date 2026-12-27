@@ -32,19 +32,29 @@ export function useVirtualKeyboardOpen(active: boolean): boolean {
       setIsOpen(delta >= KEYBOARD_MIN_HEIGHT_DELTA_PX || ratio < KEYBOARD_HEIGHT_RATIO_THRESHOLD);
     };
 
+    let rafId: number | null = null;
+    const scheduleEvaluate = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        evaluate();
+      });
+    };
+
     const handleOrientationChange = () => {
       baselineHeightRef.current = window.innerHeight;
-      evaluate();
+      scheduleEvaluate();
     };
 
     evaluate();
-    vv.addEventListener('resize', evaluate);
-    vv.addEventListener('scroll', evaluate);
+    vv.addEventListener('resize', scheduleEvaluate);
+    vv.addEventListener('scroll', scheduleEvaluate);
     window.addEventListener('orientationchange', handleOrientationChange);
 
     return () => {
-      vv.removeEventListener('resize', evaluate);
-      vv.removeEventListener('scroll', evaluate);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      vv.removeEventListener('resize', scheduleEvaluate);
+      vv.removeEventListener('scroll', scheduleEvaluate);
       window.removeEventListener('orientationchange', handleOrientationChange);
     };
   }, [active]);

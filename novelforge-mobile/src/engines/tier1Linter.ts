@@ -118,6 +118,84 @@ function extractRawLiteralFromPattern(pattern: string): string {
 
 // Section 5.3 Step 5 Tier-1 AI Cliché Frequency Counter (> 2 occurrences per scene)
 const SCENE_CLICHE_TERMS = ['lập tức', 'vội', 'khẽ', 'phắt', 'khựng', 'nhịp thở'] as const;
+const SCENE_CLICHE_REGEXES = SCENE_CLICHE_TERMS.map((term) => {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return {
+    term,
+    regex: new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu'),
+  };
+});
+
+interface CompiledLintRule {
+  rule: StructuredRuleItem;
+  regex: RegExp;
+  mergedSuggestions: string[];
+  replacementCode?: string;
+}
+
+let cachedRuleDocs00d: RuleDocRecord | undefined;
+let cachedRuleDocs00c: RuleDocRecord | undefined;
+let cachedCompiledRules: CompiledLintRule[] = [];
+
+function getCompiledLintRules(ruleDocs: RuleDocRecord[]): CompiledLintRule[] {
+  const doc00d = ruleDocs.find((d) => d.doc_key === '00d');
+  const doc00c = ruleDocs.find((d) => d.doc_key === '00c');
+  if (doc00d === cachedRuleDocs00d && doc00c === cachedRuleDocs00c) {
+    return cachedCompiledRules;
+  }
+
+  const blacklistRules = getStructuredRules(ruleDocs, '00d');
+  const replacementRules = getStructuredRules(ruleDocs, '00c');
+
+  // Pre-compute normalized fields for 00c rules once
+  const normalized00c = replacementRules.map((r00c) => ({
+    item: r00c,
+    codeAs00d: r00c.code.replace('00c', '00d'),
+    patLower: (r00c.pattern || '').trim().toLowerCase(),
+    labelLower: (r00c.label || '').trim().toLowerCase(),
+  }));
+
+  const compiled: CompiledLintRule[] = [];
+  for (const rule of blacklistRules) {
+    if (!rule.pattern) continue;
+    let regex: RegExp;
+    try {
+      const baseFlags = rule.flags || 'giu';
+      const flags = baseFlags.includes('g') ? baseFlags : `${baseFlags}g`;
+      regex = new RegExp(rule.pattern, flags);
+    } catch {
+      continue;
+    }
+
+    const rawLiteral = extractRawLiteralFromPattern(rule.pattern);
+    const ruleLabelLower = rule.label.toLowerCase();
+    const mapped00c = normalized00c.find(
+      (entry) =>
+        entry.item.pattern === rule.code ||
+        entry.codeAs00d === rule.code ||
+        entry.item.pattern === rule.pattern ||
+        (rawLiteral.length >= 2 &&
+          (entry.patLower === rawLiteral || entry.labelLower === rawLiteral)) ||
+        (ruleLabelLower.length >= 2 && entry.labelLower.includes(ruleLabelLower)),
+    )?.item;
+
+    const mergedSuggestions = Array.from(
+      new Set([...(mapped00c?.replacements ?? []), ...(rule.replacements ?? [])]),
+    );
+
+    compiled.push({
+      rule,
+      regex,
+      mergedSuggestions,
+      replacementCode: mapped00c?.code,
+    });
+  }
+
+  cachedRuleDocs00d = doc00d;
+  cachedRuleDocs00c = doc00c;
+  cachedCompiledRules = compiled;
+  return compiled;
+}
 
 function scanPerSceneCliches(text: string): SceneClicheAlert[] {
   if (!text.trim()) return [];
@@ -130,10 +208,9 @@ function scanPerSceneCliches(text: string): SceneClicheAlert[] {
 
   const alerts: SceneClicheAlert[] = [];
   blocks.forEach((sceneText, idx) => {
-    for (const term of SCENE_CLICHE_TERMS) {
-      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const rx = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu');
-      const hits = sceneText.match(rx);
+    for (const { term, regex } of SCENE_CLICHE_REGEXES) {
+      regex.lastIndex = 0;
+      const hits = sceneText.match(regex);
       const count = hits ? hits.length : 0;
       if (count > 2) {
         alerts.push({
@@ -149,40 +226,12 @@ function scanPerSceneCliches(text: string): SceneClicheAlert[] {
 }
 
 export function runTier1Lint(text: string, ruleDocs: RuleDocRecord[]): Tier1LintReport {
-  const blacklistRules = getStructuredRules(ruleDocs, '00d');
-  const replacementRules = getStructuredRules(ruleDocs, '00c');
+  const compiledRules = getCompiledLintRules(ruleDocs);
 
   const rawMatches: LintMatch[] = [];
   const clicheMap = new Map<string, ClicheCount>();
 
-  for (const rule of blacklistRules) {
-    if (!rule.pattern) continue;
-    let regex: RegExp;
-    try {
-      const baseFlags = rule.flags || 'giu';
-      const flags = baseFlags.includes('g') ? baseFlags : `${baseFlags}g`;
-      regex = new RegExp(rule.pattern, flags);
-    } catch {
-      continue;
-    }
-
-    const rawLiteral = extractRawLiteralFromPattern(rule.pattern);
-    const ruleLabelLower = rule.label.toLowerCase();
-    const mapped00c = replacementRules.find((r00c) => {
-      const cPatLower = (r00c.pattern || '').trim().toLowerCase();
-      const cLabelLower = (r00c.label || '').trim().toLowerCase();
-      return (
-        r00c.pattern === rule.code ||
-        r00c.code.replace('00c', '00d') === rule.code ||
-        r00c.pattern === rule.pattern ||
-        (rawLiteral.length >= 2 && (cPatLower === rawLiteral || cLabelLower === rawLiteral)) ||
-        (ruleLabelLower.length >= 2 && cLabelLower.includes(ruleLabelLower))
-      );
-    });
-    const mergedSuggestions = Array.from(
-      new Set([...(mapped00c?.replacements ?? []), ...(rule.replacements ?? [])]),
-    );
-
+  for (const { rule, regex, mergedSuggestions, replacementCode } of compiledRules) {
     let hitCount = 0;
     let match: RegExpExecArray | null;
     regex.lastIndex = 0;
@@ -203,7 +252,7 @@ export function runTier1Lint(text: string, ruleDocs: RuleDocRecord[]): Tier1Lint
         severity: rule.severity ?? 'warning',
         note: rule.note,
         suggestions: mergedSuggestions,
-        replacementCode: mapped00c?.code,
+        replacementCode,
       });
     }
 

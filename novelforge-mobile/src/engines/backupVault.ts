@@ -22,6 +22,8 @@ export interface CreateSnapshotParams {
   ruleDocs?: RuleDocRecord[];
 }
 
+export const MAX_BACKUP_SNAPSHOTS = 20;
+
 export async function createAtomicBackupSnapshot(
   adapter: StorageAdapter,
   params: CreateSnapshotParams,
@@ -45,6 +47,23 @@ export async function createAtomicBackupSnapshot(
   };
 
   await adapter.saveBackupSnapshot(snapshot);
+
+  // Prune old snapshots beyond MAX_BACKUP_SNAPSHOTS so mobile storage & RAM stay lean
+  try {
+    if (
+      typeof adapter.getBackupSnapshots === 'function' &&
+      typeof adapter.deleteBackupSnapshot === 'function'
+    ) {
+      const existing = await adapter.getBackupSnapshots(params.projectId);
+      if (existing.length > MAX_BACKUP_SNAPSHOTS) {
+        const toDelete = existing.slice(MAX_BACKUP_SNAPSHOTS);
+        await Promise.all(toDelete.map((old) => adapter.deleteBackupSnapshot(old.id)));
+      }
+    }
+  } catch {
+    // Non-fatal: keep newly created snapshot even if pruning fails
+  }
+
   return snapshot;
 }
 

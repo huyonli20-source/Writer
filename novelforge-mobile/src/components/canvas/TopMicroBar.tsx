@@ -96,7 +96,7 @@ export const TopMicroBar: React.FC<TopMicroBarProps> = ({
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-30 pt-safe transition-transform duration-200 ease-out backdrop-blur-md border-b sepia:bg-[#F4ECD8]/92 sepia:border-[#DDD0B3] dark:bg-[#0E1014]/90 dark:border-[#1E222B] oled:bg-black/92 oled:border-[#1A1D24] ${
+      className={`fixed top-0 left-0 right-0 z-30 pt-safe transition-transform duration-200 ease-out sm:backdrop-blur-md border-b sepia:bg-[#F4ECD8]/96 sepia:border-[#DDD0B3] dark:bg-[#0E1014]/96 dark:border-[#1E222B] oled:bg-black/96 oled:border-[#1A1D24] ${
         hidden && !appearanceOpen ? '-translate-y-full' : 'translate-y-0'
       }`}
     >
