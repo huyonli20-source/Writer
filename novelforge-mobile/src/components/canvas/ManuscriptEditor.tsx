@@ -436,7 +436,9 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
             </div>
 
             <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight leading-snug text-[#231B12] dark:text-[#F7F4EC]">
-              Chương {chapter.chapter_num}: {chapter.title}
+              {chapter.title.trim().toLowerCase() === `chương ${chapter.chapter_num}`
+                ? chapter.title.trim()
+                : `Chương ${chapter.chapter_num}: ${chapter.title}`}
             </h1>
 
             {/* Segmented Mode Control + Quick Utility Actions */}
@@ -731,7 +733,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
           <section className="rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#232732] dark:bg-[#14171F] oled:border-[#1D2029] oled:bg-[#090A0D] p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
-                Quét từ cấm (0 tốn phí)
+                Quét từ cấm (Miễn phí)
               </h2>
               <button
                 type="button"

@@ -174,13 +174,38 @@ export function applyHardFixesWithTracking(
     }
     const idx = text.indexOf(card.quote);
     if (idx < 0) continue;
+    let start = idx;
+    let end = idx + card.quote.length;
+    if (isDelete) {
+      const charBefore = start > 0 ? text[start - 1] : '';
+      const afterSlice = text.slice(end);
+      // If deleting a leading clause right after sentence boundary/newline, swallow trailing ", " or "; "
+      if (!charBefore || /[\s.!?\n"“”‘’]/.test(charBefore)) {
+        const trailingPunct = afterSlice.match(/^\s*[,;]\s+/);
+        if (trailingPunct) {
+          end += trailingPunct[0].length;
+        } else {
+          const trailingSpace = afterSlice.match(/^[ \t]+/);
+          if (trailingSpace && (!charBefore || /[ \t\n]/.test(charBefore))) {
+            end += trailingSpace[0].length;
+          }
+        }
+      } else {
+        // Otherwise if preceded by ", " and followed by sentence end, swallow the leading ", "
+        const beforeSlice = text.slice(Math.max(0, start - 6), start);
+        const leadingPunct = beforeSlice.match(/[,;]\s+$/);
+        if (leadingPunct && /^\s*[.!?\n]/.test(afterSlice)) {
+          start -= leadingPunct[0].length;
+        }
+      }
+    }
     rawOps.push({
-      id: `hp_c1_${card.id}_${idx}`,
+      id: `hp_c1_${card.id}_${start}`,
       source: 'logic_c1',
       ruleCode: `${card.id} (C1)`,
-      start: idx,
-      end: idx + card.quote.length,
-      before: card.quote,
+      start,
+      end,
+      before: text.slice(start, end),
       after: isDelete ? '' : card.replacement,
     });
   }

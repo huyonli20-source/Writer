@@ -1000,9 +1000,16 @@ export async function commitExternalStepOutput(
 ): Promise<PipelineRunRecord> {
   const cleaned = pastedText.trim();
   const parsedRes = applyParsedArtifactsToCheckpoint(run, stepKey, cleaned, ctx);
-  const nextStep =
-    stepKey === 'step1_outline' && ctx.settings.fastOutlineMode
-      ? 'step3_draft'
+  const step2Skipped =
+    stepKey === 'step1_outline' &&
+    parsedRes.checkpoint.step_statuses.step2_outline_audit === 'completed';
+  const step5Merged =
+    stepKey === 'step4_logic_audit' &&
+    parsedRes.checkpoint.step_statuses.step5_style_audit === 'completed';
+  const nextStep = step2Skipped
+    ? 'step3_draft'
+    : step5Merged
+      ? 'step6_patch'
       : getNextStepKey(stepKey);
 
   const manualLog: PipelineStepLog = {

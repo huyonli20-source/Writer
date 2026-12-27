@@ -1034,7 +1034,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
             </div>
           ) : (
             <div className="rounded-xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#262C3A] p-4 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
-              Chưa có kết quả lưu tại trạm dừng này. Bấm “Chạy bước này” hoặc dùng “Chép lệnh” + “Dán kết quả ngoài” (0đ).
+              Chưa có kết quả lưu tại trạm dừng này. Bấm nút chạy bước này hoặc dùng “Chép lệnh” + “Dán kết quả” (0đ).
             </div>
           )}
         </section>

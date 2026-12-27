@@ -2823,7 +2823,51 @@ describe('Cost Optimization: Step 2 Outline Patcher & Step 4 Pre-Patch Summary',
       step4.layer3SurgicalDynamicPayload.includes('Code đã tự vá 3 lỗi cứng 00d→00c trước lượt này'),
     );
   });
+
+  it('cleans orphan punctuation on C1 DELETE hard patches while preserving lossless undo', () => {
+    const src = 'Dư chấn cũ, đặc. Cái vết này hắn đã thấy đâu đó ở cảng Bắc, trên miệng thùng bị bỏ lại.';
+    const res = applyHardFixesWithTracking(src, [], [
+      {
+        id: '#L2',
+        severity: 'C1',
+        quote: 'Cái vết này hắn đã thấy đâu đó ở cảng Bắc',
+        reason: 'Bịa ký ức',
+        action: 'DELETE',
+        replacement: '',
+      },
+    ]);
+    assert.equal(res.appliedSpans.length, 1);
+    assert.equal(res.patchedText, 'Dư chấn cũ, đặc. trên miệng thùng bị bỏ lại.');
+    assert.ok(!res.patchedText.includes('. ,'));
+
+    const restored = undoHardPatchSpan(res.patchedText, res.appliedSpans[0]);
+    assert.equal(restored, src);
+  });
+
+  it('includes secret_layer canon context in Step 4 Logic Audit to avoid false positives on valid secrets', () => {
+    const seed = structuredClone(MOCK_STUDIO_FIXTURE);
+    const mia = seed.codex_entries.find((c) => c.code === 'CHAR_MIA');
+    assert.ok(mia && mia.secret_layer);
+
+    const step4 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      stepKey: 'step4_logic_audit',
+      fogOfWarEnabled: true,
+      priorStepOutputs: {
+        step3_draft: 'Mia nấp trên xà gỗ quan sát kho muối.',
+      },
+    });
+    assert.ok(step4.layer3SurgicalDynamicPayload.includes(`Secret (Canon): ${mia.secret_layer}`));
+  });
 });
+
 
 
 

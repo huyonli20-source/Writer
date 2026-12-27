@@ -1121,7 +1121,10 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         l3.push(
           `\n--- THẺ CODEX XUẤT HIỆN TRONG CHƯƠNG (${usedCards.length}) ---`,
           ...usedCards.map(
-            (c) => `[${c.code}] ${c.name} | State: ${c.current_state} | Public: ${c.public_layer}`,
+            (c) =>
+              `[${c.code}] ${c.name} | State: ${c.current_state} | Public: ${c.public_layer}${
+                c.secret_layer ? ` | Secret (Canon): ${c.secret_layer}` : ''
+              }`,
           ),
         );
       }

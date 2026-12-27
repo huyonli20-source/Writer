@@ -1244,44 +1244,16 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
     try {
       const {
-        executeParallelAuditSteps,
         executePipelineStep,
-        getNextStepKey,
         ORDERED_STEP_KEYS,
       } = await import('./engines/pipelineEngine');
       let currentRun: PipelineRunRecord = initialRun;
       let workingChapter: ChapterRecord = activeChapter;
       let stepToRun: PipelineStepKey | null =
         ORDERED_STEP_KEYS.find((k) => currentRun.checkpoint_data.step_statuses[k] !== 'completed') ??
-        currentRun.current_step;
+        null;
 
       while (stepToRun && !controller.signal.aborted) {
-        if (
-          stepToRun === 'step4_logic_audit' &&
-          currentRun.checkpoint_data.step_statuses.step5_style_audit !== 'completed'
-        ) {
-          const parallelRes = await executeParallelAuditSteps(
-            currentRun,
-            {
-              adapter: adapterRef.current,
-              project,
-              settings,
-              ruleDocs,
-              codexEntries,
-              knowledgeMatrix,
-              rpgState: activeRpgState,
-              activeArc,
-              chapter: workingChapter,
-              allChapters: chapters,
-            },
-            controller.signal,
-          );
-          currentRun = parallelRes.run;
-          upsertRun(currentRun);
-          stepToRun = 'step6_patch';
-          continue;
-        }
-
         const res = await executePipelineStep(
           currentRun,
           stepToRun,
@@ -1316,10 +1288,11 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
           );
           break;
         }
+        // Advance strictly to the next uncompleted step (automatically honors Step 2 Tông-1 skip & merged B4+B5!)
         stepToRun =
-          stepToRun === 'step1_outline' && settings.fastOutlineMode
-            ? 'step3_draft'
-            : getNextStepKey(stepToRun);
+          ORDERED_STEP_KEYS.find(
+            (k) => currentRun.checkpoint_data.step_statuses[k] !== 'completed',
+          ) ?? null;
       }
       if (!controller.signal.aborted && !currentRun.checkpoint_data.awaiting_checkpoint) {
         showToast('Đã chạy hoàn tất quy trình 7 bước.');

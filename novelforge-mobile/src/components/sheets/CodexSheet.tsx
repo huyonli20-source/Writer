@@ -919,7 +919,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               <button
                 type="button"
                 onClick={() => setShowAddKnowledge((v) => !v)}
-                className="text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] hover:underline cursor-pointer"
+                className="whitespace-nowrap shrink-0 text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] hover:underline cursor-pointer"
               >
                 {showAddKnowledge ? 'Đóng' : '+ Thêm bí mật'}
               </button>

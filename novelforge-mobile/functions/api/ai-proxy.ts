@@ -69,6 +69,13 @@ function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 3.8));
 }
 
+function isDeepSeekPeakUtc(now = new Date()): boolean {
+  const day = now.getUTCDay();
+  if (day === 0 || day === 6) return false;
+  const h = now.getUTCHours();
+  return (h >= 1 && h < 4) || (h >= 6 && h < 10);
+}
+
 function estimateCostUsd(
   provider: 'gemini' | 'deepseek',
   model: string,
@@ -77,11 +84,16 @@ function estimateCostUsd(
   cachedTokens: number,
 ): number {
   const uncached = Math.max(0, inputTokens - cachedTokens);
+  const peak = isDeepSeekPeakUtc();
   const rates =
     provider === 'deepseek'
-      ? model === 'deepseek-reasoner'
-        ? { input: 0.55, cached: 0.14, output: 2.19 }
-        : { input: 0.27, cached: 0.07, output: 1.1 }
+      ? model === 'deepseek-v4-pro'
+        ? peak
+          ? { input: 1.32, cached: 0.044, output: 3.96 }
+          : { input: 0.66, cached: 0.022, output: 1.98 }
+        : peak
+          ? { input: 0.3, cached: 0.006, output: 1.2 }
+          : { input: 0.15, cached: 0.003, output: 0.6 }
       : model === 'gemini-3.5-flash-lite'
         ? { input: 0.075, cached: 0.018, output: 0.3 }
         : { input: 0.15, cached: 0.0375, output: 0.6 };
@@ -238,6 +250,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       },
       body: JSON.stringify({
         model,
+        max_tokens: model === 'deepseek-reasoner' ? 16384 : 8192,
         messages: [
           ...(layer1 ? [{ role: 'system', content: layer1 }] : []),
           { role: 'user', content: orderedUserPrompt },
@@ -254,19 +267,23 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
     }
 
     const json = (await upstream.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
       usage?: {
         prompt_tokens?: number;
         completion_tokens?: number;
         total_tokens?: number;
         prompt_cache_hit_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
       };
     };
 
     const text = json.choices?.[0]?.message?.content?.trim() ?? '';
     const inputTokens = json.usage?.prompt_tokens ?? estimateTokens(layer1 + orderedUserPrompt);
     const outputTokens = json.usage?.completion_tokens ?? estimateTokens(text);
-    const cachedTokens = json.usage?.prompt_cache_hit_tokens ?? 0;
+    const cachedTokens =
+      json.usage?.prompt_cache_hit_tokens ??
+      json.usage?.prompt_tokens_details?.cached_tokens ??
+      0;
 
     return jsonResponse({
       text,
