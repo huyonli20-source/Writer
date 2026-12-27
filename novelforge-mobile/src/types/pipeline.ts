@@ -42,6 +42,56 @@ export interface OutlineSpec {
   audit_notes?: string[]; // Populated in Step 2
 }
 
+// Step 2 patch operations applied directly by code onto the live OutlineSpec
+export type OutlinePatchOp =
+  | {
+      op: 'replace_beat';
+      scene_no: number;
+      beat_idx: number;
+      speed?: 'Trọng tâm' | 'Vừa' | 'Lướt';
+      text: string;
+    }
+  | {
+      op: 'add_beat';
+      scene_no: number;
+      beat_idx?: number;
+      speed?: 'Trọng tâm' | 'Vừa' | 'Lướt';
+      text: string;
+    }
+  | {
+      op: 'remove_beat';
+      scene_no: number;
+      beat_idx: number;
+    }
+  | {
+      op: 'update_hook';
+      scene_no: number;
+      scene_end_hook: string;
+    }
+  | {
+      op: 'add_codex';
+      scene_no: number;
+      code: string;
+    }
+  | {
+      op: 'add_law';
+      scene_no: number;
+      code: string;
+    }
+  | {
+      op: 'add_guardrail';
+      text: string;
+    }
+  | {
+      op: 'add_chapter_law';
+      text: string;
+    };
+
+export interface OutlineAuditPatchResponse {
+  audit_notes?: string[];
+  patches?: OutlinePatchOp[];
+}
+
 // Output of Step 4 (Logic Audit)
 export interface LogicErrorCard {
   id: string; // e.g. "#L1"
@@ -158,6 +208,8 @@ export interface PipelineCheckpointData {
   logic_cards?: LogicErrorCard[];
   style_cards?: StyleErrorCard[];
   applied_hard_patches?: AppliedHardPatchSpan[];
+  pre_patch_draft?: string;
+  pre_patch_spans?: AppliedHardPatchSpan[];
   soft_fix_cards?: InteractiveSoftFixCard[];
   lockin_delta?: LockinDelta;
   awaiting_checkpoint?: 'checkpoint1_outline' | 'checkpoint2_lockin' | null;

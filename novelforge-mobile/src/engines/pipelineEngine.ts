@@ -18,6 +18,7 @@ import type {
 import type {
   LockinDelta,
   LogicErrorCard,
+  OutlineAuditPatchResponse,
   OutlineSpec,
   PipelineRunMode,
   PipelineRunRecord,
@@ -30,6 +31,7 @@ import { createAtomicBackupSnapshot } from './backupVault';
 import { createUuid } from '../utils/uuid';
 import {
   applyHardFixesWithTracking,
+  applyOutlinePatches,
   buildSoftFixCards,
   scanAliasesInOutline,
 } from './codePatcher';
@@ -255,17 +257,54 @@ function applyParsedArtifactsToCheckpoint(
   let pauseAtCheckpoint: 'checkpoint1_outline' | 'checkpoint2_lockin' | null = null;
 
   if (stepKey === 'step1_outline' || stepKey === 'step2_outline_audit') {
-    const parsed = extractJsonFromOutput<OutlineSpec>(outputText);
-    if (parsed && Array.isArray(parsed.scenes)) {
-      const normalized = normalizeOutlineSpec(parsed, ctx.chapter.outline_json?.tone ?? 'tone_1');
-      cp.outline_spec = normalized;
-      const codes = new Set<string>();
-      for (const sc of normalized.scenes) {
-        sc.codex_codes.forEach((c) => codes.add(c));
-        sc.law_codes.forEach((c) => codes.add(c));
+    if (stepKey === 'step2_outline_audit' && cp.outline_spec) {
+      const parsedPatch = extractJsonFromOutput<OutlineAuditPatchResponse & Partial<OutlineSpec>>(outputText);
+      if (parsedPatch && Array.isArray(parsedPatch.patches)) {
+        const patched = applyOutlinePatches(
+          cp.outline_spec,
+          parsedPatch.patches,
+          parsedPatch.audit_notes,
+        );
+        cp.outline_spec = normalizeOutlineSpec(
+          patched.outline,
+          ctx.chapter.outline_json?.tone ?? 'tone_1',
+        );
+        const codes = new Set<string>(cp.selected_codex_codes ?? []);
+        for (const sc of cp.outline_spec.scenes) {
+          sc.codex_codes.forEach((c) => codes.add(c));
+          sc.law_codes.forEach((c) => codes.add(c));
+        }
+        if (codes.size > 0) {
+          cp.selected_codex_codes = Array.from(codes);
+        }
+      } else if (parsedPatch && Array.isArray(parsedPatch.scenes)) {
+        const normalized = normalizeOutlineSpec(
+          parsedPatch as OutlineSpec,
+          ctx.chapter.outline_json?.tone ?? 'tone_1',
+        );
+        cp.outline_spec = normalized;
+        const codes = new Set<string>();
+        for (const sc of normalized.scenes) {
+          sc.codex_codes.forEach((c) => codes.add(c));
+          sc.law_codes.forEach((c) => codes.add(c));
+        }
+        if (codes.size > 0) {
+          cp.selected_codex_codes = Array.from(codes);
+        }
       }
-      if (codes.size > 0) {
-        cp.selected_codex_codes = Array.from(codes);
+    } else {
+      const parsed = extractJsonFromOutput<OutlineSpec>(outputText);
+      if (parsed && Array.isArray(parsed.scenes)) {
+        const normalized = normalizeOutlineSpec(parsed, ctx.chapter.outline_json?.tone ?? 'tone_1');
+        cp.outline_spec = normalized;
+        const codes = new Set<string>();
+        for (const sc of normalized.scenes) {
+          sc.codex_codes.forEach((c) => codes.add(c));
+          sc.law_codes.forEach((c) => codes.add(c));
+        }
+        if (codes.size > 0) {
+          cp.selected_codex_codes = Array.from(codes);
+        }
       }
     }
     const isAllTone1 =
@@ -435,6 +474,10 @@ export async function executePipelineStep(
       const styleCards = runningRun.checkpoint_data.style_cards ?? [];
 
       const hardResult = applyHardFixesWithTracking(sourceText, lintReport.matches, logicCards);
+      const mergedHardSpans = [
+        ...(runningRun.checkpoint_data.pre_patch_spans ?? []),
+        ...hardResult.appliedSpans,
+      ];
       const softCards = buildSoftFixCards(logicCards, styleCards);
       outputText = hardResult.patchedText;
 
@@ -456,7 +499,7 @@ export async function executePipelineStep(
       stepLog = {
         step: 'step6_patch',
         provider: 'pure_code',
-        model: `codePatcher (${hardResult.appliedSpans.length} hard · ${softCards.length} soft)`,
+        model: `codePatcher (${mergedHardSpans.length} hard · ${softCards.length} soft)`,
         thinking: 'off',
         input_tokens: 0,
         cached_tokens: 0,
@@ -476,7 +519,7 @@ export async function executePipelineStep(
           ...runningRun.checkpoint_data,
           step_outputs: { ...runningRun.checkpoint_data.step_outputs, step6_patch: outputText },
           step_statuses: { ...runningRun.checkpoint_data.step_statuses, step6_patch: 'completed' },
-          applied_hard_patches: hardResult.appliedSpans,
+          applied_hard_patches: mergedHardSpans,
           soft_fix_cards: softCards,
         },
         step_logs: [...runningRun.step_logs.filter((l) => l.step !== 'step6_patch'), stepLog],
@@ -618,6 +661,38 @@ export async function executePipelineStep(
     // -----------------------------------------------------------------------
     // STANDARD SINGLE-TURN EXECUTION (Steps 1, 2, 3 single-scene/full, 4, 5, 7)
     // -----------------------------------------------------------------------
+    // Pre-Patch (0đ): Before Step 4 sends draft to AI, auto-fix deterministic
+    // 00d->00c hard errors while preserving the original snapshot for undo.
+    let prePatchedHardCount = 0;
+    if (stepKey === 'step4_logic_audit') {
+      const rawDraft =
+        runningRun.checkpoint_data.step_outputs.step3_draft ||
+        ctx.chapter.human_final_draft ||
+        ctx.chapter.ai_clean_draft ||
+        '';
+      if (rawDraft.trim()) {
+        const preLint = runTier1Lint(rawDraft, ctx.ruleDocs);
+        const prePatch = applyHardFixesWithTracking(rawDraft, preLint.matches, []);
+        if (prePatch.appliedSpans.length > 0) {
+          prePatchedHardCount = prePatch.appliedSpans.length;
+          runningRun.checkpoint_data = {
+            ...runningRun.checkpoint_data,
+            pre_patch_draft: runningRun.checkpoint_data.pre_patch_draft ?? rawDraft,
+            pre_patch_spans: [
+              ...(runningRun.checkpoint_data.pre_patch_spans ?? []),
+              ...prePatch.appliedSpans,
+            ],
+            step_outputs: {
+              ...runningRun.checkpoint_data.step_outputs,
+              step3_draft: prePatch.patchedText,
+            },
+          };
+          runningRun.updated_at = new Date().toISOString();
+          await ctx.adapter.savePipelineRun(runningRun);
+        }
+      }
+    }
+
     const compiled = compileThreeLayerContext({
       project: ctx.project,
       ruleDocs: ctx.ruleDocs,
@@ -636,6 +711,7 @@ export async function executePipelineStep(
       selectedCodexCodes: selectedCodes,
       mode: runningRun.mode,
       sceneNo: ctx.sceneNo ?? runningRun.checkpoint_data.active_scene_no ?? 1,
+      prePatchedHardCount,
     });
 
     const slot = getStepSlot(ctx.settings, stepKey);

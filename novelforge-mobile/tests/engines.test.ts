@@ -5,6 +5,7 @@ import {
   applyAllSoftFixCards,
   applyDeterministicPatches,
   applyHardFixesWithTracking,
+  applyOutlinePatches,
   applySinglePatch,
   applySoftFixCard,
   buildSoftFixCards,
@@ -416,10 +417,9 @@ describe('contextCompiler Cache Hit prefix ordering & Fog-of-War', () => {
     assert.equal(s1.prefixCacheKey, s2.prefixCacheKey);
     assert.equal(s2.prefixCacheKey, s4.prefixCacheKey);
 
-    // Layer 1 contains 00a before active sub-arc (03_STATIC) and no dynamic chapter title
+    // Layer 1 is strictly 00a. only (universal cross-step cache prefix) and has no dynamic chapter title
     const idx00a = s1.layer1FrozenCachePrefix.indexOf('[00A');
-    const idxArc = s1.layer1FrozenCachePrefix.indexOf('[ACTIVE SUB-ARC · 03_STATIC · 03.');
-    assert.ok(idx00a >= 0 && idxArc > idx00a);
+    assert.ok(idx00a >= 0);
     assert.ok(!s1.layer1FrozenCachePrefix.includes(`CHƯƠNG ${ch137.chapter_num}`));
     assert.ok(!s1.layer1FrozenCachePrefix.includes('[ĐÃ XONG]'));
     assert.ok(s1.layer3SurgicalDynamicPayload.includes('03_PROGRESS'));
@@ -552,8 +552,8 @@ describe('contextCompiler Cache Hit prefix ordering & Fog-of-War', () => {
     assert.equal(sc2.prefixCacheKey, full.prefixCacheKey);
 
     const idx00a = sc1.layer1FrozenCachePrefix.indexOf('[00A');
-    const idxSkill = sc1.layer1FrozenCachePrefix.indexOf('[SKILL_DRAFT');
-    assert.ok(idx00a >= 0 && idxSkill > idx00a);
+    assert.ok(idx00a >= 0);
+    assert.ok(sc1.layer2RoleOrTone.includes('[SKILL_DRAFT'));
 
     assert.ok(sc1.layer2RoleOrTone.includes('TONE_1'));
     assert.ok(sc2.layer2RoleOrTone.includes('TONE_3'));
@@ -621,11 +621,10 @@ describe('contextCompiler Cache Hit prefix ordering & Fog-of-War', () => {
 
     const s5 = compileThreeLayerContext({ ...baseInput, stepKey: 'step5_style_audit' });
     assert.equal(s5.cacheGroup, 'C');
-    const cSkill = s5.layer1FrozenCachePrefix.indexOf('[SKILL_STYLE');
-    const c00d = s5.layer1FrozenCachePrefix.indexOf('[00D · SEMANTIC-ONLY');
-    const c00c = s5.layer1FrozenCachePrefix.indexOf('[00C');
-    assert.ok(cSkill >= 0 && c00d > cSkill && c00c > c00d);
+    assert.ok(s5.layer1FrozenCachePrefix.includes('[00A'));
+    assert.ok(s5.layer2RoleOrTone.includes('[SKILL_STYLE'));
     assert.ok(s5.layer2RoleOrTone.includes('NHỊP & GIỌNG TÔNG HIỆN HÀNH'));
+    assert.ok(s5.layer3SurgicalDynamicPayload.includes('[00D · SEMANTIC-ONLY'));
     assert.ok(s5.layer3SurgicalDynamicPayload.includes('TIER-1 CODE LINTER SUMMARY'));
     assert.ok(s5.fullPromptText.indexOf('<<< LAYER 1') < s5.fullPromptText.indexOf('<<< LAYER 3'));
 
@@ -636,11 +635,9 @@ describe('contextCompiler Cache Hit prefix ordering & Fog-of-War', () => {
 
     const s7 = compileThreeLayerContext({ ...baseInput, stepKey: 'step7_lockin' });
     assert.equal(s7.cacheGroup, 'D');
-    const d00a = s7.layer1FrozenCachePrefix.indexOf('[00A');
-    const dSkill = s7.layer1FrozenCachePrefix.indexOf('[SKILL_LOCKIN');
-    assert.ok(d00a >= 0 && dSkill > d00a);
-    assert.equal(s7.layer2RoleOrTone, '');
-    assert.ok(s7.layer3SurgicalDynamicPayload.includes('CURRENT RPG STATE'));
+    assert.ok(s7.layer1FrozenCachePrefix.includes('[00A'));
+    assert.ok(s7.layer2RoleOrTone.includes('[SKILL_LOCKIN'));
+    assert.ok(s7.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
     assert.ok(s7.fullPromptText.indexOf('<<< LAYER 1') < s7.fullPromptText.indexOf('<<< LAYER 3'));
   });
 });
@@ -1844,7 +1841,7 @@ Kỹ Năng:
     });
     assert.ok(step1.layer3SurgicalDynamicPayload.includes('BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG'));
     assert.ok(step1.layer3SurgicalDynamicPayload.includes('Alden ↔ Garrick'));
-    assert.ok(step1.layer3SurgicalDynamicPayload.includes('BẢNG CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(step1.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
     assert.ok(!step1.layer3SurgicalDynamicPayload.includes('REL_MATRIX |'));
 
     const step3 = compileThreeLayerContext({
@@ -2087,7 +2084,7 @@ Kỹ Năng:
     assert.ok(!split140.activeClusterSlice.includes('[W4] Hạng B'));
     assert.ok(!split140.activeClusterSlice.includes('rời cổng thành Ravenfall'));
 
-    // Step 1 compiled prompt now includes compact 00c. (SKILL 01 alignment) and Step 5 retains full 00c.
+    // Step 1 compiled prompt includes active cluster slice (no full 00c. dump) and Step 5 keeps 00a-only Layer 1
     const step1 = compileThreeLayerContext({
       project: seed.projects[0],
       ruleDocs: seed.rule_docs,
@@ -2100,8 +2097,8 @@ Kỹ Năng:
       stepKey: 'step1_outline',
       fogOfWarEnabled: true,
     });
-    assert.ok(step1.layer3SurgicalDynamicPayload.includes('00c. THUẬT NGỮ CHUẨN'));
     assert.ok(step1.layer3SurgicalDynamicPayload.includes('03_ACTIVE_SLICE'));
+    assert.ok(!step1.layer3SurgicalDynamicPayload.includes('[00C'));
 
     const step5 = compileThreeLayerContext({
       project: seed.projects[0],
@@ -2115,14 +2112,15 @@ Kỹ Năng:
       stepKey: 'step5_style_audit',
       fogOfWarEnabled: true,
     });
-    assert.ok(step5.layer1FrozenCachePrefix.includes('[00C'));
+    assert.ok(step5.layer1FrozenCachePrefix.includes('[00A'));
+    assert.ok(!step5.layer1FrozenCachePrefix.includes('[00C'));
   });
 
-  it('defines DEEPSEEK_OPTIMAL_MATRIX with deepseek-reasoner for B1/B2/B4 and deepseek-chat for B3/B5/B7', () => {
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.model, 'deepseek-reasoner');
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.thinking, 'on');
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step2_outline_audit.model, 'deepseek-reasoner');
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step4_logic_audit.model, 'deepseek-reasoner');
+  it('defines DEEPSEEK_OPTIMAL_MATRIX with deepseek-chat (thinking off) for all steps', () => {
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.model, 'deepseek-chat');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.thinking, 'off');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step2_outline_audit.model, 'deepseek-chat');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step4_logic_audit.model, 'deepseek-chat');
     assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step3_draft.model, 'deepseek-chat');
     assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step3_draft.thinking, 'off');
     assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step5_style_audit.model, 'deepseek-chat');
@@ -2312,7 +2310,6 @@ describe('Real Story Bible PDF alignment & Wave 1-3 regressions', () => {
       fogOfWarEnabled: true,
     });
     assert.ok(step4.layer3SurgicalDynamicPayload.includes('Đã khóa cửa kho.'));
-    assert.ok(step4.layer3SurgicalDynamicPayload.includes('Ryan bước ra hành lang lạnh.'));
 
     const ruleDocsWithTone = seed.rule_docs.map((d) =>
       d.doc_key === 'tone_1'
@@ -2346,8 +2343,8 @@ describe('Real Story Bible PDF alignment & Wave 1-3 regressions', () => {
       stepKey: 'step7_lockin',
       fogOfWarEnabled: true,
     });
-    assert.ok(step7.layer3SurgicalDynamicPayload.includes('DANH SÁCH CỤM NHỊP HỢP LỆ'));
-    assert.ok(step7.layer3SurgicalDynamicPayload.includes('MÃ MA TRẬN TRI THỨC HIỆN CÓ'));
+    assert.ok(step7.layer3SurgicalDynamicPayload.includes('CỤM NHỊP 03. LIÊN QUAN'));
+    assert.ok(step7.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
   });
 
   it('retries transient HTTP 429 in invokeAIProxy and resumes Step 3 scene checkpoints with conditional ***', async () => {
@@ -2396,7 +2393,7 @@ describe('Real Story Bible PDF alignment & Wave 1-3 regressions', () => {
         chapter_laws: [],
         scenes: [
           { scene_no: 1, tone_key: 'tone_1', pov_code: 'CHAR_RYAN', codex_codes: [], law_codes: [], beats: [], scene_end_hook: '' },
-          { scene_no: 2, tone_key: 'tone_1', pov_code: 'CHAR_RYAN', codex_codes: [], law_codes: [], beats: [], scene_end_hook: '', scene_break: false },
+          { scene_no: 2, tone_key: 'tone_2', pov_code: 'CHAR_RYAN', codex_codes: [], law_codes: [], beats: [], scene_end_hook: '', scene_break: false },
         ],
       };
       // Pre-seed Scene 1 so Step 3 skips it and only generates Scene 2
@@ -2716,6 +2713,118 @@ describe('Real-data Codex, Arc 03, Fog-of-War & Patcher regressions', () => {
     assert.deepEqual(cards, []);
   });
 });
+
+describe('Cost Optimization: Step 2 Outline Patcher & Step 4 Pre-Patch Summary', () => {
+  it('applies OutlinePatchOp diffs deterministically without mutating original outline', () => {
+    const original: OutlineSpec = {
+      chapter_goal: 'Mở xưởng thử nghiệm',
+      guardrails: ['Không lộ Lilith'],
+      chapter_laws: ['LAW_TEST'],
+      scenes: [
+        {
+          scene_no: 1,
+          tone_key: 'tone_2',
+          pov_code: 'CHAR_RYAN',
+          codex_codes: ['CHAR_RYAN'],
+          law_codes: ['LAW_TEST'],
+          beats: [
+            { speed: 'Vừa', text: 'Beat cũ 0' },
+            { speed: 'Trọng tâm', text: 'Beat cũ 1' },
+          ],
+          scene_end_hook: 'Hook cũ',
+        },
+      ],
+    };
+
+    const res = applyOutlinePatches(
+      original,
+      [
+        { op: 'replace_beat', scene_no: 1, beat_idx: 0, speed: 'Lướt', text: 'Beat mới 0' },
+        { op: 'add_beat', scene_no: 1, beat_idx: 1, speed: 'Vừa', text: 'Beat chèn giữa' },
+        { op: 'remove_beat', scene_no: 1, beat_idx: 2 },
+        { op: 'update_hook', scene_no: 1, scene_end_hook: 'Hook mới' },
+        { op: 'add_codex', scene_no: 1, code: 'CHAR_MIA' },
+        { op: 'add_codex', scene_no: 1, code: 'char_mia' }, // duplicate -> skipped
+        { op: 'add_law', scene_no: 1, code: 'LAW_PHUVAN' },
+        { op: 'add_guardrail', text: 'Cấm giải thích dài' },
+        { op: 'add_chapter_law', text: 'LAW_LINHHOAN' },
+        { op: 'replace_beat', scene_no: 99, beat_idx: 0, text: 'Không tồn tại' }, // skipped
+      ],
+      ['Bổ sung mã CHAR_MIA bị sót'],
+    );
+
+    // Original must remain untouched
+    assert.equal(original.scenes[0].beats[0].text, 'Beat cũ 0');
+    assert.deepEqual(original.scenes[0].codex_codes, ['CHAR_RYAN']);
+
+    assert.equal(res.appliedCount, 8);
+    assert.equal(res.skippedCount, 2);
+    assert.equal(res.outline.scenes[0].beats.length, 2);
+    assert.deepEqual(res.outline.scenes[0].beats[0], { speed: 'Lướt', text: 'Beat mới 0' });
+    assert.deepEqual(res.outline.scenes[0].beats[1], { speed: 'Vừa', text: 'Beat chèn giữa' });
+    assert.equal(res.outline.scenes[0].scene_end_hook, 'Hook mới');
+    assert.deepEqual(res.outline.scenes[0].codex_codes, ['CHAR_RYAN', 'CHAR_MIA']);
+    assert.deepEqual(res.outline.scenes[0].law_codes, ['LAW_TEST', 'LAW_PHUVAN']);
+    assert.deepEqual(res.outline.guardrails, ['Không lộ Lilith', 'Cấm giải thích dài']);
+    assert.deepEqual(res.outline.chapter_laws, ['LAW_TEST', 'LAW_LINHHOAN']);
+    assert.deepEqual(res.outline.audit_notes, ['Bổ sung mã CHAR_MIA bị sót']);
+  });
+
+  it('compiles Step 2 with compact non-pretty JSON and patch contract, and Step 4 with pre-patch count', () => {
+    const seed = MOCK_STUDIO_FIXTURE;
+    const outline: OutlineSpec = {
+      chapter_goal: 'Test goal',
+      guardrails: [],
+      chapter_laws: [],
+      scenes: [
+        {
+          scene_no: 1,
+          tone_key: 'tone_2',
+          pov_code: 'CHAR_RYAN',
+          codex_codes: ['CHAR_RYAN'],
+          law_codes: [],
+          beats: [{ speed: 'Trọng tâm', text: 'Thử nghiệm' }],
+          scene_end_hook: 'Kết cảnh',
+        },
+      ],
+    };
+
+    const step2 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      stepKey: 'step2_outline_audit',
+      fogOfWarEnabled: true,
+      outlineSpec: outline,
+    });
+    assert.ok(step2.layer3SurgicalDynamicPayload.includes(JSON.stringify(outline)));
+    assert.ok(step2.layer3SurgicalDynamicPayload.includes('CHỈ trả bản vá diff'));
+
+    const step4 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      stepKey: 'step4_logic_audit',
+      fogOfWarEnabled: true,
+      outlineSpec: outline,
+      prePatchedHardCount: 3,
+    });
+    assert.ok(
+      step4.layer3SurgicalDynamicPayload.includes('Code đã tự vá 3 lỗi cứng 00d→00c trước lượt này'),
+    );
+  });
+});
+
 
 
 

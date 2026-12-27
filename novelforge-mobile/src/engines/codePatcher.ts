@@ -4,6 +4,7 @@ import type {
   AppliedHardPatchSpan,
   InteractiveSoftFixCard,
   LogicErrorCard,
+  OutlinePatchOp,
   OutlineSpec,
   StyleErrorCard,
 } from '../types/pipeline';
@@ -379,3 +380,167 @@ export function applyAllSoftFixCards(
 
   return { patchedText: current, updatedCards, appliedCount };
 }
+
+/**
+ * Step 2 — Deterministic Pure-Code Outline Patcher (0 Tokens)
+ * Applies compact diff operations returned by Step 2 directly onto the live OutlineSpec
+ * without requiring the AI to re-emit unchanged scenes or beats.
+ */
+export function applyOutlinePatches(
+  outline: OutlineSpec,
+  ops: OutlinePatchOp[],
+  auditNotes?: string[],
+): { outline: OutlineSpec; appliedCount: number; skippedCount: number } {
+  const next: OutlineSpec = {
+    chapter_goal: outline.chapter_goal ?? '',
+    guardrails: [...(outline.guardrails ?? [])],
+    chapter_laws: [...(outline.chapter_laws ?? [])],
+    scenes: (outline.scenes ?? []).map((sc) => ({
+      ...sc,
+      codex_codes: [...(sc.codex_codes ?? [])],
+      law_codes: [...(sc.law_codes ?? [])],
+      beats: (sc.beats ?? []).map((b) => ({ ...b })),
+    })),
+    ...(outline.audit_notes ? { audit_notes: [...outline.audit_notes] } : {}),
+  };
+
+  let appliedCount = 0;
+  let skippedCount = 0;
+
+  const normalizeSpeed = (s: unknown, fallback: 'Trọng tâm' | 'Vừa' | 'Lướt'): 'Trọng tâm' | 'Vừa' | 'Lướt' =>
+    s === 'Trọng tâm' || s === 'Vừa' || s === 'Lướt' ? s : fallback;
+
+  const pushUnique = (arr: string[], value: string): boolean => {
+    const cleaned = value.trim();
+    if (!cleaned) return false;
+    if (arr.some((item) => item.trim().toLowerCase() === cleaned.toLowerCase())) {
+      return false;
+    }
+    arr.push(cleaned);
+    return true;
+  };
+
+  for (const op of ops ?? []) {
+    if (!op || typeof op !== 'object' || typeof op.op !== 'string') {
+      skippedCount += 1;
+      continue;
+    }
+
+    switch (op.op) {
+      case 'replace_beat': {
+        const scene = next.scenes.find((s) => s.scene_no === op.scene_no);
+        const idx = typeof op.beat_idx === 'number' ? op.beat_idx : -1;
+        if (!scene || idx < 0 || idx >= scene.beats.length || typeof op.text !== 'string' || !op.text.trim()) {
+          skippedCount += 1;
+          break;
+        }
+        const prev = scene.beats[idx];
+        scene.beats[idx] = {
+          speed: normalizeSpeed(op.speed, prev.speed),
+          text: op.text.trim(),
+        };
+        appliedCount += 1;
+        break;
+      }
+      case 'add_beat': {
+        const scene = next.scenes.find((s) => s.scene_no === op.scene_no);
+        if (!scene || typeof op.text !== 'string' || !op.text.trim()) {
+          skippedCount += 1;
+          break;
+        }
+        const beat = {
+          speed: normalizeSpeed(op.speed, 'Vừa'),
+          text: op.text.trim(),
+        };
+        if (typeof op.beat_idx === 'number' && op.beat_idx >= 0 && op.beat_idx <= scene.beats.length) {
+          scene.beats.splice(op.beat_idx, 0, beat);
+        } else {
+          scene.beats.push(beat);
+        }
+        appliedCount += 1;
+        break;
+      }
+      case 'remove_beat': {
+        const scene = next.scenes.find((s) => s.scene_no === op.scene_no);
+        const idx = typeof op.beat_idx === 'number' ? op.beat_idx : -1;
+        if (!scene || idx < 0 || idx >= scene.beats.length || scene.beats.length <= 1) {
+          skippedCount += 1;
+          break;
+        }
+        scene.beats.splice(idx, 1);
+        appliedCount += 1;
+        break;
+      }
+      case 'update_hook': {
+        const scene = next.scenes.find((s) => s.scene_no === op.scene_no);
+        if (!scene || typeof op.scene_end_hook !== 'string') {
+          skippedCount += 1;
+          break;
+        }
+        scene.scene_end_hook = op.scene_end_hook.trim();
+        appliedCount += 1;
+        break;
+      }
+      case 'add_codex': {
+        const scene = next.scenes.find((s) => s.scene_no === op.scene_no);
+        if (!scene || typeof op.code !== 'string') {
+          skippedCount += 1;
+          break;
+        }
+        if (pushUnique(scene.codex_codes, op.code.trim().toUpperCase())) {
+          appliedCount += 1;
+        } else {
+          skippedCount += 1;
+        }
+        break;
+      }
+      case 'add_law': {
+        const scene = next.scenes.find((s) => s.scene_no === op.scene_no);
+        if (!scene || typeof op.code !== 'string') {
+          skippedCount += 1;
+          break;
+        }
+        if (pushUnique(scene.law_codes, op.code.trim().toUpperCase())) {
+          appliedCount += 1;
+        } else {
+          skippedCount += 1;
+        }
+        break;
+      }
+      case 'add_guardrail': {
+        if (typeof op.text !== 'string') {
+          skippedCount += 1;
+          break;
+        }
+        if (pushUnique(next.guardrails, op.text)) {
+          appliedCount += 1;
+        } else {
+          skippedCount += 1;
+        }
+        break;
+      }
+      case 'add_chapter_law': {
+        if (typeof op.text !== 'string') {
+          skippedCount += 1;
+          break;
+        }
+        if (pushUnique(next.chapter_laws, op.text)) {
+          appliedCount += 1;
+        } else {
+          skippedCount += 1;
+        }
+        break;
+      }
+      default:
+        skippedCount += 1;
+        break;
+    }
+  }
+
+  if (Array.isArray(auditNotes) && auditNotes.length > 0) {
+    next.audit_notes = auditNotes.map((n) => String(n).trim()).filter(Boolean);
+  }
+
+  return { outline: next, appliedCount, skippedCount };
+}
+

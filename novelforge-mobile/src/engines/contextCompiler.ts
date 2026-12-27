@@ -43,6 +43,7 @@ export interface CompileContextInput {
   selectedCodexCodes?: string[];
   mode?: PipelineRunMode;
   sceneNo?: number;
+  prePatchedHardCount?: number;
 }
 
 function estimateTokens(text: string): number {
@@ -784,6 +785,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     selectedCodexCodes,
     mode = 'scene_by_scene',
     sceneNo = 1,
+    prePatchedHardCount = 0,
   } = input;
 
   const groupInfo = getCacheGroupInfo(stepKey);
@@ -1019,14 +1021,14 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         );
       }
       l3.push(
-        '\n--- OUTPUT CONTRACT (STRICT JSON OutlineSpec — mục tiêu 1.500–2.000 từ cả chương, chỉ gắn mã codex_codes & law_codes có trong cảnh) ---',
+        '\n--- OUTPUT CONTRACT (JSON 1 DÒNG OutlineSpec — mục tiêu 1.500–2.000 từ cả chương, chỉ gắn mã codex_codes & law_codes có trong cảnh) ---',
         '{"chapter_goal":"...","guardrails":["..."],"chapter_laws":["..."],"scenes":[{"scene_no":1,"tone_key":"tone_1","pov_code":"CHAR_MC","codex_codes":["CHAR_MC"],"law_codes":["LAW_EXAMPLE"],"beats":[{"speed":"Trọng tâm","text":"..."}],"scene_end_hook":"...","scene_break":false}]}',
       );
     } else if (stepKey === 'step2_outline_audit') {
-      // Lean Step 2: ONLY scene cards + codex/laws referenced in those scenes (NO full 00b./01.!)
+      // Lean Step 2: compact non-pretty JSON + ONLY patch/diff output (no re-emitting unchanged beats!)
       const outlineRawText = outlineSpec
-        ? JSON.stringify(outlineSpec, null, 2)
-        : priorStepOutputs.step1_outline || JSON.stringify(chapter.outline_json, null, 2);
+        ? JSON.stringify(outlineSpec)
+        : priorStepOutputs.step1_outline || JSON.stringify(chapter.outline_json);
       const scannedFromOutline = scanCodexAliasesInText(outlineRawText, hotCodex);
       const selectedSet = new Set([...presentEntities, ...scannedFromOutline, ...aliasDetectedCodes]);
       const selectedCards = hotCodex.filter(
@@ -1044,11 +1046,11 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
           ? extractRelevant00bBranches(doc00b.content_md, outlineRawText, 2400)
           : null;
 
-      l3.push(`=== CHƯƠNG ${chapter.chapter_num} · STEP 2 OUTLINE AUDIT (CHỈ ĐỌC THẺ CẢNH & LUẬT LIÊN QUAN) ===`);
+      l3.push(`=== CHƯƠNG ${chapter.chapter_num} · STEP 2 OUTLINE AUDIT (CHỈ XUẤT BẢN VÁ DIFF) ===`);
       l3.push(`\n--- DRAFT OUTLINE JSON ---\n${outlineRawText}`);
       if (aliasDetectedCodes.length > 0) {
         l3.push(
-          `\n--- ALIAS-REGEX SCAN PHÁT HIỆN THỰC THỂ BỊ SÓT ---\nMã: ${aliasDetectedCodes.join(', ')}. Bổ sung vào codex_codes nếu phù hợp.`,
+          `\n--- ALIAS-REGEX SCAN PHÁT HIỆN THỰC THỂ BỊ SÓT ---\nMã: ${aliasDetectedCodes.join(', ')}. Bổ sung vào patches bằng op "add_codex" nếu phù hợp.`,
         );
       }
       if (selectedCards.length > 0) {
@@ -1072,12 +1074,12 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         }
       }
       l3.push(
-        '\n--- OUTPUT CONTRACT (STRICT JSON refined OutlineSpec + audit_notes[]) ---',
-        'Trả về đúng JSON OutlineSpec đã tinh chỉnh (giữ mục tiêu 1.500–2.000 từ) kèm mảng "audit_notes": ["..."].',
+        '\n--- OUTPUT CONTRACT (JSON 1 DÒNG — CẤM xuất lại cả OutlineSpec, CHỈ trả bản vá diff; không có lỗi thì patches=[]) ---',
+        '{"audit_notes":["<=15 từ/mục"],"patches":[{"op":"replace_beat|add_beat|remove_beat|update_hook|add_codex|add_law|add_guardrail|add_chapter_law","scene_no":1,"beat_idx":0,"speed":"Vừa","text":"...","code":"...","scene_end_hook":"..."}]}',
       );
     } else {
       // STEP 4: MERGED LOGIC + STYLE AUDIT (1 cheap deepseek-chat call!)
-      // Code scans the written draft for keywords/aliases to inject ONLY matching Codex & LAW_* cards.
+      // Code already pre-patched deterministic 00d->00c hard errors before sending draft here.
       const writtenChapter =
         priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft;
       const draftScanCodes = new Set([
@@ -1093,9 +1095,12 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       );
       const tier1 = runTier1Lint(writtenChapter, ruleDocs, activeTone);
       const tier1Summary = [
+        prePatchedHardCount > 0
+          ? `Code đã tự vá ${prePatchedHardCount} lỗi cứng 00d→00c trước lượt này (bỏ qua, không báo lại).`
+          : '',
         tier1.matches.length === 0
-          ? 'Tier-1 Code Linter: 0 lỗi cứng.'
-          : `Tier-1 đã bắt ${tier1.matches.length} lỗi: ` +
+          ? 'Tier-1 Code Linter: 0 lỗi cứng còn lại.'
+          : `Tier-1 còn ${tier1.matches.length} cảnh báo: ` +
             tier1.clicheCounts.map((c) => `${c.ruleCode} (${c.count}x)`).join(', '),
         tier1.sceneClicheAlerts.length > 0
           ? `Lặp từ sáo (>2/cảnh): ${tier1.sceneClicheAlerts
@@ -1143,8 +1148,8 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       }
       l3.push(`\n--- WRITTEN CHAPTER TEXT ---\n${writtenChapter}`);
       l3.push(
-        '\n--- OUTPUT CONTRACT (STRICT JSON gộp cả Logic & Văn phong) ---',
-        '{"logic_cards":[{"id":"#L1","severity":"C1","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}],"style_cards":[{"id":"#S1","type":"T2","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}]}',
+        '\n--- OUTPUT CONTRACT (JSON 1 DÒNG — reason <=15 từ, bỏ mảng rỗng nếu không có lỗi, KHÔNG báo lại lỗi Tier-1 đã vá) ---',
+        '{"logic_cards":[{"id":"#L1","severity":"C1","quote":"trích ngắn nguyên văn","reason":"<=15 từ","action":"REPLACE","replacement":"..."}],"style_cards":[{"id":"#S1","type":"T2","quote":"trích ngắn nguyên văn","reason":"<=15 từ","action":"REPLACE","replacement":"..."}]}',
       );
     }
     layer3SurgicalDynamicPayload = l3.join('\n');
@@ -1435,7 +1440,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     }
 
     l3.push(
-      '\n--- OUTPUT CONTRACT (STRICT JSON LockinDelta — CHỈ trả biến động thực tế, bridge_excerpt code tự cắt) ---',
+      '\n--- OUTPUT CONTRACT (JSON 1 DÒNG LockinDelta — CHỈ trả trường có biến động, bỏ mảng rỗng, bridge_excerpt code tự cắt) ---',
       '{"summary_short":"<=120 từ","no_repeat_checklist":"...","bridge_excerpt":"","rpg_delta":{"stat_changes":{},"skill_updates":[],"currency_delta":{},"inventory_add":[],"inventory_remove":[]},"codex_updates":[{"code":"CHAR_MC","action":"update","current_state":"..."}],"knowledge_updates":[],"foreshadowing_updates":[],"arc_03_marks":[],"milestone_alerts":[]}',
     );
 
