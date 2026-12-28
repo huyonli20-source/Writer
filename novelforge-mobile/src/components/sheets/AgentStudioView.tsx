@@ -4,6 +4,8 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowUp,
+  Ban,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -17,6 +19,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  MessageSquare,
   Plus,
   RotateCcw,
   Search,
@@ -25,14 +28,18 @@ import {
   Sparkles,
   Square,
   StepForward,
+  Trash2,
   Undo2,
   Upload,
+  Workflow,
   X,
 } from 'lucide-react';
-import { formatVnd } from '../../engines/aiClient';
+import { formatVnd, invokeAIProxy } from '../../engines/aiClient';
 import { compileThreeLayerContext, splitArcStaticAndProgress } from '../../engines/contextCompiler';
 import { getStepSlot, summarizeRunTelemetry } from '../../engines/pipelineEngine';
 import { PIPELINE_STEPS_META } from '../../storage/pipelineMeta';
+import { createUuid } from '../../utils/uuid';
+import { QuickBanModal, type QuickBanEntry } from '../ui/QuickBanModal';
 import type {
   AIProvider,
   ArcOutlineRecord,
@@ -61,6 +68,19 @@ export interface StreamingStepState {
   text: string;
   phase: 'thinking' | 'text';
 }
+
+interface FreeChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  thinking?: string;
+  model?: string;
+  error?: string;
+  isStreaming?: boolean;
+  createdAt: string;
+}
+
+type StudioMode = 'pipeline' | 'free_chat';
 
 interface AgentStudioViewProps {
   project: ProjectRecord;
@@ -91,6 +111,7 @@ interface AgentStudioViewProps {
   onRespondSoftFix: (card: InteractiveSoftFixCard, decision: 'accepted' | 'rejected') => Promise<void>;
   onAcceptAllSoftFixes: () => Promise<void>;
   onCommitLockinDelta: (delta: LockinDelta) => Promise<void>;
+  onQuickAddBannedPhrase?: (entry: QuickBanEntry) => Promise<void>;
 }
 
 const SOFT_STATUS_LABELS: Record<InteractiveSoftFixCard['status'], string> = {
@@ -167,7 +188,20 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onRespondSoftFix,
   onAcceptAllSoftFixes,
   onCommitLockinDelta,
+  onQuickAddBannedPhrase,
 }) => {
+  const [studioMode, setStudioMode] = useState<StudioMode>('pipeline');
+  const [freeChatMessages, setFreeChatMessages] = useState<FreeChatMessage[]>([]);
+  const [includeStoryContext, setIncludeStoryContext] = useState(false);
+  const [freeChatInput, setFreeChatInput] = useState('');
+  const [isFreeChatStreaming, setIsFreeChatStreaming] = useState(false);
+  const [expandedFreeThinking, setExpandedFreeThinking] = useState<Record<string, boolean>>({});
+  const freeChatAbortRef = useRef<AbortController | null>(null);
+  const [quickBanState, setQuickBanState] = useState<{ open: boolean; initialPhrase: string }>({
+    open: false,
+    initialPhrase: '',
+  });
+
   const [selectedStep, setSelectedStep] = useState<PipelineStepKey>(
     activeRun?.current_step ?? 'step1_outline',
   );
@@ -572,6 +606,187 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
     const idx = PIPELINE_STEPS_META.findIndex((s) => s.key === stepKey);
     if (idx < 0 || idx >= PIPELINE_STEPS_META.length - 1) return null;
     return PIPELINE_STEPS_META[idx + 1].key;
+  };
+
+  const freeChatProvider: AIProvider =
+    settings.routingMode === 'deepseek_only'
+      ? 'deepseek'
+      : settings.routingMode === 'gemini_only'
+        ? 'gemini'
+        : settings.aiProvider;
+  const freeChatModel =
+    freeChatProvider === 'deepseek'
+      ? settings.deepseekModel || 'deepseek-chat'
+      : settings.geminiModel || 'gemini-helium';
+
+  const handleStopFreeChat = () => {
+    freeChatAbortRef.current?.abort();
+    freeChatAbortRef.current = null;
+    setIsFreeChatStreaming(false);
+    setFreeChatMessages((prev) =>
+      prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
+    );
+  };
+
+  const handleClearFreeChat = () => {
+    if (isFreeChatStreaming) {
+      handleStopFreeChat();
+    }
+    setFreeChatMessages([]);
+    setExpandedFreeThinking({});
+  };
+
+  const handleSendFreeChat = async () => {
+    if (isFreeChatStreaming) {
+      handleStopFreeChat();
+      return;
+    }
+    const prompt = freeChatInput.trim();
+    if (!prompt) return;
+
+    const userMsgId = `fc_u_${createUuid().slice(0, 8)}`;
+    const assistantMsgId = `fc_a_${createUuid().slice(0, 8)}`;
+    const nowIso = new Date().toISOString();
+
+    const priorHistory = freeChatMessages.slice(-10);
+    const userMsg: FreeChatMessage = {
+      id: userMsgId,
+      role: 'user',
+      text: prompt,
+      createdAt: nowIso,
+    };
+    const placeholderAssistant: FreeChatMessage = {
+      id: assistantMsgId,
+      role: 'assistant',
+      text: '',
+      thinking: '',
+      model: freeChatModel,
+      isStreaming: true,
+      createdAt: nowIso,
+    };
+
+    setFreeChatInput('');
+    setFreeChatMessages((prev) => [...prev, userMsg, placeholderAssistant]);
+    setIsFreeChatStreaming(true);
+
+    const controller = new AbortController();
+    freeChatAbortRef.current = controller;
+
+    // Auto-scroll to bottom
+    window.setTimeout(() => {
+      if (chatScrollRef.current) {
+        chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+      }
+    }, 30);
+
+    try {
+      const doc00a = ruleDocs.find((d) => d.doc_key === '00a');
+      const layer1FrozenPrefix =
+        includeStoryContext && doc00a
+          ? `[00A · ${doc00a.title}]\n${doc00a.content_md}`
+          : '';
+
+      let layer2RoleTone =
+        'Bạn là trợ lý sáng tác tiểu thuyết thông minh, súc tích, trả lời bằng tiếng Việt tự nhiên. Không tự ý viết lại bản thảo chương trừ khi tác giả yêu cầu rõ.';
+
+      if (includeStoryContext) {
+        const arcSummary = activeArc
+          ? `${activeArc.arc_code ? `${activeArc.arc_code} ` : ''}${activeArc.title}` +
+            (activeArc.parsed_sections.map_summary
+              ? `\nTóm tắt: ${activeArc.parsed_sections.map_summary.slice(0, 260)}`
+              : '')
+          : 'Chưa chọn chặng.';
+        const activeChars = codexEntries
+          .filter((e) => e.category === 'character' && e.status === 'active')
+          .slice(0, 30)
+          .map(
+            (e) =>
+              `- ${e.code} (${e.name}): ${(e.one_line_index || e.public_layer || '').slice(0, 90)}`,
+          )
+          .join('\n');
+        layer2RoleTone += `\n\n[NGỮ CẢNH NGẮN · CHẶNG ĐANG CHẠY]\n${arcSummary}\nChương đang mở: Ch.${chapter.chapter_num} · ${chapter.title}`;
+        if (activeChars) {
+          layer2RoleTone += `\n\n[CHỈ MỤC 1 DÒNG NHÂN VẬT]\n${activeChars}`;
+        }
+      }
+
+      const historyBlock =
+        priorHistory.length > 0
+          ? `[LỊCH SỬ HỘI THOẠI GẦN NHẤT (${priorHistory.length} tin)]\n` +
+            priorHistory
+              .map((m) => `${m.role === 'user' ? 'Tác giả' : 'Trợ lý'}: ${m.text}`)
+              .join('\n\n') +
+            '\n\n'
+          : '';
+
+      const layer3DynamicPayload = `${historyBlock}[CÂU HỎI MỚI CỦA TÁC GIẢ]\n${prompt}`;
+
+      const res = await invokeAIProxy({
+        provider: freeChatProvider,
+        model: freeChatModel,
+        thinkingLevel: settings.thinkingLevel ?? 'low',
+        executionMode: settings.executionMode,
+        layer1FrozenPrefix,
+        layer2RoleTone,
+        layer3DynamicPayload,
+        prefixCacheKey:
+          includeStoryContext && doc00a
+            ? `freechat_00a_${project.id}_${doc00a.updated_at}`
+            : undefined,
+        explicitCacheEnabled: false,
+        stepKey: 'free_chat',
+        signal: controller.signal,
+        onChunk: (chunk) => {
+          setFreeChatMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantMsgId) return m;
+              if (chunk.type === 'thinking') {
+                return { ...m, thinking: (m.thinking || '') + chunk.delta };
+              }
+              return { ...m, text: m.text + chunk.delta };
+            }),
+          );
+          if (chatScrollRef.current && autoScrollLocked) {
+            chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+          }
+        },
+      });
+
+      setFreeChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId
+            ? {
+                ...m,
+                text: res.text || m.text,
+                thinking: m.thinking || res.thinking || undefined,
+                isStreaming: false,
+              }
+            : m,
+        ),
+      );
+    } catch (err) {
+      const aborted = controller.signal.aborted;
+      const errMsg = aborted
+        ? undefined
+        : err instanceof Error
+          ? err.message
+          : 'Không thể nhận phản hồi từ AI.';
+      setFreeChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId
+            ? {
+                ...m,
+                isStreaming: false,
+                error: errMsg,
+                text: m.text || (aborted ? 'Đã dừng phản hồi.' : ''),
+              }
+            : m,
+        ),
+      );
+    } finally {
+      setIsFreeChatStreaming(false);
+      freeChatAbortRef.current = null;
+    }
   };
 
   return (
@@ -1041,48 +1256,124 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
           </>
         )}
 
-        {/* 2. Thanh stepper 7 bước siêu gọn 1 dòng ngay dưới header */}
+        {/* 2. Nút chuyển gọn: Quy trình 7 bước | Chat tự do */}
         <div className="border-t sepia:border-[#E5D9BF] dark:border-[#1A1E28] oled:border-[#151820]">
-          <div className="max-w-3xl mx-auto px-2 sm:px-4 h-9 flex items-center gap-1 overflow-x-auto no-scrollbar">
-            {PIPELINE_STEPS_META.map((step) => {
-              const st = statuses?.[step.key] ?? 'pending';
-              const isSelected = selectedStep === step.key;
-              const isLive = streamingState?.stepKey === step.key || (isRunning && activeRun?.current_step === step.key);
-              return (
+          <div className="max-w-3xl mx-auto px-2 sm:px-4 py-1.5 flex items-center justify-between gap-2">
+            <div className="inline-flex items-center p-0.5 rounded-xl border sepia:border-[#DDD0B3] sepia:bg-[#EFE4CC]/65 dark:border-[#242B3A] dark:bg-[#12161E] oled:border-[#1D2029] oled:bg-black shrink-0">
+              <button
+                type="button"
+                onClick={() => setStudioMode('pipeline')}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  studioMode === 'pipeline'
+                    ? 'bg-[#C89B54] text-[#0E1014] font-semibold shadow-xs'
+                    : 'text-[#5D4E3B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5'
+                }`}
+              >
+                <Workflow className="w-3 h-3" />
+                <span>Quy trình 7 bước</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudioMode('free_chat')}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  studioMode === 'free_chat'
+                    ? 'bg-[#C89B54] text-[#0E1014] font-semibold shadow-xs'
+                    : 'text-[#5D4E3B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5'
+                }`}
+              >
+                <MessageSquare className="w-3 h-3" />
+                <span>Chat tự do</span>
+              </button>
+            </div>
+
+            {studioMode === 'free_chat' && (
+              <div className="flex items-center gap-2 min-w-0">
                 <button
-                  key={step.key}
                   type="button"
-                  onClick={() => handleJumpToStep(step.key)}
-                  className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467] font-semibold'
-                      : st === 'completed'
-                        ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10'
-                        : st === 'failed'
-                          ? 'text-red-600 dark:text-red-400 hover:bg-red-500/10'
-                          : 'text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/5'
+                  role="switch"
+                  aria-checked={includeStoryContext}
+                  onClick={() => setIncludeStoryContext((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    includeStoryContext
+                      ? 'border-[#C89B54]/60 bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
+                      : 'sepia:border-[#D5C6A5] dark:border-[#262C3B] text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
+                  title="Bật để gửi kèm 00a. (ăn Cache) + tóm tắt chặng & chỉ mục 1 dòng nhân vật"
                 >
+                  <BookOpen className="w-3 h-3 shrink-0" />
+                  <span className="hidden sm:inline">Kèm hồ sơ truyện</span>
+                  <span className="sm:hidden">Hồ sơ</span>
                   <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      isLive
-                        ? 'bg-[#C89B54] animate-pulse'
-                        : st === 'completed'
-                          ? 'bg-emerald-500'
-                          : st === 'failed'
-                            ? 'bg-red-500'
-                            : isSelected
-                              ? 'bg-[#C89B54]'
-                              : 'bg-current opacity-30'
+                    className={`w-6 h-3.5 rounded-full relative transition-colors shrink-0 ${
+                      includeStoryContext ? 'bg-[#C89B54]' : 'bg-black/20 dark:bg-white/20'
                     }`}
-                  />
-                  <span className="font-mono text-[10.5px]">B{step.index}</span>
-                  <span className="hidden sm:inline">{step.shortLabel}</span>
+                  >
+                    <span
+                      className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform ${
+                        includeStoryContext ? 'left-3' : 'left-0.5'
+                      }`}
+                    />
+                  </span>
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  onClick={handleClearFreeChat}
+                  disabled={freeChatMessages.length === 0 && !isFreeChatStreaming}
+                  className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#262C3B] text-[11px] font-medium text-[#6F5F4B] dark:text-[#9DA3AE] hover:text-red-600 dark:hover:text-red-400 hover:border-red-500/40 whitespace-nowrap cursor-pointer disabled:opacity-40"
+                  title="Xóa đoạn chat để bắt đầu cuộc trò chuyện mới"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span className="hidden sm:inline">Xóa đoạn chat</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
+
+        {/* 2b. Thanh stepper 7 bước siêu gọn 1 dòng (chỉ hiện ở chế độ Quy trình 7 bước) */}
+        {studioMode === 'pipeline' && (
+          <div className="border-t sepia:border-[#E5D9BF] dark:border-[#1A1E28] oled:border-[#151820]">
+            <div className="max-w-3xl mx-auto px-2 sm:px-4 h-9 flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {PIPELINE_STEPS_META.map((step) => {
+                const st = statuses?.[step.key] ?? 'pending';
+                const isSelected = selectedStep === step.key;
+                const isLive = streamingState?.stepKey === step.key || (isRunning && activeRun?.current_step === step.key);
+                return (
+                  <button
+                    key={step.key}
+                    type="button"
+                    onClick={() => handleJumpToStep(step.key)}
+                    className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467] font-semibold'
+                        : st === 'completed'
+                          ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10'
+                          : st === 'failed'
+                            ? 'text-red-600 dark:text-red-400 hover:bg-red-500/10'
+                            : 'text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        isLive
+                          ? 'bg-[#C89B54] animate-pulse'
+                          : st === 'completed'
+                            ? 'bg-emerald-500'
+                            : st === 'failed'
+                              ? 'bg-red-500'
+                              : isSelected
+                                ? 'bg-[#C89B54]'
+                                : 'bg-current opacity-30'
+                      }`}
+                    />
+                    <span className="font-mono text-[10.5px]">B{step.index}</span>
+                    <span className="hidden sm:inline">{step.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </header>
 
       {/* 3. Vùng Chat cuộn dọc chiếm phần lớn màn hình */}
@@ -1092,7 +1383,105 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
         className="flex-1 overflow-y-auto px-3 sm:px-4 py-4"
       >
         <div className="max-w-3xl mx-auto space-y-4">
-          {chatSteps.length === 0 ? (
+          {studioMode === 'free_chat' ? (
+            freeChatMessages.length === 0 ? (
+              <div className="py-12 sm:py-16 text-center space-y-3">
+                <div className="w-11 h-11 mx-auto rounded-2xl bg-[#C89B54]/15 border border-[#C89B54]/35 flex items-center justify-center text-[#9A6B26] dark:text-[#E2B467]">
+                  <MessageSquare className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="font-display text-lg font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                    Chat tự do · {freeChatModel}
+                  </h2>
+                  <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] max-w-md mx-auto leading-relaxed">
+                    Hỏi đáp nhanh, bàn ý tưởng, chỉnh câu văn độc lập. Không ghi đè bản thảo chương hay dữ liệu quy trình 7 bước.
+                  </p>
+                  <p className="text-[11px] text-[#8E7D67] dark:text-[#6E7686]">
+                    {includeStoryContext
+                      ? 'Đang bật "Kèm hồ sơ truyện" (gửi 00a. ăn Cache + tóm tắt chặng & chỉ mục nhân vật).'
+                      : 'Đang tắt "Kèm hồ sơ truyện" (tiết kiệm tối đa token).'}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              freeChatMessages.map((msg) => {
+                const isUser = msg.role === 'user';
+                const thinkingOpen = Boolean(expandedFreeThinking[msg.id]);
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed space-y-2 ${
+                        isUser
+                          ? 'bg-[#C89B54]/20 border border-[#C89B54]/40 text-[#231B12] dark:text-[#F3F0E8]'
+                          : 'sepia:bg-[#FAF5E8] sepia:border sepia:border-[#DDD0B3] dark:bg-[#141821] dark:border dark:border-[#242B3A] oled:bg-[#0B0C10] oled:border oled:border-[#1E222B] text-[#231B12] dark:text-[#EAE6DD]'
+                      }`}
+                    >
+                      {!isUser && msg.model && (
+                        <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#7D6C57] dark:text-[#858E9E]">
+                          <span className="font-mono">{msg.model}</span>
+                          {msg.isStreaming && (
+                            <span className="inline-flex items-center gap-1 text-[#9A6B26] dark:text-[#E2B467]">
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              Đang trả lời...
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {!isUser && msg.thinking && msg.thinking.trim().length > 0 && (
+                        <div className="rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#F4ECD8]/70 dark:border-[#252C3B] dark:bg-[#0E1014]/80 oled:border-[#1B1E28] oled:bg-black/80 overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedFreeThinking((prev) => ({
+                                ...prev,
+                                [msg.id]: !prev[msg.id],
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-[#6F5F4B] dark:text-[#8E95A2] cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              {thinkingOpen ? (
+                                <ChevronDown className="w-3 h-3" />
+                              ) : (
+                                <ChevronRight className="w-3 h-3" />
+                              )}
+                              <span>Suy luận</span>
+                            </span>
+                            <span className="font-mono text-[10px] opacity-75">
+                              {msg.thinking.length} ký tự
+                            </span>
+                          </button>
+                          {thinkingOpen && (
+                            <div className="px-2.5 pb-2 pt-0.5 text-[11.5px] leading-relaxed whitespace-pre-wrap break-words font-mono text-[#5D4E3B] dark:text-[#9DA3AE] border-t sepia:border-[#E5D9BF]/70 dark:border-[#202634]">
+                              {msg.thinking}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {msg.error ? (
+                        <div className="text-xs text-red-600 dark:text-red-400 flex items-start gap-1.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>{msg.error}</span>
+                        </div>
+                      ) : (
+                        <div className="whitespace-pre-wrap break-words text-[13.5px]">
+                          {msg.text}
+                          {msg.isStreaming && (
+                            <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#C89B54] animate-pulse rounded-[1px]" />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )
+          ) : chatSteps.length === 0 ? (
             <div className="py-12 sm:py-16 text-center space-y-4">
               <div className="w-11 h-11 mx-auto rounded-2xl bg-[#C89B54]/15 border border-[#C89B54]/35 flex items-center justify-center text-[#9A6B26] dark:text-[#E2B467]">
                 <Sparkles className="w-5 h-5" />
@@ -1424,16 +1813,32 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         </button>
                       )}
 
-                      {/* Đưa lên Khung viết */}
+                      {/* Đưa lên Khung viết & + Cấm từ */}
                       {(step.key === 'step3_draft' || step.key === 'step6_patch') && outputText && (
-                        <button
-                          type="button"
-                          onClick={() => void onCommitProseToCanvas(outputText)}
-                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border border-[#C89B54]/55 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-[11.5px] font-semibold nf-tap cursor-pointer"
-                        >
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>Đưa lên Khung viết</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void onCommitProseToCanvas(outputText)}
+                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border border-[#C89B54]/55 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-[11.5px] font-semibold nf-tap cursor-pointer"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Đưa lên Khung viết</span>
+                          </button>
+                          {onQuickAddBannedPhrase && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const selected = window.getSelection()?.toString().trim() ?? '';
+                                setQuickBanState({ open: true, initialPhrase: selected });
+                              }}
+                              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl border border-red-500/35 bg-red-500/8 text-red-700 dark:text-red-300 text-[11.5px] font-medium nf-tap cursor-pointer hover:bg-red-500/15 transition-colors"
+                              title="Bôi đen cụm từ trong bản thảo rồi bấm để thêm nhanh vào 00d."
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>+ Cấm từ</span>
+                            </button>
+                          )}
+                        </>
                       )}
 
                       {/* Áp dụng sửa */}
@@ -1545,8 +1950,50 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
         </div>
       )}
 
-      {/* 4. Thanh nhập dưới đáy: + | ghi chú bổ sung | Chạy/Dừng */}
+      {/* 4. Thanh nhập dưới đáy: + | ghi chú bổ sung | Chạy/Dừng (hoặc Chat tự do) */}
       <div className="shrink-0 border-t sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/95 dark:border-[#1E222B] dark:bg-[#0E1014]/95 oled:border-[#1A1D24] oled:bg-black/95 backdrop-blur-md px-3 sm:px-4 pt-2 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] z-20">
+        {studioMode === 'free_chat' ? (
+          <div className="max-w-3xl mx-auto">
+            <div className="relative flex items-center gap-2 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#283040] dark:bg-[#141821] oled:border-[#222632] oled:bg-[#0B0C10] p-1.5 shadow-xs">
+              <input
+                type="text"
+                value={freeChatInput}
+                onChange={(e) => setFreeChatInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSendFreeChat();
+                  }
+                }}
+                placeholder={`Nhắn với ${freeChatModel}${includeStoryContext ? ' (kèm 00a.)' : ''}...`}
+                className="flex-1 min-w-0 h-10 bg-transparent px-3 text-sm text-[#231B12] dark:text-[#F3F0E8] placeholder:text-[#8E7D67] dark:placeholder:text-[#6E7686] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!isFreeChatStreaming && !freeChatInput.trim()}
+                onClick={() => void handleSendFreeChat()}
+                className={`h-10 px-3.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold shrink-0 nf-tap cursor-pointer disabled:opacity-45 ${
+                  isFreeChatStreaming
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-[#C89B54] text-[#0E1014] hover:bg-[#d5a962]'
+                }`}
+                aria-label={isFreeChatStreaming ? 'Dừng trả lời' : 'Gửi tin nhắn'}
+              >
+                {isFreeChatStreaming ? (
+                  <>
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <span>Dừng</span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowUp className="w-4 h-4" />
+                    <span>Gửi</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="max-w-3xl mx-auto space-y-2">
           {/* Scene selector pill row when drafting scene-by-scene */}
           {selectedStep === 'step3_draft' && activeMode === 'scene_by_scene' && sceneCount > 1 && (
@@ -1697,6 +2144,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
             </button>
           </div>
         </div>
+        )}
       </div>
 
       {/* Modal xem trước lệnh gửi AI */}
@@ -2075,6 +2523,15 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
           </div>,
           document.body,
         )}
+
+      {onQuickAddBannedPhrase && (
+        <QuickBanModal
+          isOpen={quickBanState.open}
+          initialPhrase={quickBanState.initialPhrase}
+          onClose={() => setQuickBanState({ open: false, initialPhrase: '' })}
+          onSave={onQuickAddBannedPhrase}
+        />
+      )}
     </div>
   );
 };

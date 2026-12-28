@@ -35,9 +35,11 @@ import type {
   ProjectRecord,
   RpgStateRecord,
   RuleDocRecord,
+  StructuredRuleItem,
   StudioSettings,
   SyncProgress,
 } from './types/database';
+import type { QuickBanEntry } from './components/ui/QuickBanModal';
 import type { LintMatch } from './types/linter';
 import type {
   AppliedHardPatchSpan,
@@ -1336,7 +1338,11 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             prev.map((c) => (c.id === res.updatedChapter!.id ? res.updatedChapter! : c)),
           );
         }
-        showToast(`Hoàn tất ${stepKey} (${res.stepLog.duration_ms}ms).`);
+        showToast(
+          stepKey === 'step3_draft' && res.updatedChapter
+            ? `Hoàn tất ${stepKey} (${res.stepLog.duration_ms}ms) · Đã tự điền sang tab Viết.`
+            : `Hoàn tất ${stepKey} (${res.stepLog.duration_ms}ms).`,
+        );
       } catch (err) {
         if (adapterRef.current && project) {
           const freshRuns = await adapterRef.current.getPipelineRuns(project.id);
@@ -1551,6 +1557,96 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       showToast('Đã đưa bản thảo lên khung viết & lưu bản nháp AI.');
     },
     [activeChapter, persistChapter, showToast],
+  );
+
+  const handleQuickAddBannedPhrase = useCallback(
+    async (entry: QuickBanEntry) => {
+      if (!project || !adapterRef.current) return;
+      const phrase = entry.phrase.trim();
+      if (!phrase) return;
+
+      const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const existing00d = ruleDocs.find((d) => d.doc_key === '00d');
+      const baseStructured: StructuredRuleItem[] = Array.isArray(existing00d?.structured_json)
+        ? [...existing00d.structured_json]
+        : existing00d
+          ? [...(compileStructuredRulesForDoc('00d', existing00d.content_md) ?? [])]
+          : [];
+
+      const phraseLower = phrase.toLowerCase();
+      const replacements =
+        entry.mode === 'delete'
+          ? ['']
+          : entry.replacement
+              .split('/')
+              .map((s) => s.trim())
+              .filter(Boolean);
+
+      const nextUserRuleIndex = baseStructured.filter((r) => r.code.startsWith('00d.U')).length + 1;
+      const newRule: StructuredRuleItem = {
+        id: `manual_ban_${createUuid().slice(0, 8)}`,
+        code: `00d.U${nextUserRuleIndex}`,
+        label: phrase,
+        pattern: escapeRx(phrase),
+        flags: 'giu',
+        severity: 'error',
+        replacements,
+        note:
+          entry.note?.trim() ||
+          (entry.mode === 'delete'
+            ? 'Tự động xóa bỏ cụm từ cấm (thêm nhanh)'
+            : `Thay bằng: ${replacements.join(' / ')}`),
+      };
+
+      const dupIdx = baseStructured.findIndex(
+        (r) => r.label.trim().toLowerCase() === phraseLower || r.pattern === newRule.pattern,
+      );
+      const nextStructured =
+        dupIdx >= 0
+          ? baseStructured.map((r, i) => (i === dupIdx ? { ...r, ...newRule, id: r.id, code: r.code } : r))
+          : [...baseStructured, newRule];
+
+      const mdLine =
+        entry.mode === 'delete'
+          ? `- "${phrase}" → "" (tự động xóa bỏ)`
+          : `- "${phrase}" → "${replacements.join(' / ')}"`;
+
+      const prevMd = existing00d?.content_md ?? '# 00d. Danh sách từ cấm';
+      const nextMd = prevMd.includes('### Cụm từ cấm thêm nhanh')
+        ? `${prevMd.trimEnd()}\n${mdLine}`
+        : `${prevMd.trimEnd()}\n\n### Cụm từ cấm thêm nhanh\n${mdLine}`;
+
+      const updatedDoc: RuleDocRecord = existing00d
+        ? {
+            ...existing00d,
+            content_md: nextMd,
+            structured_json: nextStructured,
+            updated_at: new Date().toISOString(),
+          }
+        : {
+            id: createUuid(),
+            project_id: project.id,
+            doc_key: '00d',
+            title: '00d. Danh sách từ cấm',
+            content_md: nextMd,
+            structured_json: nextStructured,
+            updated_at: new Date().toISOString(),
+          };
+
+      await adapterRef.current.saveRuleDoc(updatedDoc);
+      setRuleDocs((prev) => {
+        const idx = prev.findIndex((d) => d.id === updatedDoc.id || d.doc_key === '00d');
+        const next =
+          idx >= 0 ? prev.map((d, i) => (i === idx ? updatedDoc : d)) : [...prev, updatedDoc];
+        return next.sort((a, b) => a.doc_key.localeCompare(b.doc_key));
+      });
+      showToast(
+        entry.mode === 'delete'
+          ? `Đã thêm "${phrase}" (tự động xóa bỏ) vào 00d.`
+          : `Đã thêm "${phrase}" → "${replacements.join(' / ')}" vào 00d.`,
+      );
+    },
+    [project, ruleDocs, showToast],
   );
 
   const handleSaveSettings = useCallback(
@@ -2387,6 +2483,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             onRespondSoftFix={handleRespondSoftFix}
             onAcceptAllSoftFixes={handleAcceptAllSoftFixes}
             onCommitLockinDelta={handleCommitLockinDelta}
+            onQuickAddBannedPhrase={handleQuickAddBannedPhrase}
           />
         </Suspense>
       )}

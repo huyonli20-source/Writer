@@ -414,6 +414,31 @@ export interface RunStepResult {
   updatedChapter?: ChapterRecord;
 }
 
+/**
+ * Auto-fills an empty chapter draft after Step 3 finishes so the user immediately sees
+ * the draft inside the Write tab. Never overwrites existing user prose.
+ */
+async function maybeAutoFillChapterAfterStep3(
+  ctx: PipelineExecutionContext,
+  outputText: string,
+): Promise<ChapterRecord | undefined> {
+  const trimmedOutput = outputText.trim();
+  if (!trimmedOutput) return undefined;
+  if ((ctx.chapter.human_final_draft || '').trim().length > 0) return undefined;
+  const updatedChapter: ChapterRecord = {
+    ...ctx.chapter,
+    ai_clean_draft: outputText,
+    human_final_draft: outputText,
+    word_count: countWords(outputText),
+    bridge_excerpt: computeBridgeExcerpt(outputText),
+    status: ctx.chapter.status === 'locked' ? 'locked' : 'drafting',
+  };
+  if (typeof ctx.adapter?.saveChapter === 'function') {
+    await ctx.adapter.saveChapter(updatedChapter);
+  }
+  return updatedChapter;
+}
+
 export async function executePipelineStep(
   run: PipelineRunRecord,
   stepKey: PipelineStepKey,
@@ -697,8 +722,9 @@ export async function executePipelineStep(
         step_logs: [...runningRun.step_logs.filter((l) => l.step !== 'step3_draft'), stepLog],
         updated_at: new Date().toISOString(),
       };
+      const autoFilledChapter = await maybeAutoFillChapterAfterStep3(ctx, outputText);
       await ctx.adapter.savePipelineRun(completedRun);
-      return { run: completedRun, outputText, stepLog };
+      return { run: completedRun, outputText, stepLog, updatedChapter: autoFilledChapter };
     }
 
     // -----------------------------------------------------------------------
@@ -877,8 +903,18 @@ export async function executePipelineStep(
       updated_at: new Date().toISOString(),
     };
 
+    const autoFilledChapter =
+      stepKey === 'step3_draft' && !hasRemainingScenes
+        ? await maybeAutoFillChapterAfterStep3(ctx, outputText)
+        : undefined;
+
     await ctx.adapter.savePipelineRun(completedRun);
-    return { run: completedRun, outputText, stepLog, updatedChapter: parsedRes.updatedChapter };
+    return {
+      run: completedRun,
+      outputText,
+      stepLog,
+      updatedChapter: autoFilledChapter ?? parsedRes.updatedChapter,
+    };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Lỗi không xác định khi chạy bước Agent.';
     const failedRun: PipelineRunRecord = {
