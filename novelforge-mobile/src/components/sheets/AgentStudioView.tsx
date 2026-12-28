@@ -608,12 +608,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
     return PIPELINE_STEPS_META[idx + 1].key;
   };
 
-  const freeChatProvider: AIProvider =
-    settings.routingMode === 'deepseek_only'
-      ? 'deepseek'
-      : settings.routingMode === 'gemini_only'
-        ? 'gemini'
-        : settings.aiProvider;
+  const freeChatProvider: AIProvider = settings.aiProvider;
   const freeChatModel =
     freeChatProvider === 'deepseek'
       ? settings.deepseekModel || 'deepseek-chat'
