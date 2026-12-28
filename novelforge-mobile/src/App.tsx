@@ -717,16 +717,17 @@ export default function App() {
 
   // ArcSheet handlers
   const handleCreateChapter = useCallback(
-    async (arcCode: string) => {
+    async (arcCode: string, customTitle?: string) => {
       if (!project || !adapterRef.current) return;
       const maxNum = chapters.reduce((acc, c) => Math.max(acc, c.chapter_num), 0);
       const nextNum = maxNum + 1;
+      const cleanedTitle = (customTitle ?? '').trim().replace(/^chương\s*\d+\s*[:.\-—]?\s*/i, '').trim();
       const created: ChapterRecord = {
         id: createUuid(),
         project_id: project.id,
         arc_code: arcCode,
         chapter_num: nextNum,
-        title: `Chương mới ${nextNum}`,
+        title: cleanedTitle || 'Chưa đặt tên',
         status: 'outlining',
         outline_json: {
           pov_code: '',
@@ -752,6 +753,41 @@ export default function App() {
       showToast(`Đã tạo Chương ${nextNum}.`);
     },
     [project, chapters, showToast],
+  );
+
+  const handleRenameChapter = useCallback(
+    async (chapterId: string, newTitle: string) => {
+      const target = chapters.find((c) => c.id === chapterId);
+      if (!target || !adapterRef.current) return;
+      const cleaned = newTitle.trim().replace(/^chương\s*\d+\s*[:.\-—]?\s*/i, '').trim() || 'Chưa đặt tên';
+      if (cleaned === target.title) return;
+      const updated: ChapterRecord = { ...target, title: cleaned };
+      await adapterRef.current.saveChapter(updated);
+      setChapters((prev) => prev.map((c) => (c.id === chapterId ? updated : c)));
+      showToast(`Đã đổi tên Chương ${target.chapter_num}: ${cleaned}`);
+    },
+    [chapters, showToast],
+  );
+
+  const handleDeleteChapter = useCallback(
+    async (chapterId: string) => {
+      if (chapters.length <= 1) {
+        showToast('Không thể xóa chương duy nhất còn lại.');
+        return;
+      }
+      const target = chapters.find((c) => c.id === chapterId);
+      if (!target || !adapterRef.current) return;
+      await adapterRef.current.deleteChapter(chapterId);
+      const remaining = chapters.filter((c) => c.id !== chapterId);
+      setChapters(remaining);
+      if (activeChapterId === chapterId) {
+        const idx = chapters.findIndex((c) => c.id === chapterId);
+        const fallback = remaining[Math.max(0, Math.min(idx, remaining.length - 1))];
+        if (fallback) setActiveChapterId(fallback.id);
+      }
+      showToast(`Đã xóa Chương ${target.chapter_num}.`);
+    },
+    [chapters, activeChapterId, showToast],
   );
 
   const handleUploadArcMarkdown = useCallback(
@@ -2153,6 +2189,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             setCodexInitialTab('rpg');
             setActiveSheet('codex');
           }}
+          onRenameChapter={handleRenameChapter}
         />
       </main>
 
@@ -2187,6 +2224,8 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                   setActiveSheet(null);
                 }}
                 onCreateChapter={handleCreateChapter}
+                onRenameChapter={handleRenameChapter}
+                onDeleteChapter={handleDeleteChapter}
                 onUploadArcMarkdown={handleUploadArcMarkdown}
                 onSyncSection1ToCodex={handleSyncSection1ToCodex}
                 onCreateArc={handleCreateArc}
@@ -2257,6 +2296,42 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                     fastOutlineMode: !settings.fastOutlineMode,
                   })
                 }
+                onSelectCluster={async (clusterId: string) => {
+                  if (!adapterRef.current || !project) return;
+                  const baseRun: PipelineRunRecord = activeRun ?? {
+                    id: createUuid(),
+                    project_id: project.id,
+                    chapter_num: activeChapter.chapter_num,
+                    mode: settings.pipelineMode,
+                    status: 'paused_checkpoint',
+                    current_step: 'step1_outline',
+                    checkpoint_data: {
+                      step_outputs: {},
+                      step_statuses: {
+                        step1_outline: 'pending',
+                        step2_outline_audit: 'pending',
+                        step3_draft: 'pending',
+                        step4_logic_audit: 'pending',
+                        step5_style_audit: 'pending',
+                        step6_patch: 'pending',
+                        step7_lockin: 'pending',
+                      },
+                    },
+                    step_logs: [],
+                    updated_at: new Date().toISOString(),
+                  };
+                  const updatedRun: PipelineRunRecord = {
+                    ...baseRun,
+                    checkpoint_data: {
+                      ...baseRun.checkpoint_data,
+                      selected_cluster_id: clusterId,
+                    },
+                    updated_at: new Date().toISOString(),
+                  };
+                  await adapterRef.current.savePipelineRun(updatedRun);
+                  upsertRun(updatedRun);
+                  showToast(`Đã chọn cụm nhịp: ${clusterId}`);
+                }}
                 onUpdateSettings={handleSaveSettings}
                 onRunOrResume={handleRunOrResume}
                 onRunSingleStep={handleRunSingleStep}

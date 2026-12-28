@@ -497,6 +497,7 @@ export function runTier1Lint(
         note: rule.note,
         suggestions: mergedSuggestions,
         replacementCode,
+        ...(rule.manualOnly ? { manualOnly: true } : {}),
       });
     }
 

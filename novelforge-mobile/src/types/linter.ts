@@ -14,6 +14,7 @@ export interface LintMatch {
   note: string;
   suggestions: string[];
   replacementCode?: string;
+  manualOnly?: boolean;
 }
 
 export interface ClicheCount {

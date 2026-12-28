@@ -719,6 +719,7 @@ export async function executePipelineStep(
       mode: effectiveMode,
       sceneNo: ctx.sceneNo ?? runningRun.checkpoint_data.active_scene_no ?? 1,
       prePatchedHardCount,
+      targetClusterId: runningRun.checkpoint_data.selected_cluster_id,
     });
 
     const slot = getStepSlot(ctx.settings, stepKey);

@@ -200,6 +200,7 @@ export interface PipelineCheckpointData {
   step_statuses: Record<PipelineStepKey, 'pending' | 'running' | 'completed' | 'failed'>;
   step_errors?: Partial<Record<PipelineStepKey, string>>;
   selected_codex_codes?: string[];
+  selected_cluster_id?: string;
   active_scene_no?: number;
   // Section 5 structured artifacts
   outline_spec?: OutlineSpec;
@@ -266,5 +267,7 @@ export interface CompiledPromptLayers {
   estimatedPrefixTokens: number;
   geminiExplicitCacheEligible: boolean;
   deepseekCacheBlocks: number;
+  activeClusterId?: string;
+  availableClusters?: Array<{ id: string; label: string; status?: string }>;
   fullPromptText: string;
 }

@@ -139,6 +139,8 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
     note: string,
     severity: 'error' | 'warning' | 'style',
     kind: 'standard' | 'frequency_cliche' = 'standard',
+    manualOnly = false,
+    allowEmptyDelete = false,
   ) => {
     const normalized = normalizePhrase(term);
     if (normalized.length < 2 || normalized.length > 60) return;
@@ -150,6 +152,9 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
 
     const codePrefix = `00d.M${currentSectionNum}`;
     const idx = rules.length + 1;
+    const cleanedReps = allowEmptyDelete
+      ? Array.from(new Set(replacements.map((r) => (r === '' ? '' : r.trim())).filter((r) => r === '' || r.length > 0)))
+      : replacements.filter(Boolean);
     rules.push({
       id: `auto_00d_${idx}`,
       code: `${codePrefix}.${String(idx).padStart(2, '0')}`,
@@ -157,8 +162,9 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
       pattern: buildSafeWordBoundaryPattern(normalized),
       flags: 'giu',
       severity,
-      replacements: replacements.filter(Boolean),
+      replacements: cleanedReps,
       ...(kind === 'frequency_cliche' ? { kind } : {}),
+      ...(manualOnly ? { manualOnly: true } : {}),
       note: note || currentSectionLabel,
     });
   };
@@ -229,13 +235,17 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
         const repCol = firstIsIdx ? (cells[2] ?? '') : (cells[1] ?? '');
         const noteCol = firstIsIdx ? (cells[3] ?? repCol) : (cells[2] ?? repCol);
 
-        const isDeleteOnly = tableRepColIsNoteOnly || /cắt bỏ|xóa|bỏ thẳng/i.test(repCol);
-        const replacements = isDeleteOnly ? [] : splitCandidateTerms(repCol).slice(0, 4);
+        const isDeleteOnly = !tableRepColIsNoteOnly && /cắt bỏ|xóa|bỏ thẳng/i.test(repCol);
+        const replacements = isDeleteOnly
+          ? ['']
+          : tableRepColIsNoteOnly
+            ? []
+            : splitCandidateTerms(repCol).slice(0, 4);
         const banTerms = extractQuotedTerms(banCol);
         const candidates = banTerms.length > 0 ? banTerms : splitCandidateTerms(banCol);
         if (!isSemanticSection || banTerms.length > 0) {
           for (const t of candidates) {
-            pushTerm(t, replacements, noteCol.replace(/[*`]/g, '').trim(), severity);
+            pushTerm(t, replacements, noteCol.replace(/[*`]/g, '').trim(), severity, 'standard', false, isDeleteOnly);
           }
         }
       }
@@ -244,9 +254,11 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
     tableRepColIsNoteOnly = false;
 
     // 2. Structured bullet comma-list: `- **Nhóm từ cấm:** term1, term2 (→ rep1 / rep2), term3; ...`
-    // Supports colon either INSIDE (**Label:**) or OUTSIDE (**Label**:) bold markers (Google Docs exports inside!)
-    const boldListMatch = line.match(/^[-*•●]\s*\*\*([^*:]{2,80}):\*\*\s*(.+)$/) ||
-      line.match(/^[-*•●]\s*\*\*([^*]{2,80})\*\*\s*:\s*(.+)$/);
+    // Supports colon either INSIDE (**Label:**), OUTSIDE (**Label**:), or unbold bullets copied from Google Docs.
+    const boldListMatch =
+      line.match(/^[-*•●]\s*\*\*([^*:]{2,80}):\*\*\s*(.+)$/) ||
+      line.match(/^[-*•●]\s*\*\*([^*]{2,80})\*\*\s*:\s*(.+)$/) ||
+      line.match(/^[-*•●]\s*([^:\n*"“”]{2,80}):\s*(.+)$/);
     if (!isSemanticSection && boldListMatch) {
       const catLabel = normalizePhrase(boldListMatch[1]);
       const rawBody = stripWhitelistParentheticals(boldListMatch[2]);
@@ -301,8 +313,9 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
               const exArrow = ex.match(/^(.+?)\s*(?:->|=>|→)\s*(.+)$/);
               if (exArrow) {
                 const exBan = normalizePhrase(exArrow[1]);
-                const exReps = /cắt bỏ|xóa|bỏ thẳng/i.test(exArrow[2])
-                  ? []
+                const exDeleteOnly = /cắt bỏ|xóa|bỏ thẳng/i.test(exArrow[2]);
+                const exReps = exDeleteOnly
+                  ? ['']
                   : splitCandidateTerms(exArrow[2]).slice(0, 4);
                 const exWords = exBan.split(/\s+/).filter(Boolean).length;
                 if (exBan.length >= 2 && exWords <= 6) {
@@ -312,6 +325,8 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
                     `${catLabel} (${normalizePhrase(headText)})`,
                     isClichéOrFrequency ? 'warning' : severity,
                     ruleKind,
+                    false,
+                    exDeleteOnly,
                   );
                 }
               } else {
@@ -345,9 +360,11 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
           const isDeleteOnly = /cắt bỏ|xóa|bỏ thẳng/i.test(parenText);
           let replacements: string[] = [];
 
-          if (parenText && !isDeleteOnly && !isConditional) {
+          if (parenText) {
             const arrowInParen = parenText.match(/(?:->|=>|→)\s*(.+)$/);
-            if (arrowInParen) {
+            if (isDeleteOnly) {
+              replacements = [''];
+            } else if (arrowInParen) {
               const repRaw = arrowInParen[1].replace(/\b(?:hoặc cắt bỏ|hoặc bỏ)\b/gi, '').trim();
               replacements = splitCandidateTerms(repRaw).slice(0, 4);
             }
@@ -375,10 +392,12 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
 
             pushTerm(
               variant,
-              isConditional || isClichéOrFrequency ? [] : replacements,
+              isClichéOrFrequency ? [] : replacements,
               note,
               itemSeverity,
               ruleKind,
+              isConditional,
+              isDeleteOnly,
             );
           }
         }
@@ -398,12 +417,20 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
       const isDeleteOnly = /cắt bỏ|xóa|bỏ thẳng/i.test(right);
       const rightQuoted = extractQuotedTerms(right);
       const reps = isDeleteOnly
-        ? []
+        ? ['']
         : (rightQuoted.length > 0 ? rightQuoted : splitCandidateTerms(right)).slice(0, 4);
 
       if (banTerms.length > 0 && (!isSemanticSection || leftQuoted.length > 0)) {
         for (const t of banTerms) {
-          pushTerm(t, reps, `${currentSectionLabel}: ${right.replace(/[*`]/g, '').slice(0, 80)}`, severity);
+          pushTerm(
+            t,
+            reps,
+            `${currentSectionLabel}: ${right.replace(/[*`]/g, '').slice(0, 80)}`,
+            severity,
+            'standard',
+            false,
+            isDeleteOnly,
+          );
         }
       }
       continue;

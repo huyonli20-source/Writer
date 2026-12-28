@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArchiveRestore,
+  ChevronDown,
   CloudUpload,
   EyeOff,
   FileUp,
@@ -103,6 +104,15 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [lawSearchQuery, setLawSearchQuery] = useState('');
+  const [expandedCodexIds, setExpandedCodexIds] = useState<Set<string>>(() => new Set());
+  const toggleCodexExpand = (id: string) => {
+    setExpandedCodexIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const [pendingLawImport, setPendingLawImport] = useState<{
     fileName: string;
     items: ParsedLawCodexItem[];
@@ -473,7 +483,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   return (
     <div className="space-y-4">
       {/* Sticky 5 Sub-tabs */}
-      <div className="sticky top-0 z-10 -mx-4 sm:-mx-5 px-4 sm:px-5 pt-0.5 pb-2 sepia:bg-[#F7F0DE]/95 dark:bg-[#13161E]/95 oled:bg-[#090A0D]/95 backdrop-blur-md">
+      <div className="sticky -top-4 sm:-top-5 z-20 -mx-4 sm:-mx-5 -mt-4 sm:-mt-5 px-4 sm:px-5 pt-3 pb-2.5 border-b sepia:border-[#DFD2B6]/60 dark:border-[#222733]/70 sepia:bg-[#F7F0DE]/95 dark:bg-[#13161E]/95 oled:bg-[#090A0D]/95 backdrop-blur-md">
         <div className="grid grid-cols-5 gap-1 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#141720] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
           {(
             [
@@ -760,101 +770,119 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 Không tìm thấy hồ sơ Codex phù hợp.
               </p>
             )}
-            {activeEntries.map((entry) => (
-              <div
-                key={entry.id}
-                className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] p-4 space-y-2"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-neutral-500 dark:text-[#8E95A2]">
-                      <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
-                        {entry.code}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{categoryLabelMap[entry.category] ?? entry.category}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{statusLabelMap[entry.status] ?? entry.status}</span>
+            {activeEntries.map((entry) => {
+              const isExpanded = expandedCodexIds.has(entry.id);
+              return (
+                <div
+                  key={entry.id}
+                  className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleCodexExpand(entry.id)}
+                    className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-neutral-50/70 dark:hover:bg-[#171B26] transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#C89B54]/14 text-[#9A6B26] dark:text-[#D4A359] shrink-0">
+                          {entry.code}
+                        </span>
+                        <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
+                          {entry.name}
+                        </span>
+                        <span className="text-[10px] text-neutral-500 dark:text-[#8E95A2] shrink-0">
+                          {categoryLabelMap[entry.category] ?? entry.category}
+                        </span>
+                      </div>
+                      {entry.one_line_index && (
+                        <p className="text-[11px] text-neutral-500 dark:text-[#9CA3AF] truncate mt-0.5">
+                          {entry.one_line_index}
+                        </p>
+                      )}
                     </div>
-                    <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
-                      {entry.name}
-                    </h4>
-                  </div>
-                  <div className="flex flex-wrap items-center sm:justify-end gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openEditCodex(entry)}
-                      className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-600 dark:text-[#B4BAC5] cursor-pointer"
-                    >
-                      Sửa
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSaveCodexEntry({
-                          ...entry,
-                          status: 'archived',
-                          updated_at: new Date().toISOString(),
-                        })
-                      }
-                      className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-500 hover:text-amber-600 cursor-pointer"
-                    >
-                      Lưu trữ
-                    </button>
-                    {onDeleteCodexEntry &&
-                      (confirmDeleteId === entry.id ? (
+                    <ChevronDown
+                      className={`w-4 h-4 text-neutral-400 shrink-0 transition-transform duration-150 ${
+                        isExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {isExpanded && (
+                    <div className="px-3.5 pb-3.5 pt-2.5 border-t border-neutral-100 dark:border-[#1E222E] space-y-2">
+                      {entry.public_layer && (
+                        <p className="text-xs text-neutral-600 dark:text-[#A6ADB9] whitespace-pre-line">
+                          <span className="text-neutral-400 dark:text-[#7E8594]">Hồ sơ / Vỏ bọc: </span>
+                          {entry.public_layer}
+                        </p>
+                      )}
+                      {entry.voice_speech && (
+                        <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
+                          <span className="text-neutral-400 dark:text-[#7E8594]">Khẩu khí &amp; Xưng hô: </span>
+                          {entry.voice_speech}
+                        </p>
+                      )}
+                      {entry.current_state && (
+                        <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
+                          <span className="text-neutral-400 dark:text-[#7E8594]">Hiện tại: </span>
+                          {entry.current_state}
+                        </p>
+                      )}
+                      {entry.secret_layer && (
+                        <p className="text-xs text-amber-800/90 dark:text-[#D4A359]/90 flex items-start gap-1.5">
+                          <EyeOff className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                          <span>
+                            <strong className="font-medium">Bí mật ẩn:</strong> {entry.secret_layer}
+                          </span>
+                        </p>
+                      )}
+                      <div className="pt-1.5 flex flex-wrap items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={async () => {
-                            await onDeleteCodexEntry(entry.id);
-                            setConfirmDeleteId(null);
-                          }}
-                          className="min-h-[34px] px-2.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold cursor-pointer"
+                          onClick={() => openEditCodex(entry)}
+                          className="min-h-[32px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-600 dark:text-[#B4BAC5] cursor-pointer"
                         >
-                          Xác nhận xóa
+                          Sửa
                         </button>
-                      ) : (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(entry.id)}
-                          className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-400 hover:text-red-500 cursor-pointer"
+                          onClick={() =>
+                            onSaveCodexEntry({
+                              ...entry,
+                              status: 'archived',
+                              updated_at: new Date().toISOString(),
+                            })
+                          }
+                          className="min-h-[32px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-500 hover:text-amber-600 cursor-pointer"
                         >
-                          Xóa
+                          Lưu trữ
                         </button>
-                      ))}
-                  </div>
+                        {onDeleteCodexEntry &&
+                          (confirmDeleteId === entry.id ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await onDeleteCodexEntry(entry.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="min-h-[32px] px-2.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Xác nhận xóa
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(entry.id)}
+                              className="min-h-[32px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-400 hover:text-red-500 cursor-pointer"
+                            >
+                              Xóa
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <p className="text-xs font-medium text-neutral-700 dark:text-[#D5D0C5]">
-                  {entry.one_line_index}
-                </p>
-                {entry.public_layer && (
-                  <p className="text-xs text-neutral-600 dark:text-[#A6ADB9] whitespace-pre-line line-clamp-6">
-                    <span className="text-neutral-400 dark:text-[#7E8594]">Hồ sơ / Vỏ bọc: </span>
-                    {entry.public_layer}
-                  </p>
-                )}
-                {entry.voice_speech && (
-                  <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
-                    <span className="text-neutral-400 dark:text-[#7E8594]">Khẩu khí &amp; Xưng hô: </span>
-                    {entry.voice_speech}
-                  </p>
-                )}
-                {entry.current_state && (
-                  <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
-                    <span className="text-neutral-400 dark:text-[#7E8594]">Hiện tại: </span>
-                    {entry.current_state}
-                  </p>
-                )}
-                {entry.secret_layer && (
-                  <p className="text-xs text-amber-800/90 dark:text-[#D4A359]/90 flex items-start gap-1.5">
-                    <EyeOff className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                    <span>
-                      <strong className="font-medium">Ranh giới / Bí mật ẩn:</strong> {entry.secret_layer}
-                    </span>
-                  </p>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Bảng Quan Hệ Đang Hoạt Động (00b. Mục III) */}
@@ -1169,49 +1197,78 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             </div>
           ) : (
             <div className="space-y-2">
-              {lawEntries.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  onClick={() => openEditCodex(entry)}
-                  className="w-full text-left rounded-2xl border border-neutral-200 dark:border-[#242936] bg-white dark:bg-[#141822] hover:border-[#C89B54]/50 p-3.5 space-y-1.5 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#E2B467]">
-                          {entry.code}
-                        </span>
-                        <span className="text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
-                          {entry.name}
-                        </span>
+              {lawEntries.map((entry) => {
+                const isExpanded = expandedCodexIds.has(entry.id);
+                return (
+                  <div
+                    key={entry.id}
+                    className="rounded-2xl border border-neutral-200 dark:border-[#242936] bg-white dark:bg-[#141822] overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleCodexExpand(entry.id)}
+                      className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-neutral-50/70 dark:hover:bg-[#181D2B] transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#E2B467] shrink-0">
+                            {entry.code}
+                          </span>
+                          <span className="text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
+                            {entry.name}
+                          </span>
+                        </div>
+                        {entry.one_line_index && (
+                          <p className="text-[11px] text-neutral-500 dark:text-[#9CA3AF] truncate mt-0.5">
+                            {entry.one_line_index}
+                          </p>
+                        )}
                       </div>
-                      {entry.one_line_index && (
-                        <p className="text-[11px] text-neutral-600 dark:text-[#9CA3AF] mt-1 line-clamp-2">
-                          {entry.one_line_index}
-                        </p>
-                      )}
-                    </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-neutral-400 shrink-0 transition-transform duration-150 ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {isExpanded && (
+                      <div className="px-3.5 pb-3.5 pt-2.5 border-t border-neutral-100 dark:border-[#1E222E] space-y-2">
+                        {entry.public_layer && (
+                          <p className="text-xs text-neutral-600 dark:text-[#A6ADB9] whitespace-pre-line">
+                            {entry.public_layer}
+                          </p>
+                        )}
+                        {(entry.aliases ?? []).length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {(entry.aliases ?? []).slice(0, 8).map((a) => (
+                              <span
+                                key={a}
+                                className="text-[10px] px-1.5 py-0.5 rounded-md bg-neutral-100 dark:bg-[#1C212E] text-neutral-600 dark:text-[#9CA3AF]"
+                              >
+                                {a}
+                              </span>
+                            ))}
+                            {(entry.aliases ?? []).length > 8 && (
+                              <span className="text-[10px] text-neutral-400">
+                                +{(entry.aliases ?? []).length - 8}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div className="pt-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => openEditCodex(entry)}
+                            className="min-h-[30px] px-2.5 rounded-lg border border-neutral-200 dark:border-[#272D3B] text-[11px] text-neutral-600 dark:text-[#B4BAC5] cursor-pointer"
+                          >
+                            Sửa luật
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  {(entry.aliases ?? []).length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {(entry.aliases ?? []).slice(0, 6).map((a) => (
-                        <span
-                          key={a}
-                          className="text-[10px] px-1.5 py-0.5 rounded-md bg-neutral-100 dark:bg-[#1C212E] text-neutral-600 dark:text-[#9CA3AF]"
-                        >
-                          {a}
-                        </span>
-                      ))}
-                      {(entry.aliases ?? []).length > 6 && (
-                        <span className="text-[10px] text-neutral-400">
-                          +{(entry.aliases ?? []).length - 6}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   ClipboardCopy,
@@ -21,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatVnd } from '../../engines/aiClient';
-import { compileThreeLayerContext } from '../../engines/contextCompiler';
+import { compileThreeLayerContext, splitArcStaticAndProgress } from '../../engines/contextCompiler';
 import { getStepSlot, summarizeRunTelemetry } from '../../engines/pipelineEngine';
 import { PIPELINE_STEPS_META } from '../../storage/pipelineMeta';
 import { CollapsibleSection, HorizontalChipBar, SheetActionFooter } from '../ui/MobilePrimitives';
@@ -63,6 +64,7 @@ interface AgentSheetProps {
   onToggleFogOfWar: () => void;
   onToggleCheckpoint1: () => void;
   onToggleFastOutline?: () => void;
+  onSelectCluster?: (clusterId: string) => void | Promise<void>;
   onUpdateSettings: (next: StudioSettings) => Promise<void>;
   onRunOrResume: () => Promise<void>;
   onRunSingleStep: (stepKey: PipelineStepKey, sceneNo?: number) => Promise<void>;
@@ -92,6 +94,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
   onToggleFogOfWar,
   onToggleCheckpoint1,
   onToggleFastOutline,
+  onSelectCluster,
   onUpdateSettings,
   onRunOrResume,
   onRunSingleStep,
@@ -167,6 +170,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
         selectedCodexCodes: activeRun?.checkpoint_data.selected_codex_codes,
         mode: activeMode,
         sceneNo: selectedSceneNo,
+        targetClusterId: activeRun?.checkpoint_data.selected_cluster_id,
       }),
     [
       project,
@@ -185,6 +189,35 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
       outlineSpec,
     ],
   );
+
+  const arcClusterMeta = useMemo(() => {
+    if (compiledPreview.availableClusters && compiledPreview.availableClusters.length > 0) {
+      return {
+        activeClusterId: compiledPreview.activeClusterId,
+        availableClusters: compiledPreview.availableClusters,
+      };
+    }
+    const split = splitArcStaticAndProgress(
+      activeArc,
+      chapter,
+      activeRun?.checkpoint_data.selected_cluster_id,
+    );
+    return {
+      activeClusterId: split.selectedClusterId,
+      availableClusters: split.availableClusters,
+    };
+  }, [
+    compiledPreview.activeClusterId,
+    compiledPreview.availableClusters,
+    activeArc,
+    chapter,
+    activeRun?.checkpoint_data.selected_cluster_id,
+  ]);
+
+  const liveFeedEndRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    liveFeedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [activeRun?.current_step, activeRun?.step_logs.length, isRunning, activeRun?.checkpoint_data.awaiting_checkpoint]);
 
   const handleCopyPrompt = async () => {
     try {
@@ -720,6 +753,35 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
         </div>
       )}
 
+      {/* Thanh Đề cương đang nạp (chọn tay Cụm nhịp 03.) */}
+      {arcClusterMeta.availableClusters.length > 0 && (
+        <div className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Layers className="w-4 h-4 text-[#C89B54] shrink-0" />
+            <span className="text-[#6F5F4B] dark:text-[#8E95A2] shrink-0">Cụm nhịp đang nạp:</span>
+            <span className="font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
+              {arcClusterMeta.activeClusterId || 'Tự động'}
+            </span>
+          </div>
+          <select
+            aria-label="Chọn cụm nhịp đề cương 03."
+            value={activeRun?.checkpoint_data.selected_cluster_id || arcClusterMeta.activeClusterId || ''}
+            onChange={(e) => {
+              if (e.target.value && onSelectCluster) {
+                void onSelectCluster(e.target.value);
+              }
+            }}
+            className="min-h-[36px] max-w-full sm:max-w-[260px] rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#272D3B] dark:bg-[#0D1016] oled:bg-black px-2.5 text-xs text-[#231B12] dark:text-[#F3F0E8] focus:outline-none focus:border-[#C89B54]"
+          >
+            {arcClusterMeta.availableClusters.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}{c.status ? ` ${c.status}` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {/* 7-Step Horizontal Scrollable Selector Strip */}
       <HorizontalChipBar ariaLabel="Chọn bước trong quy trình 7 bước">
         {PIPELINE_STEPS_META.map((step) => {
@@ -750,6 +812,138 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
           );
         })}
       </HorizontalChipBar>
+
+      {/* Khung Nhật ký tiến trình AI (Live Activity Feed) */}
+      {(() => {
+        const statuses = activeRun?.checkpoint_data.step_statuses;
+        const errors = activeRun?.checkpoint_data.step_errors ?? {};
+        const logsByStep = new Map(
+          (activeRun?.step_logs ?? []).map((l) => [l.step, l]),
+        );
+        const feedSteps = PIPELINE_STEPS_META.filter((step) => {
+          const st = statuses?.[step.key] ?? 'pending';
+          const isActiveNow = isRunning && activeRun?.current_step === step.key;
+          return st !== 'pending' || isActiveNow || logsByStep.has(step.key) || Boolean(errors[step.key]);
+        });
+        if (feedSteps.length === 0 && !activeRun?.checkpoint_data.awaiting_checkpoint) {
+          return null;
+        }
+        const buildStepSummary = (stepKey: PipelineStepKey): string => {
+          if (stepKey === 'step1_outline' || stepKey === 'step2_outline_audit') {
+            const scCount = outlineSpec?.scenes?.length ?? 0;
+            const beatCount = (outlineSpec?.scenes ?? []).reduce(
+              (acc, sc) => acc + (sc.beats?.length ?? 0),
+              0,
+            );
+            return scCount > 0
+              ? `Chốt ${scCount} cảnh · ${beatCount} nhịp`
+              : 'Đã hoàn tất xử lý dàn ý';
+          }
+          if (stepKey === 'step3_draft') {
+            const text = activeRun?.checkpoint_data.step_outputs.step3_draft || '';
+            const wc = text.trim() ? text.trim().split(/\s+/).length : 0;
+            return wc > 0 ? `Đã viết ~${wc.toLocaleString('vi-VN')} chữ` : 'Đã xuất bản thảo';
+          }
+          if (stepKey === 'step4_logic_audit') {
+            const lc = activeRun?.checkpoint_data.logic_cards?.length ?? 0;
+            const sc = activeRun?.checkpoint_data.style_cards?.length ?? 0;
+            return `Bắt ${lc} lỗi Logic · ${sc} gợi ý văn`;
+          }
+          if (stepKey === 'step5_style_audit') {
+            const sc = activeRun?.checkpoint_data.style_cards?.length ?? 0;
+            return `Soi ${sc} gợi ý văn phong`;
+          }
+          if (stepKey === 'step6_patch') {
+            const hc = activeRun?.checkpoint_data.applied_hard_patches?.length ?? 0;
+            return `Tự vá ${hc} lỗi cứng · 0đ`;
+          }
+          if (stepKey === 'step7_lockin') {
+            const cu = activeRun?.checkpoint_data.lockin_delta?.codex_updates?.length ?? 0;
+            return `Trích xuất ${cu} biến động hồ sơ`;
+          }
+          return 'Đã hoàn tất';
+        };
+        return (
+          <div className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#10131B] oled:border-[#1E222C] oled:bg-[#090A0D] p-3 space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-[#6F5F4B] dark:text-[#8E95A2] px-1">
+              <span>Nhật ký tiến trình AI</span>
+              <span className="font-mono">{feedSteps.length} mục</span>
+            </div>
+            <div className="max-h-52 overflow-y-auto space-y-1.5 pr-0.5">
+              {feedSteps.map((step) => {
+                const st = statuses?.[step.key] ?? 'pending';
+                const log = logsByStep.get(step.key);
+                const err = errors[step.key];
+                const slot = getStepSlot(settings, step.key);
+                const isActiveNow = (isRunning && activeRun?.current_step === step.key) || st === 'running';
+                const isFailed = st === 'failed' || Boolean(err);
+                return (
+                  <button
+                    key={step.key}
+                    type="button"
+                    onClick={() => setSelectedStep(step.key)}
+                    className={`w-full text-left rounded-xl border px-3 py-2 flex items-start gap-2.5 text-xs transition-colors cursor-pointer ${
+                      isFailed
+                        ? 'border-red-500/35 bg-red-500/8 text-red-700 dark:text-red-300'
+                        : isActiveNow
+                          ? 'border-[#C89B54]/60 bg-[#C89B54]/12 text-[#8E5E1E] dark:text-[#E2B467]'
+                          : 'sepia:border-[#E6DBC2] sepia:bg-[#F3E9D2]/70 dark:border-[#1E2430] dark:bg-[#151924] text-[#2A2117] dark:text-[#E5E2D9] hover:border-[#C89B54]/50'
+                    }`}
+                  >
+                    <div className="mt-0.5 shrink-0">
+                      {isActiveNow ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C89B54]" />
+                      ) : isFailed ? (
+                        <AlertCircle className="w-3.5 h-3.5 text-red-500" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="font-medium leading-snug">
+                        {isActiveNow
+                          ? `Đang chạy Bước ${step.index} · ${step.shortLabel} (${slot.model}) · ${elapsedLabel}...`
+                          : isFailed
+                            ? `Lỗi ở Bước ${step.index} · ${step.shortLabel}`
+                            : `Bước ${step.index} · ${step.shortLabel} — ${buildStepSummary(step.key)}`}
+                      </div>
+                      {isFailed && err && (
+                        <div className="text-[11px] opacity-90 line-clamp-2">{err}</div>
+                      )}
+                      {!isActiveNow && !isFailed && log && (
+                        <div className="text-[10.5px] font-mono text-[#6F5F4B] dark:text-[#8E95A2] flex flex-wrap items-center gap-x-2">
+                          <span>{(log.duration_ms / 1000).toFixed(1)}s</span>
+                          <span>·</span>
+                          <span>Đệm {log.cache_hit_pct}%</span>
+                          <span>·</span>
+                          <span>{formatVnd(log.est_cost_usd)}</span>
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+
+              {activeRun?.checkpoint_data.awaiting_checkpoint === 'checkpoint1_outline' && (
+                <div className="rounded-xl border border-[#C89B54]/60 bg-[#C89B54]/10 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#8E5E1E] dark:text-[#E2B467] font-medium">
+                    Đang chờ ở Trạm dừng 1 · Duyệt dàn ý trước khi viết
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() => onRunSingleStep('step3_draft')}
+                    className="min-h-[30px] px-2.5 rounded-lg bg-[#C89B54] text-[#0E1014] text-[11px] font-semibold shrink-0 cursor-pointer"
+                  >
+                    Chạy Bước 3
+                  </button>
+                </div>
+              )}
+              <div ref={liveFeedEndRef} />
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Selected Step Inspector */}
       {selectedMeta && (

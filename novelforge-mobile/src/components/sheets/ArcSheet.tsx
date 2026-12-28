@@ -6,6 +6,7 @@ import {
   CloudDownload,
   Code2,
   Download,
+  Edit3,
   EyeOff,
   FilePlus2,
   FolderPlus,
@@ -15,6 +16,7 @@ import {
   RefreshCw,
   Save,
   ShieldAlert,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import {
@@ -37,7 +39,9 @@ interface ArcSheetProps {
   activeChapterId: string;
   driveBridge: DriveBridgeConfig;
   onSelectChapter: (chapterId: string) => void;
-  onCreateChapter: (arcCode: string) => Promise<void>;
+  onCreateChapter: (arcCode: string, customTitle?: string) => Promise<void>;
+  onRenameChapter?: (chapterId: string, newTitle: string) => Promise<void>;
+  onDeleteChapter?: (chapterId: string) => Promise<void>;
   onUploadArcMarkdown: (arc: ArcOutlineRecord, parsedWarnings: string[]) => Promise<void>;
   onSyncSection1ToCodex: (arc: ArcOutlineRecord) => Promise<{
     codexCount: number;
@@ -60,6 +64,8 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
   driveBridge,
   onSelectChapter,
   onCreateChapter,
+  onRenameChapter,
+  onDeleteChapter,
   onUploadArcMarkdown,
   onSyncSection1ToCodex,
   onCreateArc,
@@ -67,7 +73,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
   const [selectedArcId, setSelectedArcId] = useState<string>(
     arcs.find((a) => a.status === 'active')?.id ?? arcs[0]?.id ?? '',
   );
-  const [expandedSection, setExpandedSection] = useState<1 | 2 | 3 | 4 | null>(1);
+  const [expandedSection, setExpandedSection] = useState<1 | 2 | 3 | 4 | null>(null);
   const [viewMode, setViewMode] = useState<'structured' | 'raw_md'>('structured');
   const [rawDraft, setRawDraft] = useState<string>('');
   const [isSyncingSec1, setIsSyncingSec1] = useState(false);
@@ -78,6 +84,11 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
   const [newArcEra, setNewArcEra] = useState<ArcEra>('Kỷ Nguyên III');
   const [newArcMapMode, setNewArcMapMode] = useState<ArcMapMode>('CHANGE_MAP');
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [showNewChapterInput, setShowNewChapterInput] = useState(false);
+  const [newChapterTitle, setNewChapterTitle] = useState('');
+  const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
+  const [editingChapterTitle, setEditingChapterTitle] = useState('');
+  const [confirmDeleteChapterId, setConfirmDeleteChapterId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const selectedArc = useMemo(
@@ -841,7 +852,10 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
             </h3>
             <button
               type="button"
-              onClick={() => onCreateChapter(selectedArc.arc_code)}
+              onClick={() => {
+                setNewChapterTitle('');
+                setShowNewChapterInput((v) => !v);
+              }}
               className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#C89B54]/18 text-[#8E5E1E] dark:text-[#E2B467] text-xs font-semibold hover:bg-[#C89B54]/28 nf-tap shrink-0 cursor-pointer"
             >
               <FilePlus2 className="w-4 h-4" />
@@ -849,45 +863,176 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
             </button>
           </div>
 
+          {showNewChapterInput && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await onCreateChapter(selectedArc.arc_code, newChapterTitle);
+                setNewChapterTitle('');
+                setShowNewChapterInput(false);
+              }}
+              className="flex items-center gap-2 rounded-2xl border border-[#C89B54]/50 sepia:bg-[#FAF5E8] dark:bg-[#141822] p-2.5"
+            >
+              <input
+                autoFocus
+                type="text"
+                value={newChapterTitle}
+                onChange={(e) => setNewChapterTitle(e.target.value)}
+                placeholder="Tên chương mới (Enter để tạo ngay)..."
+                aria-label="Tên chương mới"
+                className="flex-1 min-w-0 min-h-[38px] rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#272D3B] dark:bg-[#0E1014] px-3 text-xs text-[#231B12] dark:text-[#F3F0E8] focus:outline-none focus:border-[#C89B54]"
+              />
+              <button
+                type="submit"
+                className="min-h-[38px] px-3.5 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#D4A359] nf-tap shrink-0 cursor-pointer"
+              >
+                Tạo
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewChapterInput(false)}
+                className="min-h-[38px] px-2.5 rounded-xl text-xs text-[#6F5F4B] dark:text-[#8E95A2] shrink-0 cursor-pointer"
+              >
+                Hủy
+              </button>
+            </form>
+          )}
+
           <div className="space-y-2">
             {chapters
               .filter((c) => c.arc_code === selectedArc.arc_code)
               .sort((a, b) => b.chapter_num - a.chapter_num)
               .map((ch) => {
                 const isActive = ch.id === activeChapterId;
+                const isEditing = editingChapterId === ch.id;
+                const isConfirmDelete = confirmDeleteChapterId === ch.id;
+                const cleanTitle = (ch.title || '')
+                  .trim()
+                  .replace(/^chương\s*\d+\s*[:.\-—]?\s*/i, '')
+                  .trim();
                 return (
-                  <button
+                  <div
                     key={ch.id}
-                    type="button"
-                    onClick={() => onSelectChapter(ch.id)}
-                    className={`w-full text-left rounded-2xl border p-4 nf-tap cursor-pointer ${
+                    className={`w-full text-left rounded-2xl border p-3.5 ${
                       isActive
                         ? 'border-[#C89B54] bg-[#C89B54]/14'
                         : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] hover:border-[#C89B54]/50'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
+                    {isEditing ? (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (onRenameChapter) {
+                            await onRenameChapter(ch.id, editingChapterTitle);
+                          }
+                          setEditingChapterId(null);
+                        }}
+                        className="flex items-center gap-2"
+                      >
                         <span className="font-mono tabular-nums text-xs font-semibold text-[#8E5E1E] dark:text-[#E2B467] shrink-0">
                           Ch.{ch.chapter_num}
                         </span>
-                        <span className="text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
-                          {ch.title}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-[#6F5F4B] dark:text-[#8E95A2] shrink-0">
-                        {ch.status === 'locked' && <Lock className="w-3.5 h-3.5 text-emerald-500" />}
-                        <span className="font-mono tabular-nums">
-                          {ch.word_count.toLocaleString('vi-VN')} chữ
-                        </span>
-                      </div>
-                    </div>
-                    {ch.summary_short && (
-                      <p className="mt-1.5 text-xs text-[#6F5F4B] dark:text-[#8E95A2] line-clamp-2 leading-relaxed">
-                        {ch.summary_short}
-                      </p>
+                        <input
+                          autoFocus
+                          type="text"
+                          value={editingChapterTitle}
+                          onChange={(e) => setEditingChapterTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') setEditingChapterId(null);
+                          }}
+                          className="flex-1 min-w-0 min-h-[36px] rounded-lg border border-[#C89B54] bg-transparent px-2.5 text-xs text-[#231B12] dark:text-[#F3F0E8] focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="min-h-[36px] px-3 rounded-lg bg-[#C89B54] text-[#0E1014] text-xs font-semibold shrink-0 cursor-pointer"
+                        >
+                          Lưu
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingChapterId(null)}
+                          className="min-h-[36px] px-2 rounded-lg text-xs text-[#6F5F4B] dark:text-[#8E95A2] shrink-0 cursor-pointer"
+                        >
+                          Hủy
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onSelectChapter(ch.id)}
+                            className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 nf-tap cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono tabular-nums text-xs font-semibold text-[#8E5E1E] dark:text-[#E2B467] shrink-0">
+                                Ch.{ch.chapter_num}
+                              </span>
+                              <span className="text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
+                                {cleanTitle || 'Chưa đặt tên'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 text-xs text-[#6F5F4B] dark:text-[#8E95A2] shrink-0">
+                              {ch.status === 'locked' && <Lock className="w-3.5 h-3.5 text-emerald-500" />}
+                              <span className="font-mono tabular-nums">
+                                {ch.word_count.toLocaleString('vi-VN')} chữ
+                              </span>
+                            </div>
+                          </button>
+                        </div>
+
+                        {(onRenameChapter || onDeleteChapter) && (
+                          <div className="mt-2 pt-2 border-t sepia:border-[#EAE0C8]/70 dark:border-[#1E222E]/70 flex items-center justify-end gap-1.5">
+                            {onRenameChapter && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingChapterTitle(cleanTitle);
+                                  setEditingChapterId(ch.id);
+                                  setConfirmDeleteChapterId(null);
+                                }}
+                                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#272D3B] text-[11px] text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54] cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Đổi tên</span>
+                              </button>
+                            )}
+                            {onDeleteChapter &&
+                              chapters.length > 1 &&
+                              (isConfirmDelete ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await onDeleteChapter(ch.id);
+                                    setConfirmDeleteChapterId(null);
+                                  }}
+                                  className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Xác nhận xóa</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteChapterId(ch.id)}
+                                  className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#272D3B] text-[11px] text-[#6F5F4B] dark:text-[#8E95A2] hover:text-red-500 hover:border-red-500/40 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Xóa</span>
+                                </button>
+                              ))}
+                          </div>
+                        )}
+
+                        {ch.summary_short && (
+                          <p className="mt-1.5 text-xs text-[#6F5F4B] dark:text-[#8E95A2] line-clamp-2 leading-relaxed">
+                            {ch.summary_short}
+                          </p>
+                        )}
+                      </>
                     )}
-                  </button>
+                  </div>
                 );
               })}
             {chapters.filter((c) => c.arc_code === selectedArc.arc_code).length === 0 && (

@@ -50,7 +50,7 @@ export function applyDeterministicPatches(
   matches: LintMatch[],
 ): PatchResult {
   const candidates = matches
-    .filter((m) => m.suggestions.length > 0)
+    .filter((m) => m.suggestions.length > 0 && !m.manualOnly)
     .sort((a, b) => b.start - a.start);
 
   let current = text;
@@ -151,6 +151,7 @@ export function applyHardFixesWithTracking(
 
   // 1. Collect Tier-1 00d matches with 00c suggestions
   for (const m of tier1Matches) {
+    if (m.manualOnly) continue;
     if (m.suggestions.length === 0) continue;
     if (m.start < 0 || m.end > text.length || m.start >= m.end) continue;
     const before = text.slice(m.start, m.end);

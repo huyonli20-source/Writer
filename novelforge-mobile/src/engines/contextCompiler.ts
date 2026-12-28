@@ -44,6 +44,7 @@ export interface CompileContextInput {
   mode?: PipelineRunMode;
   sceneNo?: number;
   prePatchedHardCount?: number;
+  targetClusterId?: string;
 }
 
 function estimateTokens(text: string): number {
@@ -270,11 +271,14 @@ function extractExclusiveLawBlocks(sec4Body: string): {
 export function splitArcStaticAndProgress(
   activeArc: ArcOutlineRecord | null,
   chapter?: Pick<ChapterRecord, 'chapter_num' | 'title' | 'status'> | null,
+  targetClusterId?: string,
 ): {
   staticMd: string;
   progressLines: string[];
   activeClusterSlice: string;
   arcReductionPct: number;
+  selectedClusterId?: string;
+  availableClusters: Array<{ id: string; label: string; status?: string }>;
 } {
   if (!activeArc) {
     return {
@@ -284,6 +288,7 @@ export function splitArcStaticAndProgress(
         : [],
       activeClusterSlice: '',
       arcReductionPct: 0,
+      availableClusters: [],
     };
   }
 
@@ -339,137 +344,214 @@ export function splitArcStaticAndProgress(
     );
   }
 
-  // Surgical Arc Slicing for large multi-cluster Sub-Arcs (> 4000 chars & >= 4 clusters)
-  // Keeps Layer 1 strictly immutable (Mục I + Mục II + Mục IV Map) while Layer 3 gets ONLY
-  // the current chapter's cluster, prev recap, next hook boundary, and tagged [W...] laws!
-  if (chapter && fullStaticMd.length > 4000) {
-    const classifyTopRoman = (heading: string, level: number): 1 | 2 | 3 | 4 | 0 => {
-      if (level > 2) return 0;
-      const lh = heading.toLowerCase();
-      if (/^(?:mục\s*)?(?:i\b(?![ivx])|1\b)|sổ phục bút|phục bút.*ma trận/i.test(lh)) return 1;
-      if (/^(?:mục\s*)?(?:ii\b(?!i)|2\b)|biến động nhân vật/i.test(lh)) return 2;
-      if (/^(?:mục\s*)?(?:iii\b|3\b)|đại cương chi tiết|bảng cụm nhịp|cụm diễn biến/i.test(lh)) return 3;
-      if (/^(?:mục\s*)?(?:iv\b|4\b)|tóm tắt bản đồ|kho luật độc quyền/i.test(lh)) return 4;
-      return 0;
-    };
+  const classifyTopRoman = (heading: string, level: number): 1 | 2 | 3 | 4 | 0 => {
+    if (level > 2) return 0;
+    const lh = heading.toLowerCase();
+    if (/^(?:mục\s*)?(?:i\b(?![ivx])|1\b)|sổ phục bút|phục bút.*ma trận/i.test(lh)) return 1;
+    if (/^(?:mục\s*)?(?:ii\b(?!i)|2\b)|biến động nhân vật/i.test(lh)) return 2;
+    if (/^(?:mục\s*)?(?:iii\b|3\b)|đại cương chi tiết|bảng cụm nhịp|cụm diễn biến/i.test(lh)) return 3;
+    if (/^(?:mục\s*)?(?:iv\b|4\b)|tóm tắt bản đồ|kho luật độc quyền/i.test(lh)) return 4;
+    return 0;
+  };
 
-    const rawSections = splitMarkdownByHeadings(activeArc.raw_md);
-    const staticSections = splitMarkdownByHeadings(fullStaticMd);
+  const cleanClusterLabel = (raw: string): string =>
+    raw
+      .replace(/\\([[\]()\-_+~&>#.:!])/g, '$1')
+      .replace(/[*`]/g, '')
+      .replace(VOLATILE_INLINE_STATUS_RX, '')
+      .replace(/\s+/g, ' ')
+      .trim();
 
-    // Collect raw Mục III cluster rows (including all level >= 3 sub-headings under Mục III)
-    const rawSec3Parts: string[] = [];
-    let rawRoman: 0 | 1 | 2 | 3 | 4 = 0;
-    for (const s of rawSections) {
-      const detected = classifyTopRoman(s.heading, s.level);
-      if (detected) rawRoman = detected;
-      if (rawRoman === 3) rawSec3Parts.push(s.fullText);
+  const extractClusterStatus = (raw: string): string | undefined => {
+    const m = raw.replace(/\\/g, '').match(/\[(?:ĐÃ XONG|ĐANG CHẠY|CHƯA VIẾT|DONE|IN PROGRESS|PENDING)[^\]\n]*\]/i);
+    return m ? m[0].trim() : undefined;
+  };
+
+  // ALWAYS slice exactly 1 beat cluster from Mục III (no length or count threshold!)
+  const rawSections = splitMarkdownByHeadings(activeArc.raw_md);
+  const staticSections = splitMarkdownByHeadings(fullStaticMd);
+
+  const rawSec3Parts: string[] = [];
+  let rawRoman: 0 | 1 | 2 | 3 | 4 = 0;
+  for (const s of rawSections) {
+    const detected = classifyTopRoman(s.heading, s.level);
+    if (detected) rawRoman = detected;
+    if (rawRoman === 3) rawSec3Parts.push(s.fullText);
+  }
+  const clusterRows = extractArcBeatTableRows(rawSec3Parts.join('\n\n'));
+
+  // Partition staticSections sequentially by Mục I/II vs Mục III vs Mục IV
+  const coreParts: string[] = [];
+  const sec4Parts: string[] = [];
+  let staticRoman: 0 | 1 | 2 | 3 | 4 = 0;
+  for (const sec of staticSections) {
+    const detected = classifyTopRoman(sec.heading, sec.level);
+    if (detected) staticRoman = detected;
+    const lh = sec.heading.toLowerCase();
+    if (staticRoman === 3) continue;
+    if (staticRoman === 4) {
+      if (!/mẫu hậu phương/i.test(lh)) {
+        sec4Parts.push(sec.body);
+      }
+      continue;
     }
-    const clusterRows = extractArcBeatTableRows(rawSec3Parts.join('\n\n'));
+    coreParts.push(sec.fullText.trim());
+  }
 
-    if (clusterRows.length >= 4) {
-      let targetIdx = clusterRows.findIndex((r) =>
+  const { mapOnlyLines, lawsByCode, allLawLines } = extractExclusiveLawBlocks(
+    sec4Parts.join('\n\n'),
+  );
+  const cleanMapText = mapOnlyLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (cleanMapText) {
+    coreParts.push(`## IV. TÓM TẮT BẢN ĐỒ CHẶNG\n${cleanMapText}`);
+  }
+  const slicedStaticCore = coreParts.filter(Boolean).join('\n\n').trim();
+
+  if (clusterRows.length >= 1) {
+    const availableClusters = clusterRows.map((r, idx) => {
+      const id = cleanClusterLabel(r.col0) || `Cụm ${idx + 1}`;
+      const status = extractClusterStatus(r.rawLine);
+      return { id, label: id, ...(status ? { status } : {}) };
+    });
+
+    const normalizedTarget = (targetClusterId ?? '').trim().toLowerCase();
+    let targetIdx = normalizedTarget
+      ? availableClusters.findIndex((c) => c.id.toLowerCase() === normalizedTarget)
+      : -1;
+    if (targetIdx < 0 && chapter) {
+      targetIdx = clusterRows.findIndex((r) =>
         clusterMatchesChapterNum(r.col0, chapter.chapter_num),
       );
-      if (targetIdx < 0) {
-        targetIdx = clusterRows.findIndex((r) =>
-          clusterMatchesChapterNum(r.rawLine, chapter.chapter_num),
-        );
-      }
-      if (targetIdx < 0) {
-        targetIdx = clusterRows.findIndex((r) => !/\[ĐÃ XONG/i.test(r.rawLine));
-      }
-      if (targetIdx < 0) {
-        targetIdx = clusterRows.length - 1;
-      }
-
-      const activeRow = clusterRows[targetIdx];
-      const prevRow = targetIdx > 0 ? clusterRows[targetIdx - 1] : null;
-      const nextRow = targetIdx + 1 < clusterRows.length ? clusterRows[targetIdx + 1] : null;
-
-      // Partition staticSections sequentially by Mục I/II (immutable core) vs Mục III (sliced) vs Mục IV (map vs [W...])
-      const coreParts: string[] = [];
-      const sec4Parts: string[] = [];
-      let staticRoman: 0 | 1 | 2 | 3 | 4 = 0;
-      for (const sec of staticSections) {
-        const detected = classifyTopRoman(sec.heading, sec.level);
-        if (detected) staticRoman = detected;
-        const lh = sec.heading.toLowerCase();
-        if (staticRoman === 3) continue;
-        if (staticRoman === 4) {
-          if (!/mẫu hậu phương/i.test(lh)) {
-            sec4Parts.push(sec.body);
-          }
-          continue;
-        }
-        coreParts.push(sec.fullText.trim());
-      }
-
-      const { mapOnlyLines, lawsByCode, allLawLines } = extractExclusiveLawBlocks(
-        sec4Parts.join('\n\n'),
-      );
-      const cleanMapText = mapOnlyLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-      if (cleanMapText) {
-        coreParts.push(`## IV. TÓM TẮT BẢN ĐỒ CHẶNG\n${cleanMapText}`);
-      }
-      const slicedStaticCore = coreParts.filter(Boolean).join('\n\n').trim();
-
-      // Match ONLY [W...] laws tagged inside the active cluster row (fallback to all if untagged)
-      const taggedLawCodes = Array.from(
-        new Set(
-          Array.from(
-            activeRow.rawLine
-              .replace(/\\([[\]])/g, '$1')
-              .matchAll(/\[(W\d+|LAW_[A-Z0-9_]+)\]/gi),
-          ).map((m) => m[1].toUpperCase()),
-        ),
-      );
-      const matchedLaws =
-        taggedLawCodes.length > 0
-          ? taggedLawCodes.map((code) => lawsByCode.get(code)).filter((x): x is string => Boolean(x))
-          : allLawLines;
-
-      const sliceLines: string[] = [
-        `--- 03_ACTIVE_SLICE (CẮT LÁT CHỐNG NHIỄU · Ch.${chapter.chapter_num} · Cụm ${targetIdx + 1}/${clusterRows.length} · ${matchedLaws.length}/${allLawLines.length} luật [W...]) ---`,
-      ];
-      if (prevRow) {
-        sliceLines.push(
-          `[CỤM LIỀN TRƯỚC — CHỈ ĐỂ NỐI MẠCH, KHÔNG VIẾT LẠI]: ${prevRow.col0} | ${prevRow.col2.slice(0, 240)}`,
-        );
-      }
-      sliceLines.push(
-        `[CỤM HIỆN TẠI — TRỌNG TÂM CHƯƠNG ${chapter.chapter_num}]:`,
-        `| Cụm & Tông | Chuỗi A->B->C | Kết quả & Hook | Neo & Cấm lộ |`,
-        `| --- | --- | --- | --- |`,
-        activeRow.rawLine,
-      );
-      if (nextRow) {
-        sliceLines.push(
-          `[CỤM KẾ TIẾP — CHỈ ĐỂ CÂN HOOK CUỐI CHƯƠNG, CẤM LỘ SỚM]: ${nextRow.col0} | ${nextRow.col2.slice(0, 180)}`,
-        );
-      }
-      if (matchedLaws.length > 0) {
-        sliceLines.push(
-          `\n[KHO LUẬT ĐỘC QUYỀN CHẶNG ĐƯỢC KÍCH HOẠT (${taggedLawCodes.join(', ') || 'ALL'}) — TRÍCH NGUYÊN VĂN VÀO chapter_laws]:`,
-          ...matchedLaws,
-        );
-      }
-
-      const activeClusterSlice = sliceLines.join('\n').trim();
-      const combinedLen = slicedStaticCore.length + activeClusterSlice.length;
-      const arcReductionPct = Math.max(
-        0,
-        Math.round((1 - combinedLen / Math.max(1, fullStaticMd.length)) * 100),
-      );
-
-      if (slicedStaticCore.length > 0) {
-        return {
-          staticMd: slicedStaticCore,
-          progressLines: trimmedProgress,
-          activeClusterSlice,
-          arcReductionPct,
-        };
-      }
     }
+    if (targetIdx < 0 && chapter) {
+      targetIdx = clusterRows.findIndex((r) =>
+        clusterMatchesChapterNum(r.rawLine, chapter.chapter_num),
+      );
+    }
+    if (targetIdx < 0) {
+      targetIdx = clusterRows.findIndex((r) => !/\[ĐÃ XONG/i.test(r.rawLine));
+    }
+    if (targetIdx < 0) {
+      targetIdx = clusterRows.length - 1;
+    }
+
+    const activeRow = clusterRows[targetIdx];
+    const selectedClusterId = availableClusters[targetIdx]?.id;
+    const prevRow = targetIdx > 0 ? clusterRows[targetIdx - 1] : null;
+    const nextRow = targetIdx + 1 < clusterRows.length ? clusterRows[targetIdx + 1] : null;
+
+    // Match ONLY [W...] laws tagged inside the active cluster row (fallback to all if untagged)
+    const taggedLawCodes = Array.from(
+      new Set(
+        Array.from(
+          activeRow.rawLine
+            .replace(/\\([[\]])/g, '$1')
+            .matchAll(/\[(W\d+|LAW_[A-Z0-9_]+)\]/gi),
+        ).map((m) => m[1].toUpperCase()),
+      ),
+    );
+    const matchedLaws =
+      taggedLawCodes.length > 0
+        ? taggedLawCodes.map((code) => lawsByCode.get(code)).filter((x): x is string => Boolean(x))
+        : allLawLines;
+
+    const chLabel = chapter ? `Ch.${chapter.chapter_num}` : 'Ch.?';
+    const sliceLines: string[] = [
+      `--- 03_ACTIVE_SLICE (CẮT LÁT CHỐNG NHIỄU · ${chLabel} · Cụm ${targetIdx + 1}/${clusterRows.length} · ${matchedLaws.length}/${allLawLines.length} luật [W...]) ---`,
+    ];
+    if (prevRow) {
+      sliceLines.push(
+        `[CỤM LIỀN TRƯỚC — CHỈ ĐỂ NỐI MẠCH, KHÔNG VIẾT LẠI]: ${prevRow.col0} | ${prevRow.col2.slice(0, 240)}`,
+      );
+    }
+    sliceLines.push(
+      `[CỤM HIỆN TẠI — TRỌNG TÂM ${chLabel}]:`,
+      `| Cụm & Tông | Chuỗi A->B->C | Kết quả & Hook | Neo & Cấm lộ |`,
+      `| --- | --- | --- | --- |`,
+      activeRow.rawLine,
+    );
+    if (nextRow) {
+      sliceLines.push(
+        `[CỤM KẾ TIẾP — CHỈ ĐỂ CÂN HOOK CUỐI CHƯƠNG, CẤM LỘ SỚM]: ${nextRow.col0} | ${nextRow.col2.slice(0, 180)}`,
+      );
+    }
+    if (matchedLaws.length > 0) {
+      sliceLines.push(
+        `\n[KHO LUẬT ĐỘC QUYỀN CHẶNG ĐƯỢC KÍCH HOẠT (${taggedLawCodes.join(', ') || 'ALL'}) — TRÍCH NGUYÊN VĂN VÀO chapter_laws]:`,
+        ...matchedLaws,
+      );
+    }
+
+    const activeClusterSlice = sliceLines.join('\n').trim();
+    const combinedLen = (slicedStaticCore || fullStaticMd).length + activeClusterSlice.length;
+    const arcReductionPct = Math.max(
+      0,
+      Math.round((1 - combinedLen / Math.max(1, fullStaticMd.length)) * 100),
+    );
+
+    return {
+      staticMd: slicedStaticCore || fullStaticMd,
+      progressLines: trimmedProgress,
+      activeClusterSlice,
+      arcReductionPct,
+      selectedClusterId,
+      availableClusters,
+    };
+  }
+
+  // Fallback for non-table 03. files: grab first unfinished item from sec3_beat_clusters + [W...] laws
+  const sec3Items = (activeArc.parsed_sections?.sec3_beat_clusters ?? []).filter((x) => x.trim().length > 0);
+  if (sec3Items.length > 0) {
+    const availableClusters = sec3Items.map((item, idx) => {
+      const cleaned = cleanClusterLabel(item);
+      const id = `Cụm ${idx + 1}`;
+      const status = extractClusterStatus(item);
+      return { id, label: `${id}: ${cleaned.slice(0, 48)}`, ...(status ? { status } : {}) };
+    });
+    const normalizedTarget = (targetClusterId ?? '').trim().toLowerCase();
+    let targetIdx = normalizedTarget
+      ? availableClusters.findIndex((c) => c.id.toLowerCase() === normalizedTarget)
+      : -1;
+    if (targetIdx < 0 && chapter) {
+      targetIdx = sec3Items.findIndex((item) => clusterMatchesChapterNum(item, chapter.chapter_num));
+    }
+    if (targetIdx < 0) {
+      targetIdx = sec3Items.findIndex((item) => !/\[ĐÃ XONG/i.test(item));
+    }
+    if (targetIdx < 0) targetIdx = sec3Items.length - 1;
+
+    const chosenItem = sec3Items[targetIdx];
+    const taggedLawCodes = Array.from(
+      new Set(
+        Array.from(
+          chosenItem.replace(/\\([[\]])/g, '$1').matchAll(/\[(W\d+|LAW_[A-Z0-9_]+)\]/gi),
+        ).map((m) => m[1].toUpperCase()),
+      ),
+    );
+    const matchedLaws =
+      taggedLawCodes.length > 0
+        ? taggedLawCodes.map((code) => lawsByCode.get(code)).filter((x): x is string => Boolean(x))
+        : allLawLines;
+    const chLabel = chapter ? `Ch.${chapter.chapter_num}` : 'Ch.?';
+    const sliceLines: string[] = [
+      `--- 03_ACTIVE_SLICE (FALLBACK · ${chLabel} · Cụm ${targetIdx + 1}/${sec3Items.length}) ---`,
+      `[CỤM HIỆN TẠI — TRỌNG TÂM ${chLabel}]:`,
+      chosenItem,
+    ];
+    if (matchedLaws.length > 0) {
+      sliceLines.push(
+        `\n[KHO LUẬT ĐỘC QUYỀN CHẶNG ĐƯỢC KÍCH HOẠT (${taggedLawCodes.join(', ') || 'ALL'})]:`,
+        ...matchedLaws,
+      );
+    }
+    return {
+      staticMd: slicedStaticCore || fullStaticMd,
+      progressLines: trimmedProgress,
+      activeClusterSlice: sliceLines.join('\n').trim(),
+      arcReductionPct: 0,
+      selectedClusterId: availableClusters[targetIdx]?.id,
+      availableClusters,
+    };
   }
 
   return {
@@ -477,6 +559,7 @@ export function splitArcStaticAndProgress(
     progressLines: trimmedProgress,
     activeClusterSlice: '',
     arcReductionPct: 0,
+    availableClusters: [],
   };
 }
 
@@ -786,6 +869,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     mode = 'scene_by_scene',
     sceneNo = 1,
     prePatchedHardCount = 0,
+    targetClusterId,
   } = input;
 
   const groupInfo = getCacheGroupInfo(stepKey);
@@ -895,6 +979,8 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   let sharedContextPrefix = '';
   let layer2RoleOrTone = '';
   let layer3SurgicalDynamicPayload = '';
+  let activeClusterId: string | undefined;
+  let availableClusters: Array<{ id: string; label: string; status?: string }> = [];
 
   // =========================================================================
   // UNIVERSAL FROZEN LAYER 1: STRICTLY 00a. ONLY (byte-identical across ALL
@@ -930,7 +1016,10 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   // GROUP A: Planning & Merged Audit (Step 1, Step 2, Step 4)
   // =========================================================================
   if (groupInfo.group === 'A') {
-    const { progressLines, activeClusterSlice } = splitArcStaticAndProgress(activeArc, chapter);
+    const arcSplit = splitArcStaticAndProgress(activeArc, chapter, targetClusterId);
+    const { progressLines, activeClusterSlice } = arcSplit;
+    activeClusterId = arcSplit.selectedClusterId;
+    availableClusters = arcSplit.availableClusters;
     layer1FrozenCachePrefix = frozen00aPrefix;
 
     if (stepKey === 'step1_outline' || stepKey === 'step2_outline_audit') {
@@ -1513,6 +1602,8 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     estimatedPrefixTokens,
     geminiExplicitCacheEligible: estimatedLayer1Tokens >= 2048,
     deepseekCacheBlocks: Math.floor(estimatedLayer1Tokens / 64),
+    activeClusterId,
+    availableClusters,
     fullPromptText,
   };
 }

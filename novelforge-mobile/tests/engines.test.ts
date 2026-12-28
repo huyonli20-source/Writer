@@ -50,7 +50,7 @@ import {
   onRequestPost as driveSyncPost,
 } from '../functions/api/drive-sync';
 import { MOCK_STUDIO_FIXTURE } from './mockFixture';
-import type { RuleDocRecord } from '../src/types/database';
+import type { ArcOutlineRecord, RuleDocRecord } from '../src/types/database';
 import type { LintMatch } from '../src/types/linter';
 import {
   commitAtomicLockinDelta,
@@ -3249,4 +3249,108 @@ describe('Pipeline Bug #1/#2 fixes & Shared Cache Prefix (DeepSeek Hit Boost)', 
     assert.ok(d2.layer3SurgicalDynamicPayload.includes('850–1.050 TỪ/CẢNH'));
     assert.ok(d3.layer3SurgicalDynamicPayload.includes('600–750 TỪ/CẢNH'));
   });
+
+  it('parse00dMarkdownToRules supports unbold bullets, delete-only empty replacement, conditional manualOnly, and auto-patch skips manualOnly', () => {
+    const md = `## 2. Từ cấm kiếm hiệp
+* Từ kiếm hiệp: cao thủ (→ cường giả), biết điều (cắt bỏ), một canh giờ (khi chỉ nghỉ ngắn → một lát)
+`;
+    const rules = parse00dMarkdownToRules(md);
+    const caoThu = rules.find((r) => r.pattern.includes('cao thủ'));
+    assert.ok(caoThu, 'Should parse unbold bullet term "cao thủ"');
+    assert.deepEqual(caoThu.replacements, ['cường giả']);
+    assert.equal(caoThu.manualOnly, undefined);
+
+    const bietDieu = rules.find((r) => r.pattern.includes('biết điều'));
+    assert.ok(bietDieu, 'Should parse delete-only term "biết điều"');
+    assert.deepEqual(bietDieu.replacements, ['']);
+
+    const canhGio = rules.find((r) => r.pattern.includes('một canh giờ'));
+    assert.ok(canhGio, 'Should parse conditional term "một canh giờ"');
+    assert.deepEqual(canhGio.replacements, ['một lát']);
+    assert.equal(canhGio.manualOnly, true);
+    assert.equal(canhGio.severity, 'warning');
+
+    // Auto-patch must skip manualOnly matches while applying non-manualOnly matches
+    const doc00d: RuleDocRecord = {
+      id: 'd00d_test_manual',
+      project_id: 'p1',
+      doc_key: '00d',
+      title: '00d Test',
+      content_md: md,
+      structured_json: rules,
+      updated_at: new Date().toISOString(),
+    };
+    const sample = 'Tên cao thủ đó nghỉ một canh giờ rồi rời đi.';
+    const report = runTier1Lint(sample, [doc00d]);
+    const hitCaoThu = report.matches.find((m) => m.matchedText.toLowerCase() === 'cao thủ');
+    const hitCanhGio = report.matches.find((m) => m.matchedText.toLowerCase() === 'một canh giờ');
+    assert.ok(hitCaoThu);
+    assert.ok(hitCanhGio);
+    assert.equal(hitCanhGio.manualOnly, true);
+
+    const hard = applyHardFixesWithTracking(sample, report.matches);
+    assert.ok(hard.patchedText.includes('cường giả'), 'Hard patch should replace non-manualOnly term');
+    assert.ok(hard.patchedText.includes('một canh giờ'), 'Hard patch must skip manualOnly term');
+
+    const det = applyDeterministicPatches(sample, report.matches);
+    assert.ok(det.patchedText.includes('cường giả'));
+    assert.ok(det.patchedText.includes('một canh giờ'));
+  });
+
+  it('splitArcStaticAndProgress always slices exactly 1 cluster even for short 03. docs (<4000 chars, 2 clusters) and respects targetClusterId', () => {
+    const shortArc: ArcOutlineRecord = {
+      id: 'arc_short_test',
+      project_id: 'p1',
+      era: 'Kỷ Nguyên I',
+      arc_code: '03.',
+      title: 'Chặng ngắn test',
+      map_mode: 'SAME_MAP',
+      status: 'active',
+      raw_md: `## I. Sổ Phục Bút
+- F-001: Bí mật ngắn
+
+## II. Biến động nhân vật
+- CHAR_RYAN: Đang học việc
+
+## III. Bảng Cụm Nhịp Chi Tiết
+| Cụm nhịp | Chuỗi diễn biến | Kết quả & Hook | Neo & Cấm lộ |
+| --- | --- | --- | --- |
+| Cụm 1 (Ch.1-2) | Mở màn [W1] | [ĐÃ XONG] Hook 1 | Cấm lộ A |
+| Cụm 2 (Ch.3-4) | Cao trào [W2] | Hook 2 | Cấm lộ B |
+
+## IV. Kho Luật Độc Quyền
+- [W1] Luật một: Nội dung W1
+- [W2] Luật hai: Nội dung W2
+`,
+      parsed_sections: {
+        sec1_foreshadowing: '',
+        sec2_char_delta: '',
+        sec3_beat_clusters: [],
+        sec4_map_and_laws: [],
+      },
+      updated_at: new Date().toISOString(),
+    };
+
+    assert.ok(shortArc.raw_md.length < 4000);
+    const autoSlice = splitArcStaticAndProgress(shortArc, {
+      chapter_num: 3,
+      title: 'Cao trào',
+      status: 'outlining',
+    });
+    assert.equal(autoSlice.availableClusters.length, 2);
+    assert.equal(autoSlice.selectedClusterId, 'Cụm 2 (Ch.3-4)');
+    assert.ok(autoSlice.activeClusterSlice.includes('Cụm 2 (Ch.3-4)'));
+    assert.ok(autoSlice.activeClusterSlice.includes('Luật hai'));
+    assert.ok(!autoSlice.activeClusterSlice.includes('Luật một'));
+
+    const manualSlice = splitArcStaticAndProgress(
+      shortArc,
+      { chapter_num: 3, title: 'Cao trào', status: 'outlining' },
+      'Cụm 1 (Ch.1-2)',
+    );
+    assert.equal(manualSlice.selectedClusterId, 'Cụm 1 (Ch.1-2)');
+    assert.ok(manualSlice.activeClusterSlice.includes('Luật một'));
+    assert.ok(!manualSlice.activeClusterSlice.includes('Luật hai'));
+  });
 });
+

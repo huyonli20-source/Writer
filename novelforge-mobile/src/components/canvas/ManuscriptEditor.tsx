@@ -47,6 +47,7 @@ interface ManuscriptEditorProps {
   onOpenAgentSheet: () => void;
   onOpenReviewSheet: () => void;
   onOpenCodexRpg: () => void;
+  onRenameChapter?: (chapterId: string, newTitle: string) => void | Promise<void>;
 }
 
 const TONE_LABELS: Record<string, string> = {
@@ -94,6 +95,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   onOpenAgentSheet,
   onOpenReviewSheet,
   onOpenCodexRpg,
+  onRenameChapter,
 }) => {
   const [canvasMode, setCanvasMode] = useState<'lint' | 'write'>('lint');
   const [isTextareaFocused, setIsTextareaFocused] = useState(false);
@@ -104,6 +106,8 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
   const [localDraft, setLocalDraft] = useState<string>(chapter.human_final_draft || '');
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
   const lastScrollY = useRef(0);
   const lastHiddenRef = useRef<boolean | null>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -173,6 +177,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     setLocalDraft(incoming);
     setUndoStack([]);
     setRedoStack([]);
+    setIsEditingTitle(false);
     lastUndoAtRef.current = 0;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -435,11 +440,67 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
               <span>{CHAPTER_STATUS_LABELS[chapter.status] ?? chapter.status}</span>
             </div>
 
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight leading-snug text-[#231B12] dark:text-[#F7F4EC]">
-              {chapter.title.trim().toLowerCase() === `chương ${chapter.chapter_num}`
-                ? chapter.title.trim()
-                : `Chương ${chapter.chapter_num}: ${chapter.title}`}
-            </h1>
+            {(() => {
+              const cleanTitle = (chapter.title || '')
+                .trim()
+                .replace(/^chương\s*\d+\s*[:.\-—]?\s*/i, '')
+                .trim();
+              const commitTitle = () => {
+                setIsEditingTitle(false);
+                if (onRenameChapter) {
+                  void onRenameChapter(chapter.id, titleDraft);
+                }
+              };
+              if (isEditingTitle && onRenameChapter) {
+                return (
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#8E5E1E] dark:text-[#D4A359] shrink-0">
+                      Chương {chapter.chapter_num}:
+                    </span>
+                    <input
+                      autoFocus
+                      type="text"
+                      value={titleDraft}
+                      onChange={(e) => setTitleDraft(e.target.value)}
+                      onBlur={commitTitle}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitTitle();
+                        } else if (e.key === 'Escape') {
+                          setIsEditingTitle(false);
+                        }
+                      }}
+                      placeholder="Nhập tên chương..."
+                      aria-label="Đổi tên chương"
+                      className="flex-1 min-w-0 font-display text-2xl sm:text-3xl font-semibold tracking-tight leading-snug bg-transparent border-b-2 border-[#C89B54] text-[#231B12] dark:text-[#F7F4EC] focus:outline-none py-0.5"
+                    />
+                  </div>
+                );
+              }
+              return (
+                <h1
+                  onClick={() => {
+                    if (!onRenameChapter) return;
+                    setTitleDraft(cleanTitle);
+                    setIsEditingTitle(true);
+                  }}
+                  title={onRenameChapter ? 'Chạm để đổi tên chương' : undefined}
+                  className={`group flex items-baseline gap-2 font-display text-2xl sm:text-3xl font-semibold tracking-tight leading-snug text-[#231B12] dark:text-[#F7F4EC] ${
+                    onRenameChapter ? 'cursor-pointer' : ''
+                  }`}
+                >
+                  <span>
+                    {cleanTitle
+                      ? `Chương ${chapter.chapter_num}: ${cleanTitle}`
+                      : `Chương ${chapter.chapter_num}`}
+                  </span>
+                  {onRenameChapter && (
+                    <Edit3 className="w-4 h-4 shrink-0 text-[#96836B] dark:text-[#6B7280] group-hover:text-[#C89B54] transition-colors" />
+                  )}
+                </h1>
+              );
+            })()}
 
             {/* Segmented Mode Control + Quick Utility Actions */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-0.5">

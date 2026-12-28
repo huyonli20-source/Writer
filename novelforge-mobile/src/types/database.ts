@@ -111,6 +111,7 @@ export interface StructuredRuleItem {
   replacements?: string[];
   tone_scope?: ToneKey[];
   kind?: 'standard' | 'frequency_cliche' | 'positive_vocab';
+  manualOnly?: boolean;
   note: string;
 }
 

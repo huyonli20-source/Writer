@@ -260,7 +260,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   return (
     <div className="space-y-4">
       {/* Sticky 4 Sub-Tabs */}
-      <div className="sticky top-0 z-10 -mx-4 sm:-mx-5 px-4 sm:px-5 pt-0.5 pb-2 sepia:bg-[#F7F0DE]/95 dark:bg-[#13161E]/95 oled:bg-[#090A0D]/95 backdrop-blur-md">
+      <div className="sticky -top-4 sm:-top-5 z-20 -mx-4 sm:-mx-5 -mt-4 sm:-mt-5 px-4 sm:px-5 pt-3 pb-2.5 border-b sepia:border-[#DFD2B6]/60 dark:border-[#222733]/70 sepia:bg-[#F7F0DE]/95 dark:bg-[#13161E]/95 oled:bg-[#090A0D]/95 backdrop-blur-md">
         <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#141720] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
           {(
             [
