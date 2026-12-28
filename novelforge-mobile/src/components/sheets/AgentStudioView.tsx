@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowUp,
   Check,
   CheckCircle2,
@@ -8,14 +9,18 @@ import {
   ChevronRight,
   ClipboardCopy,
   ClipboardPaste,
+  Download,
   Eye,
+  EyeOff,
   Flag,
   Layers,
   Loader2,
   Lock,
   Plus,
   RotateCcw,
+  Search,
   Settings,
+  ShieldCheck,
   Sparkles,
   Square,
   StepForward,
@@ -93,6 +98,45 @@ const SOFT_STATUS_LABELS: Record<InteractiveSoftFixCard['status'], string> = {
   rejected: 'Đã bỏ qua',
 };
 
+type PromptLayerKey = 'layer1' | 'shared' | 'layer2' | 'layer3';
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const countOccurrencesCI = (text: string, query: string): number => {
+  const q = query.trim().toLowerCase();
+  if (!q || !text) return 0;
+  const lower = text.toLowerCase();
+  let count = 0;
+  let pos = 0;
+  while (pos <= lower.length - q.length) {
+    const idx = lower.indexOf(q, pos);
+    if (idx === -1) break;
+    count += 1;
+    pos = idx + q.length;
+  }
+  return count;
+};
+
+const renderHighlightedText = (text: string, query: string): React.ReactNode => {
+  const q = query.trim();
+  if (!q) return text;
+  const regex = new RegExp(`(${escapeRegExp(q)})`, 'gi');
+  const parts = text.split(regex);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark
+        key={idx}
+        className="bg-amber-300/70 dark:bg-amber-400/35 sepia:bg-amber-300/80 text-inherit rounded-[2px] px-0.5"
+      >
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+};
+
 export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   project,
   chapter,
@@ -138,6 +182,15 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pasteDraft, setPasteDraft] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [showStrippedSecrets, setShowStrippedSecrets] = useState(false);
+  const [promptSearchQuery, setPromptSearchQuery] = useState('');
+  const [promptOnlyMatchingLines, setPromptOnlyMatchingLines] = useState(true);
+  const [expandedPromptLayers, setExpandedPromptLayers] = useState<Record<PromptLayerKey, boolean>>({
+    layer1: false,
+    shared: false,
+    layer2: false,
+    layer3: true,
+  });
   const [committingDelta, setCommittingDelta] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [expandedThinking, setExpandedThinking] = useState<Partial<Record<PipelineStepKey, boolean>>>({});
@@ -311,6 +364,20 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
     }
   };
 
+  const handleDownloadPrompt = () => {
+    const blob = new Blob([compiledPreview.fullPromptText], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `lenh-ai-ch${chapter.chapter_num}-${selectedStep}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const handleApplyExternalPaste = async () => {
     if (!pasteDraft.trim()) return;
     await onPasteExternalOutput(selectedStep, pasteDraft);
@@ -342,6 +409,143 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
   const selectedMeta = PIPELINE_STEPS_META.find((m) => m.key === selectedStep);
   const fow = compiledPreview.fogOfWarReport;
+
+  const totalEstimatedTokens =
+    compiledPreview.estimatedLayer1Tokens +
+    compiledPreview.estimatedLayer2Tokens +
+    compiledPreview.estimatedLayer3Tokens;
+
+  const preflightWarnings = useMemo(() => {
+    const warnings: Array<{ severity: 'red' | 'amber'; text: string }> = [];
+    if (!compiledPreview.layer1FrozenCachePrefix.trim()) {
+      warnings.push({
+        severity: 'red',
+        text: 'Thiếu luật lõi 00a. (Tầng 1 đang trống).',
+      });
+    }
+    if (selectedStep !== 'step6_patch' && !compiledPreview.layer2RoleOrTone.trim()) {
+      warnings.push({
+        severity: 'amber',
+        text: 'Thiếu Skill hoặc Tông giọng cho bước này (Tầng 2 đang trống).',
+      });
+    }
+    if (!settings.fogOfWarEnabled) {
+      warnings.push({
+        severity: 'red',
+        text: 'Đang tắt Lọc góc nhìn — có nguy cơ lộ bí mật POV.',
+      });
+    }
+    if (selectedStep === 'step3_draft' && !fow.povCode?.trim()) {
+      warnings.push({
+        severity: 'amber',
+        text: 'Chưa thiết lập POV cho chương/cảnh.',
+      });
+    }
+    if (totalEstimatedTokens > 25000) {
+      warnings.push({
+        severity: 'amber',
+        text: `Lệnh khá dài (~${totalEstimatedTokens.toLocaleString('vi-VN')} tok), nên kiểm tra lại tài liệu nạp.`,
+      });
+    }
+    return warnings;
+  }, [
+    compiledPreview.layer1FrozenCachePrefix,
+    compiledPreview.layer2RoleOrTone,
+    fow.povCode,
+    selectedStep,
+    settings.fogOfWarEnabled,
+    totalEstimatedTokens,
+  ]);
+
+  const promptLayers = useMemo(() => {
+    const items: Array<{
+      key: PromptLayerKey;
+      label: string;
+      shortLabel: string;
+      tokens?: number;
+      content: string;
+    }> = [
+      {
+        key: 'layer1',
+        label: 'Tầng 1 · Luật lõi cố định (00a.)',
+        shortLabel: 'Tầng 1',
+        tokens: compiledPreview.estimatedLayer1Tokens,
+        content: compiledPreview.layer1FrozenCachePrefix,
+      },
+    ];
+    if (compiledPreview.sharedContextPrefix.trim().length > 0) {
+      items.push({
+        key: 'shared',
+        label: 'Phần dùng chung (Cache)',
+        shortLabel: 'Dùng chung',
+        content: compiledPreview.sharedContextPrefix,
+      });
+    }
+    items.push(
+      {
+        key: 'layer2',
+        label: 'Tầng 2 · Kỹ năng & Tông giọng',
+        shortLabel: 'Tầng 2',
+        tokens: compiledPreview.estimatedLayer2Tokens,
+        content: compiledPreview.layer2RoleOrTone,
+      },
+      {
+        key: 'layer3',
+        label: 'Tầng 3 · Dữ liệu riêng chương/cảnh',
+        shortLabel: 'Tầng 3',
+        tokens: compiledPreview.estimatedLayer3Tokens,
+        content: compiledPreview.layer3SurgicalDynamicPayload,
+      },
+    );
+    return items;
+  }, [
+    compiledPreview.estimatedLayer1Tokens,
+    compiledPreview.estimatedLayer2Tokens,
+    compiledPreview.estimatedLayer3Tokens,
+    compiledPreview.layer1FrozenCachePrefix,
+    compiledPreview.layer2RoleOrTone,
+    compiledPreview.layer3SurgicalDynamicPayload,
+    compiledPreview.sharedContextPrefix,
+  ]);
+
+  const promptSearchStats = useMemo(() => {
+    const q = promptSearchQuery.trim();
+    const byLayer: Record<PromptLayerKey, number> = {
+      layer1: 0,
+      shared: 0,
+      layer2: 0,
+      layer3: 0,
+    };
+    if (!q) {
+      return { query: '', total: 0, byLayer, summaryParts: [] as string[] };
+    }
+    let total = 0;
+    const summaryParts: string[] = [];
+    for (const layer of promptLayers) {
+      const count = countOccurrencesCI(layer.content, q);
+      byLayer[layer.key] = count;
+      if (count > 0) {
+        total += count;
+        summaryParts.push(`${layer.shortLabel} (${count})`);
+      }
+    }
+    return { query: q, total, byLayer, summaryParts };
+  }, [promptLayers, promptSearchQuery]);
+
+  const allPromptLayersExpanded = useMemo(
+    () => promptLayers.every((layer) => expandedPromptLayers[layer.key]),
+    [promptLayers, expandedPromptLayers],
+  );
+
+  const toggleAllPromptLayers = () => {
+    const nextOpen = !allPromptLayersExpanded;
+    setExpandedPromptLayers({
+      layer1: nextOpen,
+      shared: nextOpen,
+      layer2: nextOpen,
+      layer3: nextOpen,
+    });
+  };
   const hardPatches = activeRun?.checkpoint_data.applied_hard_patches ?? [];
   const softCards = activeRun?.checkpoint_data.soft_fix_cards ?? [];
   const pendingSoftCount = softCards.filter((c) => c.status === 'pending').length;
@@ -1410,6 +1614,17 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        handleDownloadPrompt();
+                        setShowPlusMenu(false);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-[#C89B54]" />
+                      <span>Tải lệnh (.txt)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         setShowPasteBox(true);
                         setShowPlusMenu(false);
                       }}
@@ -1488,42 +1703,337 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-2xl max-h-[85dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
+            className="w-full sm:max-w-2xl max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
           >
-            <div className="px-4 py-3 border-b sepia:border-[#DFD2B6] dark:border-[#222733] flex items-center justify-between gap-2 shrink-0">
-              <div className="min-w-0">
-                <h4 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F7F4EC] truncate">
-                  Nội dung lệnh AI · {selectedMeta?.title ?? selectedStep}
+            {/* Header gọn cho màn hình 375px */}
+            <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b sepia:border-[#DFD2B6] dark:border-[#222733] oled:border-[#1B1F2A] flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0 flex-1">
+                <h4 className="font-display text-xs sm:text-sm font-semibold text-[#231B12] dark:text-[#F7F4EC] truncate">
+                  Xem lệnh AI · {selectedMeta?.shortLabel ?? selectedStep}
                 </h4>
-                <div className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#8E95A2]">
+                <div className="text-[10.5px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#8E95A2] truncate">
                   T1 ~{compiledPreview.estimatedLayer1Tokens} · T2 ~
                   {compiledPreview.estimatedLayer2Tokens} · T3 ~
                   {compiledPreview.estimatedLayer3Tokens} (#{compiledPreview.prefixHash})
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleDownloadPrompt}
+                  className="inline-flex items-center gap-1 min-h-[34px] px-2 sm:px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#2A3140] dark:bg-[#191E29] oled:border-[#242936] oled:bg-[#11131A] text-[#2A2117] dark:text-[#EAE6DD] text-[11px] font-medium whitespace-nowrap nf-tap cursor-pointer"
+                  aria-label="Tải lệnh dưới dạng file .txt"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#C89B54] shrink-0" />
+                  <span>Tải .txt</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleCopyPrompt()}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold nf-tap cursor-pointer"
+                  className="inline-flex items-center gap-1 min-h-[34px] px-2 sm:px-2.5 rounded-xl bg-[#C89B54] text-[#0E1014] text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
                 >
-                  {copiedPrompt ? <Check className="w-4 h-4" /> : <ClipboardCopy className="w-4 h-4" />}
+                  {copiedPrompt ? <Check className="w-3.5 h-3.5 shrink-0" /> : <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />}
                   <span>{copiedPrompt ? 'Đã chép' : 'Chép'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowPromptModal(false)}
-                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#9DA3AE] cursor-pointer"
+                  className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                   aria-label="Đóng"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto p-4">
-              <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-[#2A2117] dark:text-[#E5E0D5]">
-                {compiledPreview.fullPromptText}
-              </pre>
+
+            {/* Body cuộn mượt */}
+            <div className="flex-1 overflow-y-auto px-3 sm:px-4 py-3 space-y-3">
+              {/* 1. Bảng Tóm Tắt & Cảnh Báo Nhanh (Pre-flight Checklist) */}
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/70 dark:border-[#232938] dark:bg-[#0D1017] oled:border-[#1E222D] oled:bg-[#050608] p-3 space-y-2.5 text-xs">
+                {/* Cảnh báo tự động / Trạng thái xanh */}
+                {preflightWarnings.length === 0 ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-[11.5px] font-medium text-emerald-700 dark:text-emerald-300">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>Lệnh đầy đủ, chưa phát hiện thiếu sót</span>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {preflightWarnings.map((w, idx) => (
+                      <div
+                        key={idx}
+                        className={`flex items-start gap-2 rounded-xl border px-2.5 py-2 text-[11.5px] leading-snug ${
+                          w.severity === 'red'
+                            ? 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
+                            : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 sepia:text-amber-900'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>{w.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Thẻ thông tin ngắn gọn */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8] dark:border-[#1F2533] dark:bg-[#121620] oled:border-[#1C202B] oled:bg-[#0B0C10] px-2.5 py-2 min-w-0">
+                    <div className="text-[10px] text-[#6F5F4B] dark:text-[#8E95A2]">Cụm nhịp đang nạp</div>
+                    <div className="text-[11.5px] font-semibold font-mono text-[#231B12] dark:text-[#F3F0E8] truncate mt-0.5">
+                      {compiledPreview.activeClusterId || 'Chưa xác định'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8] dark:border-[#1F2533] dark:bg-[#121620] oled:border-[#1C202B] oled:bg-[#0B0C10] px-2.5 py-2 min-w-0">
+                    <div className="text-[10px] text-[#6F5F4B] dark:text-[#8E95A2]">POV hiện tại</div>
+                    <div className="text-[11.5px] font-semibold font-mono text-[#231B12] dark:text-[#F3F0E8] truncate mt-0.5">
+                      {fow.povCode || 'Chưa chọn'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Nhân vật / Codex đã nạp */}
+                <div className="space-y-1">
+                  <div className="text-[10.5px] font-medium text-[#6F5F4B] dark:text-[#8E95A2]">
+                    Nhân vật/Codex đã nạp ({fow.entityBlocks.length})
+                  </div>
+                  {fow.entityBlocks.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {fow.entityBlocks.map((blk, idx) => (
+                        <span
+                          key={`${blk.entityCode}-${idx}`}
+                          className="inline-flex items-center px-2 py-0.5 rounded-lg border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#242B3A] dark:bg-[#141822] oled:border-[#202430] oled:bg-[#0C0E13] text-[10.5px] text-[#2A2117] dark:text-[#E5E0D5]"
+                        >
+                          {blk.entityName || blk.entityCode}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] italic text-[#8E7D67] dark:text-[#6E7686]">
+                      Chưa nạp nhân vật/Codex nào
+                    </div>
+                  )}
+                </div>
+
+                {/* Bí mật đã che & Tường lửa */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                  <div className="min-w-0">
+                    {fow.strippedSecrets.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowStrippedSecrets((v) => !v)}
+                        className="w-full text-left flex items-center justify-between gap-2 rounded-xl border border-[#C89B54]/40 bg-[#C89B54]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#8C5E1A] dark:text-[#E2B467] cursor-pointer"
+                        aria-expanded={showStrippedSecrets}
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                          <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                          <span>Bí mật đã che ({fow.strippedSecrets.length})</span>
+                        </span>
+                        {showStrippedSecrets ? (
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#E2D6BA] dark:border-[#1F2533] px-2.5 py-1.5 text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">
+                        <EyeOff className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                        <span>Bí mật đã che (0)</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8]/70 dark:border-[#1F2533] dark:bg-[#121620] oled:border-[#1C202B] oled:bg-[#0B0C10] px-2.5 py-1.5 text-[11px] text-[#5D4E3B] dark:text-[#A6ADB9] min-w-0">
+                    <Lock className="w-3.5 h-3.5 shrink-0 text-[#C89B54]" />
+                    <span className="truncate">
+                      Tường lửa: {compiledPreview.hardFirewallBlocked.length > 0 ? compiledPreview.hardFirewallBlocked.join(', ') : 'Không có'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Danh sách tên bí mật bị Fog-of-War lọc bỏ */}
+                {showStrippedSecrets && fow.strippedSecrets.length > 0 && (
+                  <div className="rounded-xl border border-[#C89B54]/30 sepia:bg-[#FAF5E8] dark:bg-[#11151E] oled:bg-[#090B10] p-2.5 space-y-1.5 max-h-36 overflow-y-auto">
+                    {fow.strippedSecrets.map((sec, idx) => (
+                      <div
+                        key={`${sec.secretCode}-${idx}`}
+                        className="text-[11px] leading-snug text-[#2A2117] dark:text-[#E5E0D5]"
+                      >
+                        <span className="font-mono font-semibold text-[#8C5E1A] dark:text-[#E2B467] mr-1.5">
+                          {sec.secretCode}
+                        </span>
+                        <span className="text-[#6F5F4B] dark:text-[#8E95A2] mr-1">
+                          ({sec.entityCode}):
+                        </span>
+                        <span>{sec.factSummary}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Ô tìm kiếm từ khóa ngay trong lệnh */}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8]/80 dark:border-[#262C3B] dark:bg-[#0D1017] oled:border-[#222632] oled:bg-[#050608] px-2.5 h-9 focus-within:border-[#C89B54]">
+                  <Search className="w-3.5 h-3.5 text-[#8E7D67] dark:text-[#6E7686] shrink-0" />
+                  <input
+                    type="text"
+                    value={promptSearchQuery}
+                    onChange={(e) => setPromptSearchQuery(e.target.value)}
+                    placeholder="Tìm từ khóa nhanh trong lệnh..."
+                    className="flex-1 min-w-0 bg-transparent text-xs text-[#231B12] dark:text-[#F3F0E8] placeholder:text-[#8E7D67] dark:placeholder:text-[#6E7686] focus:outline-none"
+                    aria-label="Tìm từ khóa trong lệnh AI"
+                  />
+                  {promptSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPromptSearchQuery('')}
+                      className="p-1 rounded-lg text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                      aria-label="Xóa từ khóa tìm kiếm"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {promptSearchStats.query && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px]">
+                    {promptSearchStats.total === 0 ? (
+                      <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                        Không tìm thấy — an toàn
+                      </span>
+                    ) : (
+                      <span className="font-medium text-amber-700 dark:text-amber-300 sepia:text-amber-900">
+                        Tìm thấy {promptSearchStats.total} lần: {promptSearchStats.summaryParts.join(', ')}
+                      </span>
+                    )}
+                    {promptSearchStats.total > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPromptOnlyMatchingLines((v) => !v)}
+                        className="px-2 py-0.5 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#2A3140] text-[10.5px] font-medium text-[#5D4E3B] dark:text-[#C5CBD6] hover:border-[#C89B54] cursor-pointer"
+                      >
+                        {promptOnlyMatchingLines ? 'Chỉ dòng khớp ✓' : 'Đang hiện toàn bộ'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Thanh điều khiển Mở tất cả / Thu gọn */}
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[11px] font-medium text-[#6F5F4B] dark:text-[#8E95A2]">
+                  Nội dung lệnh ({promptLayers.length} khối)
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleAllPromptLayers}
+                  className="text-[11px] font-semibold text-[#9A6B26] dark:text-[#E2B467] hover:underline cursor-pointer"
+                >
+                  {allPromptLayersExpanded ? 'Thu gọn tất cả' : 'Mở tất cả'}
+                </button>
+              </div>
+
+              {/* 4. 4 khối Accordion gập/mở */}
+              <div className="space-y-2 pb-1">
+                {promptLayers.map((layer) => {
+                  const matchCount = promptSearchStats.byLayer[layer.key];
+                  const isSearching = Boolean(promptSearchStats.query);
+                  const isOpen = isSearching
+                    ? matchCount > 0 || expandedPromptLayers[layer.key]
+                    : expandedPromptLayers[layer.key];
+                  const toggleLayer = () =>
+                    setExpandedPromptLayers((prev) => ({
+                      ...prev,
+                      [layer.key]: !prev[layer.key],
+                    }));
+
+                  const matchingLines =
+                    isSearching && promptOnlyMatchingLines
+                      ? layer.content
+                          .split('\n')
+                          .map((line, idx) => ({ line, lineNo: idx + 1 }))
+                          .filter(({ line }) =>
+                            line.toLowerCase().includes(promptSearchStats.query.toLowerCase()),
+                          )
+                      : null;
+
+                  return (
+                    <div
+                      key={layer.key}
+                      className={`rounded-2xl border overflow-hidden transition-colors ${
+                        isSearching && matchCount > 0
+                          ? 'border-amber-500/50 sepia:bg-[#FAF5E8] dark:bg-[#11151E] oled:bg-[#080A0E]'
+                          : 'sepia:border-[#DFD2B6] sepia:bg-[#F7F1E1] dark:border-[#232938] dark:bg-[#0E121B] oled:border-[#1E222D] oled:bg-[#06070A]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={toggleLayer}
+                        className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                        aria-expanded={isOpen}
+                      >
+                        <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[11.5px] font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                            {layer.label}
+                          </span>
+                          {typeof layer.tokens === 'number' && (
+                            <span className="text-[10.5px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#8E95A2]">
+                              (~{layer.tokens} tok)
+                            </span>
+                          )}
+                          {isSearching && matchCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-[10px] font-mono font-semibold text-amber-800 dark:text-amber-300 sepia:text-amber-900">
+                              {matchCount} khớp
+                            </span>
+                          )}
+                        </div>
+                        {isOpen ? (
+                          <ChevronDown className="w-4 h-4 shrink-0 text-[#6F5F4B] dark:text-[#8E95A2]" />
+                        ) : (
+                          <ChevronRight className="w-4 h-4 shrink-0 text-[#6F5F4B] dark:text-[#8E95A2]" />
+                        )}
+                      </button>
+
+                      {isOpen && (
+                        <div className="px-3 pb-3 pt-2 border-t sepia:border-[#E5D9BF]/80 dark:border-[#1E2432] oled:border-[#181C26] max-h-72 overflow-y-auto">
+                          {!layer.content.trim() ? (
+                            <div className="text-[11px] italic text-[#8E7D67] dark:text-[#6E7686]">
+                              (Trống)
+                            </div>
+                          ) : matchingLines ? (
+                            matchingLines.length > 0 ? (
+                              <div className="space-y-1 font-mono text-[11px] leading-relaxed text-[#2A2117] dark:text-[#E5E0D5]">
+                                {matchingLines.map((item) => (
+                                  <div
+                                    key={item.lineNo}
+                                    className="flex gap-2 whitespace-pre-wrap break-words"
+                                  >
+                                    <span className="text-[#8E7D67] dark:text-[#6E7686] select-none shrink-0 tabular-nums">
+                                      L{item.lineNo}:
+                                    </span>
+                                    <span className="min-w-0">
+                                      {renderHighlightedText(item.line, promptSearchStats.query)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-[11px] italic text-[#8E7D67] dark:text-[#6E7686]">
+                                Không có dòng khớp trong tầng này.
+                              </div>
+                            )
+                          ) : (
+                            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[#2A2117] dark:text-[#E5E0D5]">
+                              {isSearching
+                                ? renderHighlightedText(layer.content, promptSearchStats.query)
+                                : layer.content}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
