@@ -75,6 +75,7 @@ import {
   parseV2ArcMarkdown,
 } from '../src/engines/markdownArcParser';
 import { parseHotProfile01Markdown } from '../src/engines/codex01Parser';
+import { runDeadlockTest } from '../src/engines/deadlockTester';
 import { compileMaintenancePrompt, resolveMaintenanceSlot } from '../src/engines/maintenanceEngine';
 import { buildDefaultSkillRuleDocs } from '../src/storage/defaultAppSkills';
 import { DEEPSEEK_OPTIMAL_MATRIX } from '../src/storage/pipelineMeta';
@@ -2868,9 +2869,104 @@ describe('Cost Optimization: Step 2 Outline Patcher & Step 4 Pre-Patch Summary',
   });
 });
 
+describe('Story Bible real-doc compatibility (01., 00c., 00d.)', () => {
+  it('parses Giai đoạn X / Mốc X lilith_tier, range currency ~15–20+ kim, and strips Google Docs PUA chars', () => {
+    const mdStage1 = `\uFEFF# II. TRẠNG THÁI HIỆN TẠI CỦA MC — RYAN\uE002\uE003
+- **Tuổi:** 18
+- **Chức Nghiệp:** Kỵ Sĩ Tập Sự
+- **Lực Lượng:** 14 | **Thể Chất:** 15 | **Nhanh Nhẹn:** 16 | **Tinh Thần:** 17
+- **AI Lilith hiện tại:** Giai đoạn 1 (đồng bộ hoàn toàn, không dùng đơn vị cổ)
+- **Tài sản:** Vòng Tay Không Gian (\uE002chứa\uE003: ~15–20+ kim (sau khi nhận hơn 20 kim)), tiểu viện (60 kim), 9 Điểm Cống Hiến
+`;
+    const parsed1 = parseHotProfile01Markdown(mdStage1);
+    assert.ok(parsed1.rpgProfile);
+    assert.equal(parsed1.rpgProfile.lilith_tier, 1);
+    assert.deepEqual(parsed1.rpgProfile.currency, {
+      gold: 15,
+      silver: 0,
+      copper: 0,
+      contribution: 9,
+    });
+    assert.equal(parsed1.rpgProfile.realm, 'Kỵ Sĩ Tập Sự');
+    assert.ok(!JSON.stringify(parsed1).includes('\uE002'));
+    assert.ok(!JSON.stringify(parsed1).includes('\uE003'));
+    assert.ok(!JSON.stringify(parsed1).includes('\uFEFF'));
 
+    const mdMoc0 = `# II. TRẠNG THÁI HIỆN TẠI CỦA MC — RYAN
+- **Tuổi:** 17
+- **AI Lilith hiện tại:** Mốc 0 (khởi đầu)
+`;
+    const parsed0 = parseHotProfile01Markdown(mdMoc0);
+    assert.ok(parsed0.rpgProfile);
+    assert.equal(parsed0.rpgProfile.lilith_tier, 0);
+  });
 
+  it('parses 00c positive_vocab lists, catches hard 00c↔00d collisions while ignoring frequency_cliche, and keeps positive_vocab out of Tier-1 suggestions', () => {
+    const now = new Date().toISOString();
+    const projectId = MOCK_STUDIO_FIXTURE.projects[0].id;
 
+    const md00c = `\uFEFF# Từ điển tích cực
+*(Nguyên tắc: chỉ dùng từ tự nhiên, tránh sáo ngữ)*
+* **Từ nối & nhịp mạch:** bất quá, lập tức, nhất thời, cao thủ
+- **Nguyên tắc đặt tên:** nên dùng tên ngắn gọn, không quá dài
+- Nhóm hành động: (1) rảo bước (khi đi nhanh), thu tay; hạ giọng | lách người, cụm chứa dấu ba chấm..., mục [placeholder], đây là một cụm từ quá dài hơn sáu từ để đưa vào danh sách
+`;
+    const rules00c = parse00cMarkdownToRules(md00c);
+    assert.ok(rules00c.length >= 2);
+    assert.ok(rules00c.every((r) => r.kind === 'positive_vocab'));
+    assert.ok(rules00c.every((r) => r.pattern === ''));
+    assert.ok(rules00c.every((r) => r.code.startsWith('00c.PV.')));
 
+    const rhythmGroup = rules00c.find((r) => r.label === 'Từ nối & nhịp mạch');
+    assert.ok(rhythmGroup);
+    assert.deepEqual(rhythmGroup.replacements, ['bất quá', 'lập tức', 'nhất thời', 'cao thủ']);
 
+    const actionGroup = rules00c.find((r) => r.label === 'Nhóm hành động');
+    assert.ok(actionGroup);
+    assert.deepEqual(actionGroup.replacements, ['rảo bước', 'thu tay', 'hạ giọng', 'lách người']);
 
+    const md00d = `## 2. Từ tiên hiệp cấm
+- **Từ vựng tiên hiệp:** cao thủ (→ người dày dạn)
+
+## 4. Từ tủ AI lặp dày
+- **Tần suất:** lập tức
+`;
+    const rules00d = parse00dMarkdownToRules(md00d);
+    assert.ok(rules00d.some((r) => r.kind === 'frequency_cliche' && r.pattern.includes('lập tức')));
+    assert.ok(rules00d.some((r) => r.kind !== 'frequency_cliche' && r.pattern.includes('cao thủ')));
+
+    const ruleDocs: RuleDocRecord[] = [
+      {
+        id: 'doc-00c-pv',
+        project_id: projectId,
+        doc_key: '00c',
+        title: '00c Positive Vocab',
+        content_md: md00c,
+        structured_json: rules00c,
+        updated_at: now,
+      },
+      {
+        id: 'doc-00d-test',
+        project_id: projectId,
+        doc_key: '00d',
+        title: '00d Blacklist',
+        content_md: md00d,
+        structured_json: rules00d,
+        updated_at: now,
+      },
+    ];
+
+    const dlReport = runDeadlockTest(ruleDocs);
+    const hardConflicts = dlReport.issues.filter((i) => i.type === '00c_triggers_00d');
+    assert.equal(hardConflicts.length, 1);
+    assert.ok(hardConflicts[0].summary.includes('cao thủ'));
+    assert.ok(!hardConflicts.some((i) => i.summary.includes('lập tức')));
+
+    const lintReport = runTier1Lint('Một cao thủ bước vào quán.', ruleDocs);
+    assert.equal(lintReport.matches.length, 1);
+    assert.equal(lintReport.matches[0].matchedText, 'cao thủ');
+    assert.deepEqual(lintReport.matches[0].suggestions, ['người dày dạn']);
+    assert.ok(!lintReport.matches[0].suggestions.includes('bất quá'));
+    assert.ok(!lintReport.matches[0].suggestions.includes('lập tức'));
+  });
+});

@@ -1,7 +1,9 @@
 import type { RuleDocKey, StructuredRuleItem } from '../types/database';
 
 function unescapeGdocMd(text: string): string {
-  return text.replace(/\\([[\]()\-_+~&>#.:!])/g, '$1');
+  return text
+    .replace(/[\uE002\uE003\uFEFF]/g, '')
+    .replace(/\\([[\]()\-_+~&>#.:!])/g, '$1');
 }
 
 function escapeRegexLiteral(literal: string): string {
@@ -522,6 +524,72 @@ export function parse00cMarkdownToRules(markdown: string): StructuredRuleItem[] 
           label: key,
           pattern: key,
           replacements: reps,
+          note: currentLabel,
+        });
+      }
+      continue;
+    }
+
+    // Positive vocabulary bullet list:
+    // e.g. `- **Từ nối & nhịp mạch:** bất quá, lập tức, nhất thời`
+    //   or `* Tên nhóm: cụm 1, cụm 2 | cụm 3`
+    const strippedLead = line.replace(/^[*_`\s]+/, '');
+    if (strippedLead.startsWith('(')) continue;
+
+    const pvBulletMatch =
+      line.match(/^[-*•●]\s*\*\*([^*:]{2,80}):\*\*\s*(.+)$/) ||
+      line.match(/^[-*•●]\s*\*\*([^*]{2,80})\*\*\s*:\s*(.+)$/) ||
+      line.match(/^[-*•●]\s*([^:\n]{2,80}):\s*(.+)$/);
+
+    if (pvBulletMatch) {
+      const groupLabel = normalizePhrase(pvBulletMatch[1]);
+      const rawBody = pvBulletMatch[2].trim();
+      if (
+        !groupLabel ||
+        /^(?:nguyên tắc|cách đặt tên|quy tắc đặt tên|quy ước|lưu ý|chú ý|ghi chú|hướng dẫn|ví dụ|vd)\b/i.test(
+          groupLabel,
+        )
+      ) {
+        continue;
+      }
+
+      const chunks = splitTopLevelList(rawBody);
+      const vocabSet = new Set<string>();
+      const vocabList: string[] = [];
+
+      for (const rawChunk of chunks) {
+        const withoutIndex = rawChunk.trim().replace(/^\(\d+\)\s*/, '');
+        const withoutParens = withoutIndex.replace(/\([^)]*\)/g, ' ');
+        const pipeParts = withoutParens.split('|');
+
+        for (const pipePart of pipeParts) {
+          const trimmedPart = pipePart.trim();
+          if (!trimmedPart) continue;
+          if (/\.{3}|…|\[[^\]]*\]|\[|\]/.test(trimmedPart)) continue;
+
+          const phrase = normalizePhrase(trimmedPart);
+          if (phrase.length < 2 || phrase.length > 45) continue;
+          const wordCount = phrase.split(/\s+/).filter(Boolean).length;
+          if (wordCount > 6) continue;
+          if (/^(?:vd|ví dụ|chú ý|lưu ý|ghi chú|v\.v)$/i.test(phrase)) continue;
+
+          const dedupKey = phrase.toLowerCase();
+          if (!vocabSet.has(dedupKey)) {
+            vocabSet.add(dedupKey);
+            vocabList.push(phrase);
+          }
+        }
+      }
+
+      if (vocabList.length >= 1) {
+        const idx = rules.length + 1;
+        rules.push({
+          id: `auto_00c_${idx}`,
+          code: `00c.PV.${String(idx).padStart(2, '0')}`,
+          label: groupLabel,
+          pattern: '',
+          kind: 'positive_vocab',
+          replacements: vocabList,
           note: currentLabel,
         });
       }

@@ -32,7 +32,7 @@ export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
     const candidates = repRule.replacements ?? [];
     for (const candidate of candidates) {
       for (const banRule of blacklist) {
-        if (!banRule.pattern) continue;
+        if (!banRule.pattern || banRule.kind === 'frequency_cliche') continue;
         try {
           const rx = new RegExp(banRule.pattern, banRule.flags || 'i');
           if (rx.test(candidate)) {
@@ -60,7 +60,7 @@ export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
     );
     for (const sample of quotedExamples) {
       for (const banRule of blacklist) {
-        if (!banRule.pattern) continue;
+        if (!banRule.pattern || banRule.kind === 'frequency_cliche') continue;
         try {
           const rx = new RegExp(banRule.pattern, banRule.flags || 'i');
           if (rx.test(sample)) {

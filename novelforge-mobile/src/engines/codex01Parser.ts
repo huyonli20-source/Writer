@@ -67,7 +67,9 @@ const AWARENESS_MARKER_RX =
   /(?:chưa biết|cấm lộ|giấu\s+kín|giữ\s+kín|giấu\b|bí mật|chưa từng gặp|chưa rõ|biết tên\/mặt|đã biết\s+[^.;]+đứng sau|biết\s+[^.;]+là chủ)/i;
 
 function unescapeGdocMd(text: string): string {
-  return text.replace(/\\([[\]()\-_+~&>#.:!])/g, '$1');
+  return text
+    .replace(/[\uE002\uE003\uFEFF]/g, '')
+    .replace(/\\([[\]()\-_+~&>#.:!])/g, '$1');
 }
 
 function slugCode(prefix: string, rawName: string): string {
@@ -532,7 +534,9 @@ function parseRpgFromMcSections(
     profile.stat_caps = { cap_bonus_pct: bonus, current_cap: cap };
   }
 
-  const lilithMatch = plain.match(/(?:AI\s*Lilith|Mốc tiến hóa)[^.\n]*?Mốc\s*(\d)/i);
+  const lilithMatch = plain.match(
+    /(?:AI\s*Lilith|Mốc tiến hóa|Giai đoạn tiến hóa)[^.\n]*?(?:Mốc|Giai\s*đoạn)\s*(\d)/i,
+  );
   if (lilithMatch) {
     profile.lilith_tier = Math.max(0, Math.min(6, Number(lilithMatch[1])));
   }
@@ -575,14 +579,16 @@ function parseRpgFromMcSections(
   }
   if (skills.length > 0) profile.skills = skills;
 
-  // Currency: "~5 kim 97 ngân" + "9 Điểm Cống Hiến"
-  const goldSilverMatch = plain.match(/~?(\d+)\s*kim(?:\s*(\d+)\s*ngân)?(?:\s*(\d+)\s*đồng)?/i);
+  // Currency: "~5 kim 97 ngân" or "~15–20+ kim" + "9 Điểm Cống Hiến"
+  const goldSilverMatch = plain.match(
+    /~?(\d+)(?:\s*[–\-~]\s*(\d+))?\+?\s*kim(?:\s*tệ)?(?:\s*(\d+)\s*ngân(?:\s*tệ)?)?(?:\s*(\d+)\s*đồng(?:\s*tệ)?)?/i,
+  );
   const contribMatch = plain.match(/(\d+)\s*Điểm\s*Cống\s*Hiến/i);
   if (goldSilverMatch || contribMatch) {
     profile.currency = {
       gold: goldSilverMatch ? Number(goldSilverMatch[1]) : 0,
-      silver: goldSilverMatch && goldSilverMatch[2] ? Number(goldSilverMatch[2]) : 0,
-      copper: goldSilverMatch && goldSilverMatch[3] ? Number(goldSilverMatch[3]) : 0,
+      silver: goldSilverMatch && goldSilverMatch[3] ? Number(goldSilverMatch[3]) : 0,
+      copper: goldSilverMatch && goldSilverMatch[4] ? Number(goldSilverMatch[4]) : 0,
       contribution: contribMatch ? Number(contribMatch[1]) : 0,
     };
   }

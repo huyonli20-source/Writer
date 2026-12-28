@@ -197,13 +197,15 @@ function getCompiledLintRules(ruleDocs: RuleDocRecord[]): CompiledLintRule[] {
   const blacklistRules = getStructuredRules(ruleDocs, '00d');
   const replacementRules = getStructuredRules(ruleDocs, '00c');
 
-  // Pre-compute normalized fields for 00c rules once
-  const normalized00c = replacementRules.map((r00c) => ({
-    item: r00c,
-    codeAs00d: r00c.code.replace('00c', '00d'),
-    patLower: (r00c.pattern || '').trim().toLowerCase(),
-    labelLower: (r00c.label || '').trim().toLowerCase(),
-  }));
+  // Pre-compute normalized fields for 00c rules once (exclude positive_vocab / patternless lists)
+  const normalized00c = replacementRules
+    .filter((r00c) => r00c.kind !== 'positive_vocab' && Boolean((r00c.pattern || '').trim()))
+    .map((r00c) => ({
+      item: r00c,
+      codeAs00d: r00c.code.replace('00c', '00d'),
+      patLower: (r00c.pattern || '').trim().toLowerCase(),
+      labelLower: (r00c.label || '').trim().toLowerCase(),
+    }));
 
   const compiled: CompiledLintRule[] = [];
   for (const rule of blacklistRules) {

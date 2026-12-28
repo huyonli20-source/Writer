@@ -377,6 +377,54 @@ function handleReadBatchMarkdown_(params) {
   });
 }
 
+/**
+ * Render Google Docs Text element keeping bold runs wrapped in **...**,
+ * keeping leading/trailing whitespace outside markers and coalescing adjacent bold runs.
+ */
+function renderTextWithBold_(textElement) {
+  if (!textElement) return '';
+  var raw = textElement.getText();
+  if (!raw) return '';
+
+  var indices = textElement.getTextAttributeIndices();
+  if (!indices || indices.length === 0) {
+    return raw;
+  }
+
+  // Build coalesced runs so adjacent bold segments never produce ****
+  var runs = [];
+  for (var i = 0; i < indices.length; i++) {
+    var start = indices[i];
+    var end = i + 1 < indices.length ? indices[i + 1] : raw.length;
+    if (start >= raw.length || start >= end) continue;
+    var isBold = Boolean(textElement.isBold(start));
+    if (runs.length > 0 && runs[runs.length - 1].bold === isBold) {
+      runs[runs.length - 1].end = end;
+    } else {
+      runs.push({ start: start, end: end, bold: isBold });
+    }
+  }
+
+  var out = '';
+  for (var r = 0; r < runs.length; r++) {
+    var run = runs[r];
+    var seg = raw.slice(run.start, run.end);
+    if (!run.bold || !seg.trim()) {
+      out += seg;
+      continue;
+    }
+    var lead = (seg.match(/^\s*/) || [''])[0];
+    var trail = (seg.match(/\s*$/) || [''])[0];
+    var core = seg.slice(lead.length, seg.length - trail.length);
+    if (core) {
+      out += lead + '**' + core + '**' + trail;
+    } else {
+      out += seg;
+    }
+  }
+  return out;
+}
+
 function convertDocBodyToMarkdown_(body) {
   var numChildren = body.getNumChildren();
   var blocks = [];
@@ -410,11 +458,11 @@ function convertDocBodyToMarkdown_(body) {
       } else if (heading === DocumentApp.ParagraphHeading.HEADING6) {
         blocks.push('###### ' + text.trim());
       } else {
-        blocks.push(text.replace(/\r/g, ''));
+        blocks.push(renderTextWithBold_(p.editAsText()).replace(/\r/g, ''));
       }
     } else if (type === DocumentApp.ElementType.LIST_ITEM) {
       var item = child.asListItem();
-      var itemText = item.getText().replace(/\r/g, '').trim();
+      var itemText = renderTextWithBold_(item.editAsText()).replace(/\r/g, '').trim();
       var nesting = item.getNestingLevel() || 0;
       var indent = '';
       for (var n = 0; n < nesting; n++) {
