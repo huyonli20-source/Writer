@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   CheckCircle2,
   Cloud,
   CloudDownload,
@@ -22,8 +21,6 @@ import {
   X,
 } from 'lucide-react';
 import { fetchProxyHealth, type ProxyHealthStatus } from '../../engines/aiClient';
-import { runDeadlockTest } from '../../engines/deadlockTester';
-import { compileStructuredRulesForDoc } from '../../engines/ruleDocParser';
 import {
   getEffectiveOAuthClientId,
   getGoogleDriveAuthState,
@@ -35,38 +32,30 @@ import {
   type GoogleDriveAuthState,
 } from '../../engines/driveSyncClient';
 import {
-  ALL_RULE_DOC_OPTIONS,
   DEEPSEEK_OPTIMAL_MATRIX,
-  DEFAULT_PROJECT_ID,
   PIPELINE_STEPS_META,
 } from '../../storage/pipelineMeta';
-import { createUuid } from '../../utils/uuid';
 import type {
   AIProvider,
   DriveBridgeConfig,
   RoutingMode,
-  RuleDocKey,
   RuleDocRecord,
   StudioSettings,
   SyncProgress,
   ThinkingLevel,
 } from '../../types/database';
 import { PWAInstallButton } from '../PWAInstallButton';
-import { DriveFilePickerPanel } from './DriveFilePickerPanel';
 
 interface SettingsModalProps {
   open: boolean;
-  projectId?: string;
   settings: StudioSettings;
   ruleDocs: RuleDocRecord[];
   syncProgress: SyncProgress | null;
   pinRequired?: boolean;
   onLockApp?: () => void;
   onClose: () => void;
+  onOpenRuleLibrary?: () => void;
   onSaveSettings: (next: StudioSettings) => Promise<void>;
-  onSaveRuleDoc: (doc: RuleDocRecord) => Promise<void>;
-  onSeedDefaultSkills?: (overwrite?: boolean) => Promise<number>;
-  onImportRuleDocFromDrive?: (doc: RuleDocRecord, sourceName: string) => Promise<void>;
   onOpenDriveBatchDrawer?: (config: DriveBridgeConfig) => void;
   onPushBackupToDrive?: (
     config: DriveBridgeConfig,
@@ -79,22 +68,19 @@ const GEMINI_THINKING: ThinkingLevel[] = ['off', 'low', 'medium', 'high'];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
-  projectId,
   settings,
   ruleDocs,
   syncProgress,
   pinRequired = false,
   onLockApp,
   onClose,
+  onOpenRuleLibrary,
   onSaveSettings,
-  onSaveRuleDoc,
-  onSeedDefaultSkills,
-  onImportRuleDocFromDrive,
   onOpenDriveBatchDrawer,
   onPushBackupToDrive,
   onSyncLocalToCloud,
 }) => {
-  const [tab, setTab] = useState<'models' | 'storage' | 'rules'>('models');
+  const [tab, setTab] = useState<'models' | 'storage'>('models');
   const [draft, setDraft] = useState<StudioSettings>(settings);
   const [health, setHealth] = useState<ProxyHealthStatus>({
     gemini: false,
@@ -102,8 +88,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     pinRequired: false,
     pinValid: true,
   });
-  const [selectedDocKey, setSelectedDocKey] = useState<RuleDocKey>('00d');
-  const [docContentDraft, setDocContentDraft] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [showDriveSecret, setShowDriveSecret] = useState(false);
   const [driveTestState, setDriveTestState] = useState<{
@@ -112,7 +96,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     message?: string;
   }>({ busy: false });
   const [driveBackupBusy, setDriveBackupBusy] = useState(false);
-  const [showRuleDrivePicker, setShowRuleDrivePicker] = useState(false);
   const [driveAuth, setDriveAuth] = useState<GoogleDriveAuthState>(() => getGoogleDriveAuthState());
   const [driveAuthBusy, setDriveAuthBusy] = useState(false);
   const [copiedOrigin, setCopiedOrigin] = useState(false);
@@ -124,79 +107,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     fetchProxyHealth().then(setHealth);
   }, [open, settings]);
 
-  const [debouncedDocContent, setDebouncedDocContent] = useState('');
-
-  useEffect(() => {
-    const doc = ruleDocs.find((d) => d.doc_key === selectedDocKey);
-    const next = doc?.content_md ?? '';
-    setDocContentDraft(next);
-    setDebouncedDocContent(next);
-  }, [selectedDocKey, ruleDocs]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedDocContent(docContentDraft), 300);
-    return () => window.clearTimeout(timer);
-  }, [docContentDraft]);
-
-  // Section 5.3 Step 5 — Debounced Live Deadlock Unit Test inside Rule Editor (300ms)
-  const liveDeadlockReport = useMemo(() => {
-    const compiled = compileStructuredRulesForDoc(selectedDocKey, debouncedDocContent);
-    const hasExisting = ruleDocs.some((d) => d.doc_key === selectedDocKey);
-    const simulatedDocs = hasExisting
-      ? ruleDocs.map((d) =>
-          d.doc_key === selectedDocKey
-            ? { ...d, content_md: debouncedDocContent, structured_json: compiled ?? d.structured_json }
-            : d,
-        )
-      : [
-          ...ruleDocs,
-          {
-            id: `draft_${selectedDocKey}`,
-            project_id: projectId ?? ruleDocs[0]?.project_id ?? DEFAULT_PROJECT_ID,
-            doc_key: selectedDocKey,
-            title: selectedDocKey.toUpperCase(),
-            content_md: debouncedDocContent,
-            structured_json: compiled,
-            updated_at: '',
-          },
-        ];
-    return runDeadlockTest(simulatedDocs);
-  }, [ruleDocs, selectedDocKey, debouncedDocContent, projectId]);
-
   if (!open) return null;
 
   const handleSave = async () => {
     await onSaveSettings(draft);
     setSavedNotice('Đã lưu cấu hình Studio.');
-    setTimeout(() => setSavedNotice(null), 1800);
-  };
-
-  const buildRuleDocPayload = (key: RuleDocKey, contentMd: string, titleOverride?: string): RuleDocRecord => {
-    const existing = ruleDocs.find((d) => d.doc_key === key);
-    const compiled = compileStructuredRulesForDoc(key, contentMd);
-    if (existing) {
-      return {
-        ...existing,
-        content_md: contentMd,
-        structured_json: compiled ?? existing.structured_json,
-        updated_at: new Date().toISOString(),
-      };
-    }
-    const meta = ALL_RULE_DOC_OPTIONS.find((opt) => opt.key === key);
-    return {
-      id: createUuid(),
-      project_id: projectId ?? ruleDocs[0]?.project_id ?? DEFAULT_PROJECT_ID,
-      doc_key: key,
-      title: titleOverride ?? meta?.label ?? key.toUpperCase(),
-      content_md: contentMd,
-      structured_json: compiled,
-      updated_at: new Date().toISOString(),
-    };
-  };
-
-  const handleSaveDoc = async () => {
-    await onSaveRuleDoc(buildRuleDocPayload(selectedDocKey, docContentDraft));
-    setSavedNotice(`Đã lưu tài liệu ${selectedDocKey.toUpperCase()}.`);
     setTimeout(() => setSavedNotice(null), 1800);
   };
 
@@ -233,13 +148,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Sticky Sub-nav */}
-        <div className="px-4 sm:px-5 pt-3 pb-2 shrink-0">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#141720] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
+        <div className="px-4 sm:px-5 pt-3 pb-2 shrink-0 flex items-center gap-2">
+          <div className="flex-1 grid grid-cols-2 gap-1 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#141720] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
             {(
               [
                 { id: 'models', label: 'Mô hình AI', icon: Cpu },
                 { id: 'storage', label: 'Lưu trữ', icon: Database },
-                { id: 'rules', label: `Luật (${ruleDocs.length})`, icon: FileCode2 },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -260,6 +174,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               );
             })}
           </div>
+          {onOpenRuleLibrary && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenRuleLibrary();
+              }}
+              className="min-h-[44px] px-3 rounded-2xl border border-[#C89B54]/45 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#C89B54]/20 nf-tap whitespace-nowrap shrink-0 cursor-pointer"
+              title="Mở màn hình Kho luật & kiểm tra xung đột"
+            >
+              <FileCode2 className="w-4 h-4 shrink-0" />
+              <span>Kho luật ({ruleDocs.length}) →</span>
+            </button>
+          )}
         </div>
 
         {/* Body */}
@@ -273,7 +201,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* TAB 1: MODELS & ROUTING */}
           {tab === 'models' && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-2 text-xs">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] p-4 space-y-2 text-xs">
                 <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F3F0E8]">
                   <ShieldCheck className="w-4 h-4 text-[#C89B54]" />
                   <span>Server-Side AI Proxy (/api/ai-proxy)</span>
@@ -319,12 +247,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Section 5.1 Global Default Mode vs Per-Stage Override Mode */}
-              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] p-4 space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
                     Chế độ chọn mô hình AI
                   </span>
-                  <div className="flex items-center p-0.5 rounded-xl bg-neutral-100 dark:bg-[#0F1218] border border-neutral-200 dark:border-[#242934]">
+                  <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#0F1218] border sepia:border-[#DFD2B6] dark:border-[#242934]">
                     {(
                       [
                         { id: 'global', label: 'Global Default' },
@@ -337,7 +265,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => setDraft({ ...draft, routingMode: rm.id })}
                         className={`min-h-[34px] px-3 rounded-lg text-[11px] font-medium cursor-pointer ${
                           draft.routingMode === rm.id
-                            ? 'bg-white dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-xs'
+                            ? 'sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-xs'
                             : 'text-neutral-500 dark:text-[#8E95A2]'
                         }`}
                       >
@@ -400,7 +328,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           thinkingLevel: nextProv === 'deepseek' ? 'off' : 'medium',
                         });
                       }}
-                      className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5"
+                      className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-2.5"
                     >
                       <option value="gemini">Gemini</option>
                       <option value="deepseek">DeepSeek</option>
@@ -413,7 +341,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <select
                         value={draft.geminiModel}
                         onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
-                        className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5 font-mono text-[11px]"
+                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-2.5 font-mono text-[11px]"
                       >
                         {GEMINI_MODELS.map((m) => (
                           <option key={m} value={m}>
@@ -422,7 +350,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ))}
                       </select>
                     ) : (
-                      <div className="min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5 flex items-center font-mono text-[11px] text-neutral-600 dark:text-[#B4BAC5]">
+                      <div className="min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-2.5 flex items-center font-mono text-[11px] text-neutral-600 dark:text-[#B4BAC5]">
                         {draft.thinkingLevel === 'on' ? 'deepseek-reasoner' : 'deepseek-chat'}
                       </div>
                     )}
@@ -441,7 +369,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             deepseekModel: lv === 'on' ? 'deepseek-reasoner' : 'deepseek-chat',
                           });
                         }}
-                        className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5"
+                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-2.5"
                       >
                         <option value="off">off (deepseek-chat)</option>
                         <option value="on">on (deepseek-reasoner)</option>
@@ -456,7 +384,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(e) =>
                           setDraft({ ...draft, thinkingLevel: e.target.value as ThinkingLevel })
                         }
-                        className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-2.5"
+                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-2.5"
                       >
                         {GEMINI_THINKING.map((lv) => (
                           <option key={lv} value={lv}>
@@ -481,7 +409,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       return (
                         <div
                           key={step.key}
-                          className="rounded-xl border border-neutral-200 dark:border-[#232836] bg-neutral-50/70 dark:bg-[#0F1218] p-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                          className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#232836] bg-neutral-50/70 dark:bg-[#0F1218] p-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
                         >
                           <div className="sm:col-span-4 font-medium text-neutral-900 dark:text-[#F3F0E8]">
                             S{step.index} · {step.shortLabel}
@@ -502,13 +430,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 },
                               });
                             }}
-                            className="sm:col-span-3 min-h-[36px] rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] px-2"
+                            className="sm:col-span-3 min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] px-2"
                           >
                             <option value="gemini">Gemini</option>
                             <option value="deepseek">DeepSeek</option>
                           </select>
                           {isDeepSeek ? (
-                            <div className="sm:col-span-3 min-h-[36px] rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] px-2 flex items-center font-mono text-[10px] text-neutral-500">
+                            <div className="sm:col-span-3 min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] px-2 flex items-center font-mono text-[10px] text-neutral-500">
                               {slot.thinking === 'on' ? 'deepseek-reasoner' : 'deepseek-chat'}
                             </div>
                           ) : (
@@ -523,7 +451,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   },
                                 })
                               }
-                              className="sm:col-span-3 min-h-[36px] rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] px-2 font-mono text-[11px]"
+                              className="sm:col-span-3 min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] px-2 font-mono text-[11px]"
                             >
                               {GEMINI_MODELS.map((m) => (
                                 <option key={m} value={m}>
@@ -560,7 +488,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 },
                               });
                             }}
-                            className="sm:col-span-2 min-h-[36px] rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] px-2"
+                            className="sm:col-span-2 min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] px-2"
                           >
                             {(isDeepSeek ? (['off', 'on'] as ThinkingLevel[]) : GEMINI_THINKING).map(
                               (lv) => (
@@ -578,7 +506,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Execution & Checkpoint 1 & Prompt Cache Controls */}
-              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] p-4 space-y-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
@@ -631,7 +559,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           className={`min-h-[32px] px-2.5 rounded-lg font-mono text-[11px] border cursor-pointer ${
                             draft.explicitCacheTtlMinutes === mins
                               ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
-                              : 'border-neutral-200 dark:border-[#262B38] text-neutral-500'
+                              : 'sepia:border-[#DFD2B6] dark:border-[#262B38] text-neutral-500'
                           }`}
                         >
                           {mins} phút
@@ -648,7 +576,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) =>
                       setDraft({ ...draft, executionMode: e.target.value as 'client' | 'worker' })
                     }
-                    className="min-h-[36px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3"
+                    className="min-h-[36px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3"
                   >
                     <option value="client">Chạy từng bước trên thiết bị</option>
                     <option value="worker">Chạy nền trên máy chủ</option>
@@ -677,7 +605,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className={`min-h-[52px] rounded-2xl border p-3 flex items-center gap-2 text-xs font-medium cursor-pointer ${
                         draft.storageMode === mode.id
                           ? 'border-[#C89B54] bg-[#C89B54]/12 text-[#9A6B26] dark:text-[#E2B467]'
-                          : 'border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] text-neutral-600 dark:text-[#A6ADB9]'
+                          : 'sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] text-neutral-600 dark:text-[#A6ADB9]'
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
@@ -687,7 +615,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })}
               </div>
 
-              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] p-4 space-y-3 text-xs">
                 <div className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
                   Cấu hình Supabase (URL &amp; Khóa Anon)
                 </div>
@@ -709,7 +637,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     });
                   }}
                   placeholder="https://your-project.supabase.co"
-                  className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                  className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 font-mono text-[11px]"
                 />
                 <input
                   value={draft.supabase.anonKey}
@@ -726,7 +654,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     });
                   }}
                   placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
-                  className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                  className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 font-mono text-[11px]"
                 />
 
                 <button
@@ -740,7 +668,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
 
                 {syncProgress && (
-                  <div className="rounded-xl bg-neutral-50 dark:bg-[#0F1218] p-3 text-[11px] font-mono">
+                  <div className="rounded-xl sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] p-3 text-[11px] font-mono">
                     <div>
                       [{syncProgress.stage}] {syncProgress.message} ({syncProgress.syncedCount}/
                       {syncProgress.totalCount})
@@ -761,13 +689,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   typeof window !== 'undefined' ? window.location.origin : '';
 
                 return (
-                  <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4 space-y-3 text-xs">
+                  <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] p-4 space-y-3 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F3F0E8]">
                         <HardDrive className="w-4 h-4 text-[#C89B54]" />
                         <span>Đồng bộ Google Drive</span>
                       </div>
-                      <div className="flex items-center p-0.5 rounded-xl bg-neutral-100 dark:bg-[#0F1218] border border-neutral-200 dark:border-[#262B38]">
+                      <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#0F1218] border sepia:border-[#DFD2B6] dark:border-[#262B38]">
                         {(
                           [
                             { id: 'oauth', label: 'Đăng nhập Google' },
@@ -785,7 +713,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }
                             className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
                               driveMode === m.id
-                                ? 'bg-white dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-xs'
+                                ? 'sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-xs'
                                 : 'text-neutral-500 dark:text-[#8E95A2]'
                             }`}
                           >
@@ -820,7 +748,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               ? 'Đang dùng VITE_GOOGLE_DRIVE_CLIENT_ID từ máy chủ'
                               : 'Google OAuth Client ID (xxx.apps.googleusercontent.com)'
                           }
-                          className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 font-mono text-[11px]"
                         />
 
                         <input
@@ -832,7 +760,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             })
                           }
                           placeholder="Dán link hoặc ID thư mục Drive (tùy chọn — bỏ trống để tìm toàn Drive)"
-                          className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 font-mono text-[11px]"
                         />
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -855,7 +783,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     message: 'Đã đăng xuất Google Drive.',
                                   });
                                 }}
-                                className="min-h-[40px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] text-neutral-600 dark:text-[#A6ADB9] hover:text-red-500 flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+                                className="min-h-[40px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] text-neutral-600 dark:text-[#A6ADB9] hover:text-red-500 flex items-center gap-1.5 text-xs font-medium cursor-pointer"
                               >
                                 <LogOut className="w-3.5 h-3.5" />
                                 <span>Đăng xuất</span>
@@ -905,7 +833,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           )}
                         </div>
 
-                        <details className="rounded-xl border border-neutral-200 dark:border-[#242936] bg-neutral-50 dark:bg-[#0F1218] px-3 py-2 text-[11px] text-neutral-600 dark:text-[#9DA3AE]">
+                        <details className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#242936] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 py-2 text-[11px] text-neutral-600 dark:text-[#9DA3AE]">
                           <summary className="cursor-pointer font-medium text-neutral-800 dark:text-[#E5E0D5]">
                             Hướng dẫn tạo OAuth Client ID (chỉ làm 1 lần)
                           </summary>
@@ -928,7 +856,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               này:
                               {currentOrigin && (
                                 <div className="mt-1 flex items-center gap-1.5">
-                                  <code className="flex-1 truncate rounded-lg bg-white dark:bg-[#151822] border border-neutral-200 dark:border-[#262B38] px-2 py-1 font-mono text-[10px]">
+                                  <code className="flex-1 truncate rounded-lg sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] border sepia:border-[#DFD2B6] dark:border-[#262B38] px-2 py-1 font-mono text-[10px]">
                                     {currentOrigin}
                                   </code>
                                   <button
@@ -942,7 +870,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         // ignore clipboard error
                                       }
                                     }}
-                                    className="min-h-[28px] px-2 rounded-lg border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#151822] text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
+                                    className="min-h-[28px] px-2 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
                                   >
                                     <Copy className="w-3 h-3" />
                                     <span>{copiedOrigin ? 'Đã chép' : 'Chép'}</span>
@@ -974,7 +902,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             })
                           }
                           placeholder="https://script.google.com/macros/s/AKfycb.../exec"
-                          className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 font-mono text-[11px]"
                         />
                         <div className="relative flex items-center">
                           <input
@@ -990,7 +918,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               })
                             }
                             placeholder="BRIDGE_SECRET (Script Properties)"
-                            className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] pl-3 pr-10 font-mono text-[11px]"
+                            className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] pl-3 pr-10 font-mono text-[11px]"
                           />
                           <button
                             type="button"
@@ -1014,7 +942,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             })
                           }
                           placeholder="ID thư mục gốc trên Drive (tùy chọn — bỏ trống để tìm toàn Drive)"
-                          className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-[#262B38] bg-neutral-50 dark:bg-[#0F1218] px-3 font-mono text-[11px]"
+                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 font-mono text-[11px]"
                         />
                       </>
                     )}
@@ -1089,7 +1017,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               setDriveBackupBusy(false);
                             }
                           }}
-                          className="flex-1 min-h-[40px] px-3 rounded-xl border border-neutral-200 dark:border-[#272D3B] bg-neutral-50 dark:bg-[#0F1218] text-neutral-800 dark:text-[#E5E0D5] font-medium flex items-center justify-center gap-1.5 hover:border-[#C89B54] disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                          className="flex-1 min-h-[40px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] text-neutral-800 dark:text-[#E5E0D5] font-medium flex items-center justify-center gap-1.5 hover:border-[#C89B54] disabled:opacity-40 whitespace-nowrap cursor-pointer"
                         >
                           {driveBackupBusy ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -1116,7 +1044,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })()}
 
-              <div className="flex items-center justify-between rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#151822] p-4">
+              <div className="flex items-center justify-between rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#151822] p-4">
                 <div className="text-xs">
                   <div className="font-medium text-neutral-900 dark:text-[#F3F0E8]">
                     Cài đặt ứng dụng PWA
@@ -1130,146 +1058,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: RULE DOCS MANAGER + LIVE DEADLOCK UNIT TEST */}
-          {tab === 'rules' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-1.5">
-                  {ALL_RULE_DOC_OPTIONS.map((opt) => {
-                    const hasDoc = ruleDocs.some((d) => d.doc_key === opt.key);
-                    return (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => setSelectedDocKey(opt.key)}
-                        className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-medium border cursor-pointer ${
-                          selectedDocKey === opt.key
-                            ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
-                            : hasDoc
-                              ? 'border-emerald-500/40 bg-emerald-500/5 text-neutral-700 dark:text-[#D5D0C5]'
-                              : 'border-neutral-200 dark:border-[#232836] text-neutral-400 dark:text-[#6E7685]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {onSeedDefaultSkills && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const count = await onSeedDefaultSkills(false);
-                        setSavedNotice(
-                          count > 0
-                            ? `Đã nạp ${count} Skill bản App vào Tài liệu luật (bạn có thể sửa tự do ngay tại đây).`
-                            : 'Cả 10 Skill đều đã có dữ liệu — bạn có thể chỉnh sửa trực tiếp từng mục.',
-                        );
-                        setTimeout(() => setSavedNotice(null), 3000);
-                      }}
-                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-[#C89B54]/45 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-xs font-medium hover:bg-[#C89B54]/20 cursor-pointer"
-                      title="Nạp 10 Skill mẫu vào các ô đang trống (không ghi đè skill bạn đã tự sửa)"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Nạp 10 Skill mẫu</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowRuleDrivePicker((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                      showRuleDrivePicker
-                        ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
-                        : 'border-neutral-200 dark:border-[#272D3B] text-neutral-700 dark:text-[#D5D0C5] hover:border-[#C89B54]'
-                    }`}
-                    title="Tự lưu bản dự phòng trước khi ghi đè tài liệu luật"
-                  >
-                    <CloudDownload className="w-3.5 h-3.5" />
-                    <span>Kéo từ Drive</span>
-                  </button>
-                </div>
-              </div>
-
-              <DriveFilePickerPanel
-                open={showRuleDrivePicker}
-                driveBridge={draft.driveBridge}
-                title={`Kéo tài liệu ${selectedDocKey.toUpperCase()} từ Google Drive`}
-                confirmHint={`Tự động tạo bản sao lưu trước khi ghi đè nội dung ${selectedDocKey.toUpperCase()}.`}
-                onClose={() => setShowRuleDrivePicker(false)}
-                onSelectMarkdown={async (file) => {
-                  const updatedDoc = buildRuleDocPayload(selectedDocKey, file.markdown, file.name);
-                  setDocContentDraft(file.markdown);
-                  if (onImportRuleDocFromDrive) {
-                    await onImportRuleDocFromDrive(updatedDoc, file.name);
-                  } else {
-                    await onSaveRuleDoc(updatedDoc);
-                  }
-                  setSavedNotice(
-                    `Đã sao lưu & kéo "${file.name}" ghi đè ${selectedDocKey.toUpperCase()}.`,
-                  );
-                  setTimeout(() => setSavedNotice(null), 2800);
-                }}
-              />
-
-              <textarea
-                rows={10}
-                value={docContentDraft}
-                onChange={(e) => setDocContentDraft(e.target.value)}
-                className="w-full rounded-2xl border border-neutral-200 dark:border-[#262B38] bg-white dark:bg-[#0F1218] p-3.5 text-xs font-mono leading-relaxed text-neutral-800 dark:text-[#EAE6DD]"
-              />
-
-              {/* Kiểm tra xung đột luật trực tiếp */}
-              {(selectedDocKey === '00d' ||
-                selectedDocKey === '00c' ||
-                selectedDocKey.startsWith('tone_')) && (
-                <div
-                  className={`rounded-2xl border p-3 text-xs space-y-1.5 ${
-                    liveDeadlockReport.issues.length === 0
-                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                      : 'border-red-500/50 bg-red-500/12 text-red-700 dark:text-red-300'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 font-medium">
-                    {liveDeadlockReport.issues.length === 0 ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    ) : (
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                    )}
-                    <span>
-                      Kiểm tra xung đột luật (00d ↔ 00c ↔ Tông 1–4):{' '}
-                      {liveDeadlockReport.issues.length === 0
-                        ? `An toàn (${liveDeadlockReport.checkedRules} luật, 0 xung đột)`
-                        : `Phát hiện ${liveDeadlockReport.issues.length} xung đột!`}
-                    </span>
-                  </div>
-                  {liveDeadlockReport.issues.map((issue) => (
-                    <div
-                      key={issue.id}
-                      className="pl-6 text-[11px] text-red-700 dark:text-red-200"
-                    >
-                      • [{issue.sourceRule} ↔ {issue.targetRule}] {issue.summary}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleSaveDoc}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Lưu {selectedDocKey}</span>
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-neutral-200 dark:border-[#1E222E] flex justify-end gap-2">
+        <div className="px-5 py-3 border-t sepia:border-[#DFD2B6] dark:border-[#1E222E] flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}

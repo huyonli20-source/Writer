@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Settings } from 'lucide-react';
 import { ManuscriptEditor } from './components/canvas/ManuscriptEditor';
 import { TopMicroBar } from './components/canvas/TopMicroBar';
 import { BottomPill, type SheetTabId } from './components/navigation/BottomPill';
@@ -66,9 +67,6 @@ const DriveBatchSyncDrawer = lazy(() =>
   import('./components/sheets/DriveBatchSyncDrawer').then((m) => ({
     default: m.DriveBatchSyncDrawer,
   })),
-);
-const BottomSheet = lazy(() =>
-  import('./components/navigation/BottomSheet').then((m) => ({ default: m.BottomSheet })),
 );
 const PinLockScreen = lazy(() =>
   import('./components/PinLockScreen').then((m) => ({ default: m.PinLockScreen })),
@@ -176,8 +174,9 @@ export default function App() {
 
   // Active UI state
   const [activeChapterId, setActiveChapterId] = useState<string>('');
-  const [activeSheet, setActiveSheet] = useState<SheetTabId | null>(null);
-  const [codexInitialTab, setCodexInitialTab] = useState<'active' | 'rpg' | 'archive' | 'vault'>('active');
+  const [activeSheet, setActiveSheet] = useState<SheetTabId>('write');
+  const [vaultSubTab, setVaultSubTab] = useState<'arc' | 'active' | 'laws' | 'rpg' | 'archive' | 'vault'>('arc');
+  const [reviewInitialTab, setReviewInitialTab] = useState<'errors' | 'deadlock' | 'lockin' | 'evolution'>('errors');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [driveBatchConfig, setDriveBatchConfig] = useState<DriveBridgeConfig | null>(null);
   const [hideTopBar, setHideTopBar] = useState(false);
@@ -749,7 +748,7 @@ export default function App() {
       await adapterRef.current.saveChapter(created);
       setChapters((prev) => [...prev, created]);
       setActiveChapterId(created.id);
-      setActiveSheet(null);
+      setActiveSheet('write');
       showToast(`Đã tạo Chương ${nextNum}.`);
     },
     [project, chapters, showToast],
@@ -1043,6 +1042,29 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     },
     [showToast],
   );
+
+  const handleDeleteBackup = useCallback(
+    async (snapshotId: string) => {
+      if (!adapterRef.current) return;
+      await adapterRef.current.deleteBackupSnapshot(snapshotId);
+      setBackupSnapshots((prev) => prev.filter((s) => s.id !== snapshotId));
+      showToast('Đã xóa bản sao lưu.');
+    },
+    [showToast],
+  );
+
+  const handleClearOldBackups = useCallback(async () => {
+    if (!adapterRef.current) return;
+    const sorted = [...backupSnapshots].sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    );
+    const keepIds = new Set(sorted.slice(0, 3).map((s) => s.id));
+    const toDelete = sorted.slice(3);
+    if (toDelete.length === 0) return;
+    await Promise.all(toDelete.map((s) => adapterRef.current!.deleteBackupSnapshot(s.id)));
+    setBackupSnapshots((prev) => prev.filter((s) => keepIds.has(s.id)));
+    showToast(`Đã dọn ${toDelete.length} bản sao lưu cũ (giữ 3 bản mới nhất).`);
+  }, [backupSnapshots, showToast]);
 
   // ReviewLockSheet handlers
   const handleApplyDeltaItem = useCallback(
@@ -1476,7 +1498,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         status: 'drafting',
       };
       await persistChapter(updated);
-      setActiveSheet(null);
+      setActiveSheet('write');
       showToast('Đã đưa bản thảo lên khung viết & lưu bản nháp AI.');
     },
     [activeChapter, persistChapter, showToast],
@@ -2125,138 +2147,113 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     );
   }
 
-  const sheetConfig: Record<SheetTabId, { title: string; subtitle: string }> = {
-    arc: {
-      title: 'Chặng & Đề cương',
-      subtitle: `${project.title} · ${arcs.length} chặng · ${chapters.length} chương`,
-    },
-    codex: {
-      title: 'Hồ sơ, Chỉ số & Sao lưu',
-      subtitle: `${codexEntries.filter((e) => e.status !== 'archived').length} đang dùng · ${knowledgeMatrix.length} rào nhận thức · ${backupSnapshots.length} bản sao lưu`,
-    },
+  const screenMeta: Record<Exclude<SheetTabId, 'write'>, { title: string; subtitle: string }> = {
     agent: {
-      title: 'Quy trình AI 7 bước',
+      title: 'Trợ lý AI 7 bước',
       subtitle: `Ch.${activeChapter.chapter_num} · Điểm dừng duyệt, kiểm tra dữ liệu & dự phòng`,
     },
+    vault: {
+      title: 'Hồ sơ & Chặng',
+      subtitle: `${arcs.length} chặng · ${chapters.length} chương · ${codexEntries.filter((e) => e.status !== 'archived').length} hồ sơ · ${backupSnapshots.length} sao lưu`,
+    },
     review: {
-      title: 'Duyệt, Khóa sổ & So sánh bản sửa',
-      subtitle: 'Soát từ cấm · Áp dụng sửa tự động · Khóa sổ an toàn',
+      title: 'Kiểm duyệt & Luật',
+      subtitle: `Ch.${activeChapter.chapter_num} · ${lintReport.matches.length} lỗi từ cấm · Kho luật & khóa sổ`,
     },
   };
 
+  const renderScreenHeader = (tab: Exclude<SheetTabId, 'write'>) => (
+    <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#DDD0B3] dark:bg-[#0E1014]/95 dark:border-[#1E222B] oled:bg-black/95 oled:border-[#1A1D24] backdrop-blur-md">
+      <div className="max-w-3xl mx-auto h-14 px-4 sm:px-6 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-display text-base sm:text-lg font-semibold leading-tight text-[#231B12] dark:text-[#F3F0E8] truncate">
+            {screenMeta[tab].title}
+          </h1>
+          <p className="text-[11px] text-[#6F5F4B] dark:text-[#8E95A2] truncate">
+            {screenMeta[tab].subtitle}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#5D4E3B] hover:text-[#2A2117] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#191D26] nf-tap cursor-pointer shrink-0"
+          aria-label="Mở cài đặt phòng viết"
+        >
+          <Settings className="w-[18px] h-[18px]" />
+        </button>
+      </div>
+    </header>
+  );
+
   return (
     <div className="min-h-screen nf-canvas-bg selection:bg-[#C89B54]/30">
-      <TopMicroBar
-        project={project}
-        chapter={activeChapter}
-        wordCount={lintReport.wordCount}
-        lintIssueCount={lintReport.matches.length}
-        saveState={saveState}
-        storageMode={settings.storageMode}
-        isPipelineRunning={isPipelineRunning}
-        hidden={hideTopBar}
-        theme={settings.theme}
-        readerFont={settings.readerFont}
-        readerFontSize={settings.readerFontSize}
-        onOpenArcSheet={() => setActiveSheet('arc')}
-        onOpenReviewSheet={() => setActiveSheet('review')}
-        onChangeTheme={(theme) => handleSaveSettings({ ...settings, theme })}
-        onChangeReaderFont={(readerFont) => handleSaveSettings({ ...settings, readerFont })}
-        onChangeReaderFontSize={(readerFontSize) =>
-          handleSaveSettings({ ...settings, readerFontSize })
-        }
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
+      {/* TAB 1: VIẾT (Full-Screen Editorial Canvas) */}
+      {activeSheet === 'write' && (
+        <>
+          <TopMicroBar
+            project={project}
+            chapter={activeChapter}
+            wordCount={lintReport.wordCount}
+            lintIssueCount={lintReport.matches.length}
+            saveState={saveState}
+            storageMode={settings.storageMode}
+            isPipelineRunning={isPipelineRunning}
+            hidden={hideTopBar}
+            theme={settings.theme}
+            readerFont={settings.readerFont}
+            readerFontSize={settings.readerFontSize}
+            onOpenArcSheet={() => {
+              setVaultSubTab('arc');
+              setActiveSheet('vault');
+            }}
+            onOpenReviewSheet={() => {
+              setReviewInitialTab('errors');
+              setActiveSheet('review');
+            }}
+            onChangeTheme={(theme) => handleSaveSettings({ ...settings, theme })}
+            onChangeReaderFont={(readerFont) => handleSaveSettings({ ...settings, readerFont })}
+            onChangeReaderFontSize={(readerFontSize) =>
+              handleSaveSettings({ ...settings, readerFontSize })
+            }
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
 
-      <main>
-        <ManuscriptEditor
-          project={project}
-          chapter={activeChapter}
-          arc={activeArc ?? undefined}
-          povCharacter={povCharacter}
-          rpgState={activeRpgState}
-          lintReport={lintReport}
-          readerFont={settings.readerFont}
-          readerFontSize={settings.readerFontSize}
-          onChangeContent={handleChangeContent}
-          onApplySingleFix={handleApplySingleFix}
-          onApplyAllDeterministicFixes={handleApplyAllDeterministicFixes}
-          onScrollDirectionChange={setHideTopBar}
-          onVirtualKeyboardChange={setIsKeyboardOpen}
-          onOpenAgentSheet={() => setActiveSheet('agent')}
-          onOpenReviewSheet={() => setActiveSheet('review')}
-          onOpenCodexRpg={() => {
-            setCodexInitialTab('rpg');
-            setActiveSheet('codex');
-          }}
-          onRenameChapter={handleRenameChapter}
-        />
-      </main>
+          <main>
+            <ManuscriptEditor
+              project={project}
+              chapter={activeChapter}
+              arc={activeArc ?? undefined}
+              povCharacter={povCharacter}
+              rpgState={activeRpgState}
+              lintReport={lintReport}
+              readerFont={settings.readerFont}
+              readerFontSize={settings.readerFontSize}
+              onChangeContent={handleChangeContent}
+              onApplySingleFix={handleApplySingleFix}
+              onApplyAllDeterministicFixes={handleApplyAllDeterministicFixes}
+              onScrollDirectionChange={setHideTopBar}
+              onVirtualKeyboardChange={setIsKeyboardOpen}
+              onOpenAgentSheet={() => setActiveSheet('agent')}
+              onOpenReviewSheet={() => {
+                setReviewInitialTab('errors');
+                setActiveSheet('review');
+              }}
+              onOpenCodexRpg={() => {
+                setVaultSubTab('rpg');
+                setActiveSheet('vault');
+              }}
+              onRenameChapter={handleRenameChapter}
+            />
+          </main>
+        </>
+      )}
 
-      <BottomPill
-        activeSheet={activeSheet}
-        lintCount={lintReport.matches.length}
-        isPipelineRunning={isPipelineRunning}
-        hidden={isKeyboardOpen}
-        onSelectSheet={(sheet) => {
-          if (sheet === 'codex') setCodexInitialTab('active');
-          setActiveSheet((prev) => (prev === sheet ? null : sheet));
-        }}
-      />
-
-      {activeSheet && (
-        <Suspense fallback={null}>
-          <BottomSheet
-            open={Boolean(activeSheet)}
-            title={sheetConfig[activeSheet].title}
-            subtitle={sheetConfig[activeSheet].subtitle}
-            onClose={() => setActiveSheet(null)}
-          >
-          <Suspense fallback={<SheetSuspenseFallback />}>
-            {activeSheet === 'arc' && (
-              <ArcSheet
-                arcs={arcs}
-                chapters={chapters}
-                activeChapterId={activeChapter.id}
-                driveBridge={settings.driveBridge}
-                onSelectChapter={(id) => {
-                  setActiveChapterId(id);
-                  setActiveSheet(null);
-                }}
-                onCreateChapter={handleCreateChapter}
-                onRenameChapter={handleRenameChapter}
-                onDeleteChapter={handleDeleteChapter}
-                onUploadArcMarkdown={handleUploadArcMarkdown}
-                onSyncSection1ToCodex={handleSyncSection1ToCodex}
-                onCreateArc={handleCreateArc}
-              />
-            )}
-
-            {activeSheet === 'codex' && (
-              <CodexSheet
-                projectId={project.id}
-                currentChapterNum={activeChapter.chapter_num}
-                codexEntries={codexEntries}
-                knowledgeMatrix={knowledgeMatrix}
-                rpgState={activeRpgState}
-                codexHistory={codexHistory}
-                backupSnapshots={backupSnapshots}
-                initialSubTab={codexInitialTab}
-                onSaveCodexEntry={handleSaveCodexEntry}
-                onDeleteCodexEntry={handleDeleteCodexEntry}
-                onSaveKnowledgeEntry={handleSaveKnowledgeEntry}
-                onDeleteKnowledgeEntry={handleDeleteKnowledgeEntry}
-                onSaveRpgState={handleSaveRpgState}
-                onCreateManualBackup={handleCreateManualBackup}
-                onRestoreBackup={handleRestoreBackup}
-                onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
-                onImportCodex01Items={handleImportCodex01Items}
-                doc00bContent={ruleDocs.find((d) => d.doc_key === '00b')?.content_md ?? ''}
-                onImportLawCodexItems={handleImportLawCodexItems}
-              />
-            )}
-
-            {activeSheet === 'agent' && (
+      {/* TAB 2: TRỢ LÝ AI (Full-Screen) */}
+      {activeSheet === 'agent' && (
+        <div className="min-h-screen flex flex-col">
+          {renderScreenHeader('agent')}
+          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-28">
+            <Suspense fallback={<SheetSuspenseFallback />}>
               <AgentSheet
                 project={project}
                 chapter={activeChapter}
@@ -2344,9 +2341,98 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 onAcceptAllSoftFixes={handleAcceptAllSoftFixes}
                 onCommitLockinDelta={handleCommitLockinDelta}
               />
-            )}
+            </Suspense>
+          </main>
+        </div>
+      )}
 
-            {activeSheet === 'review' && (
+      {/* TAB 3: HỒ SƠ & CHẶNG (Full-Screen unified with scrollable sub-tabs) */}
+      {activeSheet === 'vault' && (
+        <div className="min-h-screen flex flex-col">
+          {renderScreenHeader('vault')}
+          <div className="sticky top-[57px] z-20 border-b sepia:border-[#DFD2B6]/80 dark:border-[#222733]/80 oled:border-[#1D2029] sepia:bg-[#F4ECD8]/95 dark:bg-[#0E1014]/95 oled:bg-black/95 backdrop-blur-md">
+            <div className="max-w-3xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap">
+              {(
+                [
+                  { id: 'arc', label: 'Chặng & Chương' },
+                  { id: 'active', label: '01. Đang dùng' },
+                  { id: 'laws', label: 'Luật' },
+                  { id: 'rpg', label: 'Chỉ số' },
+                  { id: 'archive', label: '02. Kho lưu' },
+                  { id: 'vault', label: 'Sao lưu' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setVaultSubTab(tab.id)}
+                  className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
+                    vaultSubTab === tab.id
+                      ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467] shadow-xs'
+                      : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-[#6F5F4B] dark:text-[#8E95A2]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-28">
+            <Suspense fallback={<SheetSuspenseFallback />}>
+              {vaultSubTab === 'arc' ? (
+                <ArcSheet
+                  arcs={arcs}
+                  chapters={chapters}
+                  activeChapterId={activeChapter.id}
+                  driveBridge={settings.driveBridge}
+                  onSelectChapter={(id) => {
+                    setActiveChapterId(id);
+                    setActiveSheet('write');
+                  }}
+                  onCreateChapter={handleCreateChapter}
+                  onRenameChapter={handleRenameChapter}
+                  onDeleteChapter={handleDeleteChapter}
+                  onUploadArcMarkdown={handleUploadArcMarkdown}
+                  onSyncSection1ToCodex={handleSyncSection1ToCodex}
+                  onCreateArc={handleCreateArc}
+                />
+              ) : (
+                <CodexSheet
+                  projectId={project.id}
+                  currentChapterNum={activeChapter.chapter_num}
+                  codexEntries={codexEntries}
+                  knowledgeMatrix={knowledgeMatrix}
+                  rpgState={activeRpgState}
+                  codexHistory={codexHistory}
+                  backupSnapshots={backupSnapshots}
+                  externalSubTab={vaultSubTab}
+                  hideInternalTabBar
+                  onSaveCodexEntry={handleSaveCodexEntry}
+                  onDeleteCodexEntry={handleDeleteCodexEntry}
+                  onSaveKnowledgeEntry={handleSaveKnowledgeEntry}
+                  onDeleteKnowledgeEntry={handleDeleteKnowledgeEntry}
+                  onSaveRpgState={handleSaveRpgState}
+                  onCreateManualBackup={handleCreateManualBackup}
+                  onRestoreBackup={handleRestoreBackup}
+                  onDeleteBackup={handleDeleteBackup}
+                  onClearOldBackups={handleClearOldBackups}
+                  onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
+                  onImportCodex01Items={handleImportCodex01Items}
+                  doc00bContent={ruleDocs.find((d) => d.doc_key === '00b')?.content_md ?? ''}
+                  onImportLawCodexItems={handleImportLawCodexItems}
+                />
+              )}
+            </Suspense>
+          </main>
+        </div>
+      )}
+
+      {/* TAB 4: KIỂM DUYỆT & LUẬT (Full-Screen) */}
+      {activeSheet === 'review' && (
+        <div className="min-h-screen flex flex-col">
+          {renderScreenHeader('review')}
+          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pb-28">
+            <Suspense fallback={<SheetSuspenseFallback />}>
               <ReviewLockSheet
                 chapter={activeChapter}
                 allChapters={chapters}
@@ -2359,6 +2445,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 humanEditDiffs={humanEditDiffs}
                 activeRun={activeRun}
                 isPipelineRunning={isPipelineRunning}
+                initialSubTab={reviewInitialTab}
                 onApplySingleFix={handleApplySingleFix}
                 onApplyAllDeterministicFixes={handleApplyAllDeterministicFixes}
                 onUndoHardPatch={handleUndoHardPatch}
@@ -2372,17 +2459,27 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 onSaveRuleDoc={handleSaveRuleDoc}
                 onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
               />
-            )}
-          </Suspense>
-          </BottomSheet>
-        </Suspense>
+            </Suspense>
+          </main>
+        </div>
       )}
+
+      <BottomPill
+        activeSheet={activeSheet}
+        lintCount={lintReport.matches.length}
+        isPipelineRunning={isPipelineRunning}
+        hidden={activeSheet === 'write' && isKeyboardOpen}
+        onSelectSheet={(sheet) => {
+          if (sheet === 'review') setReviewInitialTab('errors');
+          setActiveSheet(sheet);
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }}
+      />
 
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsModal
             open={settingsOpen}
-            projectId={project.id}
             settings={settings}
             ruleDocs={ruleDocs}
             syncProgress={syncProgress}
@@ -2393,10 +2490,11 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
               setPinLocked(true);
             }}
             onClose={() => setSettingsOpen(false)}
+            onOpenRuleLibrary={() => {
+              setReviewInitialTab('deadlock');
+              setActiveSheet('review');
+            }}
             onSaveSettings={handleSaveSettings}
-            onSaveRuleDoc={handleSaveRuleDoc}
-            onSeedDefaultSkills={handleSeedDefaultSkills}
-            onImportRuleDocFromDrive={handleImportRuleDocFromDrive}
             onOpenDriveBatchDrawer={(cfg) => setDriveBatchConfig(cfg)}
             onPushBackupToDrive={handlePushBackupToDrive}
             onSyncLocalToCloud={handleSyncLocalToCloud}

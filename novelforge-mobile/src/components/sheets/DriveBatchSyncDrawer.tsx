@@ -71,7 +71,7 @@ function badgeForDoc(file: DriveFileItem): { label: string; className: string } 
   }
   return {
     label: 'KHÁC',
-    className: 'bg-neutral-500/10 text-neutral-500 dark:text-[#8E95A2] border-neutral-300 dark:border-[#2A3040]',
+    className: 'bg-neutral-500/10 text-neutral-500 dark:text-[#8E95A2] sepia:border-[#D5C6A5] dark:border-[#2A3040]',
   };
 }
 
@@ -289,7 +289,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
                 return (
                 <div
                   key={doc.fileId}
-                  className="rounded-xl bg-white dark:bg-[#121620] border border-emerald-500/20 p-3 space-y-2"
+                  className="rounded-xl sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#121620] border border-emerald-500/20 p-3 space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium truncate">{doc.name}</span>
@@ -355,7 +355,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
                     className={`w-full min-h-[50px] rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
                       checked
                         ? 'border-[#C89B54] bg-[#C89B54]/10'
-                        : 'border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#141720] hover:border-[#C89B54]/60'
+                        : 'sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#141720] hover:border-[#C89B54]/60'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -391,7 +391,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
         </div>
 
         {/* Footer CTA */}
-        <div className="px-5 py-3.5 border-t border-neutral-200 dark:border-[#1E222E] flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 border-t sepia:border-[#DFD2B6] dark:border-[#1E222E] flex items-center justify-between gap-3">
           <span className="text-[11px] font-mono text-neutral-500 dark:text-[#8E95A2]">
             Đã chọn {selectedIds.size}/20 tệp
           </span>

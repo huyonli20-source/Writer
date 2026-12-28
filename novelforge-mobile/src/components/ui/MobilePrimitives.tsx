@@ -119,7 +119,7 @@ export const SheetActionFooter: React.FC<SheetActionFooterProps> = ({
   className = '',
 }) => (
   <div
-    className={`sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 mt-5 px-4 sm:px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t sepia:border-[#DFD2B6] sepia:bg-[#F7F0DE]/95 dark:border-[#222733] dark:bg-[#13161E]/95 oled:border-[#1B1E26] oled:bg-[#090A0D]/95 backdrop-blur-md z-10 ${className}`}
+    className={`sticky bottom-[82px] mt-5 p-2.5 rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/95 dark:border-[#232836] dark:bg-[#13161E]/95 oled:border-[#1D2029] oled:bg-[#090A0D]/95 backdrop-blur-md shadow-lg shadow-black/10 dark:shadow-black/40 z-10 ${className}`}
   >
     {children}
   </div>

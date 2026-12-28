@@ -4,6 +4,7 @@ import {
   ClipboardCopy,
   Edit3,
   Eye,
+  MoreHorizontal,
   Redo2,
   Sparkles,
   Square,
@@ -103,6 +104,26 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const [copiedPublish, setCopiedPublish] = useState(false);
   const [ttsSpeaking, setTtsSpeaking] = useState(false);
   const [ttsRate, setTtsRate] = useState<number>(1.2);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
   const [localDraft, setLocalDraft] = useState<string>(chapter.human_final_draft || '');
@@ -502,10 +523,10 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
               );
             })()}
 
-            {/* Segmented Mode Control + Quick Utility Actions */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-0.5">
+            {/* Segmented Mode Control + Overflow Utility Menu (single row on mobile) */}
+            <div className="flex items-center justify-between gap-2.5 pt-0.5">
               {/* Segmented Inline Lint View vs Direct Write Mode */}
-              <div className="grid grid-cols-2 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#151820] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
+              <div className="flex-1 min-w-0 grid grid-cols-2 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#151820] dark:border-[#242934] oled:bg-[#0D0F14] oled:border-[#1F232D] border">
                 <button
                   type="button"
                   onClick={() => {
@@ -539,47 +560,90 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 </button>
               </div>
 
-              {/* Mobile Quick Utility Strip: TTS Proofread + Speed + Chép đăng truyện */}
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+              {/* Overflow Utility Menu (⋯): TTS Proofread + Speed + Chép đăng */}
+              <div className="relative shrink-0" ref={moreMenuRef}>
                 <button
                   type="button"
-                  onClick={handleToggleTts}
-                  className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
-                    ttsSpeaking
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border nf-tap cursor-pointer ${
+                    moreMenuOpen || ttsSpeaking
                       ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
                       : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54]'
                   }`}
+                  aria-label="Tiện ích chương: Nghe duyệt, Tốc độ, Chép đăng"
+                  aria-expanded={moreMenuOpen}
                 >
-                  {ttsSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-4 h-4" />}
-                  <span>{ttsSpeaking ? 'Dừng đọc' : 'Nghe duyệt'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const idx = TTS_RATES.indexOf(ttsRate as (typeof TTS_RATES)[number]);
-                    const nextRate = TTS_RATES[(idx + 1) % TTS_RATES.length];
-                    setTtsRate(nextRate);
-                  }}
-                  className="min-h-[44px] min-w-[48px] px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] font-mono text-xs font-medium text-[#6F5F4B] dark:text-[#A6ADB9] hover:border-[#C89B54] nf-tap shrink-0 cursor-pointer"
-                  title="Đổi tốc độ đọc giọng tiếng Việt"
-                >
-                  {ttsRate}x
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyPublish}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0D0F14] text-xs font-medium text-[#5D4E3B] dark:text-[#A6ADB9] hover:border-[#C89B54] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
-                  title="Dọn dòng trống dư và ghép sẵn tiêu đề chương để đăng truyện"
-                >
-                  {copiedPublish ? (
-                    <Check className="w-4 h-4 text-emerald-500" />
+                  {ttsSpeaking ? (
+                    <Volume2 className="w-4 h-4 animate-pulse" />
                   ) : (
-                    <ClipboardCopy className="w-4 h-4" />
+                    <MoreHorizontal className="w-5 h-5" />
                   )}
-                  <span>{copiedPublish ? 'Đã chép sạch' : 'Chép đăng'}</span>
                 </button>
+
+                {moreMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Tiện ích chương"
+                    className="absolute right-0 top-[52px] w-56 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#141821] oled:border-[#242834] oled:bg-[#0B0C10] shadow-2xl p-2 space-y-1.5 z-40 animate-nf-fade-in"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        handleToggleTts();
+                      }}
+                      className={`w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-2.5 text-xs font-medium nf-tap cursor-pointer ${
+                        ttsSpeaking
+                          ? 'bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
+                          : 'text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        {ttsSpeaking ? (
+                          <Square className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <Volume2 className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{ttsSpeaking ? 'Dừng đọc' : 'Nghe duyệt'}</span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const idx = TTS_RATES.indexOf(ttsRate as (typeof TTS_RATES)[number]);
+                        const nextRate = TTS_RATES[(idx + 1) % TTS_RATES.length];
+                        setTtsRate(nextRate);
+                      }}
+                      className="w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-2.5 text-xs font-medium text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
+                    >
+                      <span>Tốc độ đọc</span>
+                      <span className="font-mono text-[11px] px-2 py-0.5 rounded-lg border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#2B3242] dark:bg-[#1B202B] oled:bg-[#14171F] text-[#8C5E1A] dark:text-[#E2B467]">
+                        {ttsRate}x
+                      </span>
+                    </button>
+
+                    <div className="h-px sepia:bg-[#E7DCC3] dark:bg-[#232836] oled:bg-[#1A1D24] my-1" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        handleCopyPublish();
+                        setMoreMenuOpen(false);
+                      }}
+                      className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
+                    >
+                      {copiedPublish ? (
+                        <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                      ) : (
+                        <ClipboardCopy className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{copiedPublish ? 'Đã chép sạch' : 'Chép đăng'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </header>

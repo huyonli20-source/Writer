@@ -275,7 +275,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
     <div className="space-y-4">
       {/* Mode, Trạm dừng 1, Cấu hình AI & Lọc góc nhìn */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center p-0.5 rounded-xl bg-neutral-100 dark:bg-[#141720] border border-neutral-200 dark:border-[#242934]">
+        <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#141720] border sepia:border-[#DFD2B6] dark:border-[#242934]">
           {(
             [
               { id: 'scene_by_scene', label: 'Viết từng cảnh' },
@@ -288,7 +288,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
               onClick={() => onChangeMode(m.id)}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                 activeMode === m.id
-                  ? 'bg-white dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-sm'
+                  ? 'sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-sm'
                   : 'text-neutral-500 dark:text-[#8E95A2]'
               }`}
             >
@@ -311,7 +311,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
             className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
               settings.checkpoint1PauseEnabled
                 ? 'border-[#C89B54]/60 bg-[#C89B54]/10 text-[#9A6B26] dark:text-[#D4A359]'
-                : 'border-neutral-200 dark:border-[#272D3B] text-neutral-500 dark:text-[#8E95A2]'
+                : 'sepia:border-[#DFD2B6] dark:border-[#272D3B] text-neutral-500 dark:text-[#8E95A2]'
             }`}
             title="Dừng tại Trạm dừng 1 sau Bước 2 để duyệt dàn ý trước khi AI viết"
           >
@@ -326,7 +326,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
               className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
                 settings.fastOutlineMode
                   ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'border-neutral-200 dark:border-[#272D3B] text-neutral-500 dark:text-[#8E95A2]'
+                  : 'sepia:border-[#DFD2B6] dark:border-[#272D3B] text-neutral-500 dark:text-[#8E95A2]'
               }`}
               title="Gộp Bước 1 + Bước 2 thành 1 lượt gọi AI (tự nạp nhánh 00b., 00c. và quét alias bằng code)"
             >
@@ -340,7 +340,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
             className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
               showModelMatrix
                 ? 'border-[#C89B54] bg-[#C89B54]/15 text-[#9A6B26] dark:text-[#E2B467]'
-                : 'border-neutral-200 dark:border-[#272D3B] text-neutral-600 dark:text-[#A6ADB9]'
+                : 'sepia:border-[#DFD2B6] dark:border-[#272D3B] text-neutral-600 dark:text-[#A6ADB9]'
             }`}
           >
             <Cpu className="w-3.5 h-3.5" />
@@ -353,7 +353,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
             className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
               settings.fogOfWarEnabled
                 ? 'border-[#C89B54]/60 bg-[#C89B54]/10 text-[#9A6B26] dark:text-[#D4A359]'
-                : 'border-neutral-200 dark:border-[#272D3B] text-neutral-500'
+                : 'sepia:border-[#DFD2B6] dark:border-[#272D3B] text-neutral-500'
             }`}
             title="Chặn bí mật nhân vật góc nhìn chưa biết theo Ma trận nhận thức"
           >
@@ -367,12 +367,12 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
 
       {/* Inline Model & Thinking Matrix Selector */}
       {showModelMatrix && (
-        <div className="rounded-2xl border border-[#C89B54]/45 bg-white dark:bg-[#12151D] p-3.5 space-y-3 text-xs">
+        <div className="rounded-2xl border border-[#C89B54]/45 sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-3.5 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
               Mô hình AI &amp; Mức suy luận
             </span>
-            <div className="flex items-center p-0.5 rounded-xl bg-neutral-100 dark:bg-[#161A24] border border-neutral-200 dark:border-[#242934]">
+            <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#161A24] border sepia:border-[#DFD2B6] dark:border-[#242934]">
               {(
                 [
                   { id: 'global', label: 'Dùng chung' },
@@ -385,7 +385,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                   onClick={() => onUpdateSettings({ ...settings, routingMode: rm.id })}
                   className={`min-h-[32px] px-3 rounded-lg text-xs font-medium cursor-pointer ${
                     settings.routingMode === rm.id
-                      ? 'bg-white dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-xs'
+                      ? 'sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#232836] text-neutral-950 dark:text-[#F7F4EC] shadow-xs'
                       : 'text-neutral-500 dark:text-[#8E95A2]'
                   }`}
                 >
@@ -407,7 +407,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                     thinkingLevel: nextProv === 'deepseek' ? 'off' : 'medium',
                   });
                 }}
-                className="min-h-[38px] px-2.5 rounded-xl border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] text-xs"
+                className="min-h-[38px] px-2.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0D1016] text-xs"
               >
                 <option value="gemini">Gemini</option>
                 <option value="deepseek">DeepSeek</option>
@@ -416,7 +416,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                 <select
                   value={settings.geminiModel}
                   onChange={(e) => onUpdateSettings({ ...settings, geminiModel: e.target.value })}
-                  className="min-h-[38px] px-2.5 rounded-xl border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] text-xs font-mono"
+                  className="min-h-[38px] px-2.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0D1016] text-xs font-mono"
                 >
                   <option value="gemini-helium">gemini-helium</option>
                   <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
@@ -425,7 +425,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                 <select
                   value={settings.deepseekModel}
                   onChange={(e) => onUpdateSettings({ ...settings, deepseekModel: e.target.value })}
-                  className="min-h-[38px] px-2.5 rounded-xl border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] text-xs font-mono"
+                  className="min-h-[38px] px-2.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0D1016] text-xs font-mono"
                 >
                   <option value="deepseek-chat">deepseek-chat</option>
                   <option value="deepseek-reasoner">deepseek-reasoner</option>
@@ -445,7 +445,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                         : settings.deepseekModel,
                   })
                 }
-                className="min-h-[38px] px-2.5 rounded-xl border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] text-xs"
+                className="min-h-[38px] px-2.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0D1016] text-xs"
               >
                 {settings.aiProvider === 'deepseek' ? (
                   <>
@@ -505,7 +505,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                     <select
                       value={slot.provider}
                       onChange={(e) => updateSlot({ provider: e.target.value as AIProvider })}
-                      className="col-span-3 min-h-[34px] px-1 rounded-lg border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016]"
+                      className="col-span-3 min-h-[34px] px-1 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0D1016]"
                     >
                       <option value="gemini">Gemini</option>
                       <option value="deepseek">DeepSeek</option>
@@ -513,7 +513,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                     <select
                       value={slot.model}
                       onChange={(e) => updateSlot({ model: e.target.value })}
-                      className="col-span-4 min-h-[34px] px-1 rounded-lg border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016] font-mono"
+                      className="col-span-4 min-h-[34px] px-1 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0D1016] font-mono"
                     >
                       {slot.provider === 'gemini' ? (
                         <>
@@ -530,7 +530,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
                     <select
                       value={slot.thinking}
                       onChange={(e) => updateSlot({ thinking: e.target.value as ThinkingLevel })}
-                      className="col-span-3 min-h-[34px] px-1 rounded-lg border border-neutral-200 dark:border-[#262C3A] bg-neutral-50 dark:bg-[#0D1016]"
+                      className="col-span-3 min-h-[34px] px-1 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0D1016]"
                     >
                       {slot.provider === 'deepseek' ? (
                         <>
@@ -555,7 +555,7 @@ export const AgentSheet: React.FC<AgentSheetProps> = ({
       )}
 
       {/* Thống kê chi phí & Tỷ lệ tiết kiệm bộ nhớ đệm */}
-      <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] px-4 py-3 space-y-2.5 text-xs">
+      <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] px-4 py-3 space-y-2.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 tabular-nums text-neutral-600 dark:text-[#A6ADB9]">
             <span className="text-neutral-900 dark:text-[#F3F0E8] font-semibold">

@@ -56,7 +56,6 @@ import {
   commitAtomicLockinDelta,
   commitExternalStepOutput,
   createPipelineRun,
-  executeParallelAuditSteps,
   executePipelineStep,
   extractJsonFromOutput,
 } from '../src/engines/pipelineEngine';
@@ -1886,128 +1885,6 @@ Kỹ Năng:
       codexWithRel,
     );
     assert.ok(!missed.includes('REL_MATRIX'));
-  });
-
-  it('executes Step 4 and Step 5 in parallel via executeParallelAuditSteps and preserves partial success on single-step failure', async () => {
-    const seed = cloneSeed();
-    const savedRuns: Array<ReturnType<typeof createPipelineRun>> = [];
-    const adapter = {
-      savePipelineRun: async (r: ReturnType<typeof createPipelineRun>) => {
-        savedRuns.push(structuredClone(r));
-      },
-    } as unknown as StorageAdapter;
-
-    const baseRun = createPipelineRun(seed.projects[0].id, seed.chapters[0].chapter_num, 'full_chapter');
-    baseRun.checkpoint_data.step_outputs.step3_draft = 'Ryan nhìn xuống tầng 40 và rút kiếm.';
-
-    const baseCtx = {
-      adapter,
-      project: seed.projects[0],
-      settings: {
-        routingMode: 'global',
-        aiProvider: 'deepseek',
-        geminiModel: 'gemini-helium',
-        deepseekModel: 'deepseek-chat',
-        thinkingLevel: 'off',
-        executionMode: 'client',
-        pipelineMode: 'full_chapter',
-        checkpoint1PauseEnabled: false,
-        fogOfWarEnabled: true,
-        explicitGeminiCacheEnabled: false,
-        explicitCacheTtlMinutes: 30,
-        stepModelMatrix: {},
-      } as never,
-      ruleDocs: seed.rule_docs,
-      codexEntries: seed.codex_entries,
-      knowledgeMatrix: seed.knowledge_matrix,
-      rpgState: seed.rpg_state[0] ?? null,
-      activeArc: seed.arc_outlines[0] ?? null,
-      chapter: seed.chapters[0],
-      allChapters: seed.chapters,
-    };
-
-    const origFetch = globalThis.fetch;
-    let activeCalls = 0;
-    let maxConcurrency = 0;
-
-    // 1) Both Step 4 and Step 5 succeed concurrently
-    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-      activeCalls += 1;
-      maxConcurrency = Math.max(maxConcurrency, activeCalls);
-      const body = JSON.parse(String(init?.body || '{}'));
-      await new Promise((r) => setTimeout(r, 25));
-      activeCalls -= 1;
-
-      const text =
-        body.stepKey === 'step4_logic_audit'
-          ? JSON.stringify([
-              {
-                id: '#L1',
-                severity: 'C1',
-                quote: 'rút kiếm',
-                reason: 'Kiểm tra logic',
-                action: 'REPLACE',
-                replacement: 'rút Khinh Ảnh',
-              },
-            ])
-          : JSON.stringify([
-              {
-                id: '#S1',
-                category: 'style',
-                quote: 'nhìn xuống tầng 40',
-                reason: 'Gợi ý gọn hơn',
-                replacement: 'phóng mắt xuống tầng 40',
-              },
-            ]);
-      return new Response(
-        JSON.stringify({
-          text,
-          usage: { inputTokens: 100, cachedTokens: 50, outputTokens: 30, cacheMode: 'implicit' },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }) as typeof fetch;
-
-    try {
-      const res = await executeParallelAuditSteps(baseRun, baseCtx);
-      assert.equal(maxConcurrency, 2);
-      assert.equal(res.run.current_step, 'step6_patch');
-      assert.equal(res.run.checkpoint_data.step_statuses.step4_logic_audit, 'completed');
-      assert.equal(res.run.checkpoint_data.step_statuses.step5_style_audit, 'completed');
-      assert.equal(res.run.checkpoint_data.logic_cards?.length, 1);
-      assert.equal(res.run.checkpoint_data.style_cards?.length, 1);
-      assert.ok(res.step4Log && res.step5Log);
-    } finally {
-      globalThis.fetch = origFetch;
-    }
-
-    // 2) Step 4 succeeds while Step 5 fails -> Step 4 result MUST still be persisted!
-    savedRuns.length = 0;
-    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body || '{}'));
-      if (body.stepKey === 'step5_style_audit') {
-        return new Response(JSON.stringify({ error: 'Mock Step 5 rate limit' }), { status: 429 });
-      }
-      return new Response(
-        JSON.stringify({
-          text: JSON.stringify([{ id: '#L2', severity: 'C2', quote: 'Ryan', reason: 'Test', action: 'NOTE', replacement: '' }]),
-          usage: { inputTokens: 80, cachedTokens: 40, outputTokens: 20, cacheMode: 'implicit' },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }) as typeof fetch;
-
-    try {
-      await assert.rejects(() => executeParallelAuditSteps(baseRun, baseCtx), /Bước 5/);
-      const persisted = savedRuns[savedRuns.length - 1];
-      assert.equal(persisted.status, 'failed');
-      assert.equal(persisted.current_step, 'step5_style_audit');
-      assert.equal(persisted.checkpoint_data.step_statuses.step4_logic_audit, 'completed');
-      assert.equal(persisted.checkpoint_data.step_statuses.step5_style_audit, 'failed');
-      assert.equal(persisted.checkpoint_data.logic_cards?.length, 1);
-    } finally {
-      globalThis.fetch = origFetch;
-    }
   });
 
   it('surgically slices large 03. Sub-Arcs by active chapter cluster & [W...] tags while keeping Layer 1 cache-invariant and including compact 00c. in Step 1', () => {

@@ -565,9 +565,9 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-[#7E8594]">
                           Bảng Phục Bút (F-xxx)
                         </div>
-                        <div className="overflow-x-auto rounded-xl border border-neutral-200 dark:border-[#232836]">
+                        <div className="overflow-x-auto rounded-xl border sepia:border-[#DFD2B6] dark:border-[#232836]">
                           <table className="w-full text-left text-xs border-collapse">
-                            <thead className="bg-neutral-50 dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                            <thead className="sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#8E95A2]">
                               <tr>
                                 <th className="px-3 py-2 font-mono font-medium">Mã</th>
                                 <th className="px-3 py-2 font-medium">Nội dung</th>
@@ -604,9 +604,9 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-[#7E8594]">
                           Ma Trận Nhận Thức (Ai biết / Chưa biết)
                         </div>
-                        <div className="overflow-x-auto rounded-xl border border-neutral-200 dark:border-[#232836]">
+                        <div className="overflow-x-auto rounded-xl border sepia:border-[#DFD2B6] dark:border-[#232836]">
                           <table className="w-full text-left text-xs border-collapse">
-                            <thead className="bg-neutral-50 dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                            <thead className="sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#8E95A2]">
                               <tr>
                                 <th className="px-3 py-2 font-mono font-medium">Đối tượng / Mã</th>
                                 <th className="px-3 py-2 font-medium">Sự thật cốt lõi</th>
@@ -651,7 +651,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
               </div>
 
               {/* SECTION II: Character Delta List */}
-              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] overflow-hidden">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setExpandedSection(expandedSection === 2 ? null : 2)}
@@ -695,7 +695,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
               </div>
 
               {/* SECTION III: 4-Column Beat Cluster Table */}
-              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] overflow-hidden">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setExpandedSection(expandedSection === 3 ? null : 3)}
@@ -718,9 +718,9 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 {expandedSection === 3 && (
                   <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#1E222E]">
                     {beatRows.length > 0 ? (
-                      <div className="overflow-x-auto rounded-xl border border-neutral-200 dark:border-[#232836]">
+                      <div className="overflow-x-auto rounded-xl border sepia:border-[#DFD2B6] dark:border-[#232836]">
                         <table className="w-full text-left text-xs border-collapse">
-                          <thead className="bg-neutral-50 dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                          <thead className="sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#8E95A2]">
                             <tr>
                               <th className="px-3 py-2 font-mono font-medium">Cụm nhịp</th>
                               <th className="px-3 py-2 font-medium">Chuỗi diễn biến</th>
@@ -779,7 +779,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
               </div>
 
               {/* SECTION IV: Map Summary (4-6 lines) + Exclusive Laws ([W1], [W2]...) */}
-              <div className="rounded-2xl border border-neutral-200 dark:border-[#232836] bg-white dark:bg-[#12151D] overflow-hidden">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setExpandedSection(expandedSection === 4 ? null : 4)}

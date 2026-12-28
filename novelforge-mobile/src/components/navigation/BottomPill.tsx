@@ -1,10 +1,10 @@
 import React from 'react';
-import { Bot, CheckSquare, Dna, FolderTree } from 'lucide-react';
+import { Bot, CheckSquare, Dna, PenLine } from 'lucide-react';
 
-export type SheetTabId = 'arc' | 'codex' | 'agent' | 'review';
+export type SheetTabId = 'write' | 'agent' | 'vault' | 'review';
 
 interface BottomPillProps {
-  activeSheet: SheetTabId | null;
+  activeSheet: SheetTabId;
   lintCount: number;
   isPipelineRunning: boolean;
   hidden?: boolean;
@@ -24,12 +24,12 @@ export const BottomPill: React.FC<BottomPillProps> = ({
     icon: React.ComponentType<{ className?: string }>;
     meta?: string;
   }> = [
-    { id: 'arc', label: 'Chặng', icon: FolderTree },
-    { id: 'codex', label: 'Hồ sơ', icon: Dna },
+    { id: 'write', label: 'Viết', icon: PenLine },
     { id: 'agent', label: 'Trợ lý', icon: Bot, meta: isPipelineRunning ? '•' : undefined },
+    { id: 'vault', label: 'Hồ sơ', icon: Dna },
     {
       id: 'review',
-      label: 'Khóa sổ',
+      label: 'Kiểm duyệt',
       icon: CheckSquare,
       meta: lintCount > 0 ? String(lintCount) : undefined,
     },
@@ -44,7 +44,7 @@ export const BottomPill: React.FC<BottomPillProps> = ({
     >
       <nav
         aria-label="Thanh điều hướng phòng viết"
-        className={`w-full max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/95 dark:border-[#292E3B] dark:bg-[#141720]/95 oled:border-[#222632] oled:bg-[#0A0B0F]/95 backdrop-blur-md shadow-xl shadow-black/15 dark:shadow-black/60 p-1.5 grid grid-cols-4 gap-1 ${
+        className={`w-full max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/95 dark:border-[#292E3B] dark:bg-[#141720]/95 oled:border-[#222632] oled:bg-[#0A0B0F]/95 backdrop-blur-md shadow-xl shadow-black/15 dark:shadow-black/60 p-1.5 grid grid-cols-4 gap-1.5 ${
           hidden ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
       >
@@ -57,7 +57,7 @@ export const BottomPill: React.FC<BottomPillProps> = ({
               type="button"
               onClick={() => onSelectSheet(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative min-h-[50px] rounded-xl flex flex-col items-center justify-center gap-1 nf-tap cursor-pointer ${
+              className={`relative min-h-[50px] px-1 rounded-xl flex flex-col items-center justify-center gap-1 nf-tap cursor-pointer ${
                 isActive
                   ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467] shadow-xs'
                   : 'text-[#5D4E3B] dark:text-[#969DA9] hover:text-[#231B12] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#1D212D]'

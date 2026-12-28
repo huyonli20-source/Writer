@@ -1,4 +1,4 @@
-import type { ToneKey } from './database';
+import type { RuleDocKey, ToneKey } from './database';
 
 export type LintSeverity = 'error' | 'warning' | 'style';
 
@@ -56,6 +56,8 @@ export interface DeadlockIssue {
   type: '00c_triggers_00d' | 'tone_collision' | 'duplicate_pattern';
   sourceRule: string;
   targetRule: string;
+  sourceDocKey?: RuleDocKey;
+  matchedText?: string;
   toneScope?: ToneKey;
   summary: string;
   recommendation: string;

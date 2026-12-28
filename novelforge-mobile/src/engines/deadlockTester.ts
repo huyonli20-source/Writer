@@ -42,6 +42,8 @@ export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
               type: '00c_triggers_00d',
               sourceRule: repRule.code,
               targetRule: banRule.code,
+              sourceDocKey: '00c',
+              matchedText: candidate,
               summary: `Cụm thay thế "${candidate}" trong ${repRule.code} lại kích hoạt luật cấm ${banRule.code} (${banRule.label}).`,
               recommendation: `Đổi cụm thay thế trong 00c hoặc thu hẹp regex "${banRule.pattern}" trong 00d.`,
             });
@@ -70,6 +72,8 @@ export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
               type: 'tone_collision',
               sourceRule: toneDoc.doc_key,
               targetRule: banRule.code,
+              sourceDocKey: toneDoc.doc_key,
+              matchedText: sample,
               toneScope: toneDoc.doc_key as ToneKey,
               summary: `Ví dụ mẫu "${sample}" trong ${toneDoc.title} chạm luật cấm ${banRule.code}.`,
               recommendation: `Cập nhật câu ví dụ trong ${toneDoc.doc_key} hoặc thêm ngoại lệ tông cho ${banRule.code}.`,
@@ -95,6 +99,8 @@ export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
         type: 'duplicate_pattern',
         sourceRule: prev,
         targetRule: banRule.code,
+        sourceDocKey: '00d',
+        matchedText: banRule.pattern,
         summary: `Regex "${banRule.pattern}" bị trùng lặp giữa ${prev} và ${banRule.code}.`,
         recommendation: `Gộp hai quy tắc trùng nhau trong 00d để tránh đếm lỗi hai lần.`,
       });
