@@ -60,6 +60,7 @@ export interface ProxyPayload {
   cachedContentName?: string;
   systemInstruction?: string;
   prompt?: string;
+  stream?: boolean;
 }
 
 // Isolate-scoped Explicit Cache registry (prefixCacheKey + model -> Gemini cachedContents name)
@@ -116,6 +117,262 @@ function jsonResponse(data: unknown, status = 200): Response {
     headers: {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function createSSEResponse(stream: ReadableStream<Uint8Array>): Response {
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  });
+}
+
+function encodeSSEEvent(event: Record<string, unknown>): Uint8Array {
+  return new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+function createDeepSeekSSEStream(params: {
+  upstream: Response;
+  model: string;
+  requestedThinking: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
+  startedAt: number;
+  promptLengthText: string;
+}): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const reader = params.upstream.body?.getReader();
+      if (!reader) {
+        controller.enqueue(encodeSSEEvent({ type: 'error', error: 'Upstream stream body is empty.' }));
+        controller.close();
+        return;
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let fullText = '';
+      let fullThinking = '';
+      let usage: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        prompt_cache_hit_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
+      } | undefined;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+
+            try {
+              const parsed = JSON.parse(payload) as {
+                choices?: Array<{
+                  delta?: { content?: string; reasoning_content?: string };
+                  finish_reason?: string | null;
+                }>;
+                usage?: typeof usage;
+              };
+              const delta = parsed.choices?.[0]?.delta;
+              if (delta?.reasoning_content) {
+                fullThinking += delta.reasoning_content;
+                controller.enqueue(
+                  encodeSSEEvent({ type: 'thinking', delta: delta.reasoning_content }),
+                );
+              }
+              if (delta?.content) {
+                fullText += delta.content;
+                controller.enqueue(encodeSSEEvent({ type: 'text', delta: delta.content }));
+              }
+              if (parsed.usage) {
+                usage = parsed.usage;
+              }
+            } catch {
+              // Ignore malformed partial SSE frames
+            }
+          }
+        }
+
+        const inputTokens = usage?.prompt_tokens ?? estimateTokens(params.promptLengthText);
+        const outputTokens =
+          usage?.completion_tokens ?? estimateTokens(fullText + fullThinking);
+        const cachedTokens =
+          usage?.prompt_cache_hit_tokens ?? usage?.prompt_tokens_details?.cached_tokens ?? 0;
+
+        controller.enqueue(
+          encodeSSEEvent({
+            type: 'done',
+            text: fullText.trim(),
+            ...(fullThinking ? { thinking: fullThinking.trim() } : {}),
+            telemetry: {
+              provider: 'deepseek',
+              model: params.model,
+              thinkingLevel: params.requestedThinking,
+              inputTokens,
+              outputTokens,
+              cachedTokens,
+              cacheMode: cachedTokens > 0 ? 'deepseek_disk' : 'none',
+              totalTokens: usage?.total_tokens ?? inputTokens + outputTokens,
+              latencyMs: Date.now() - params.startedAt,
+              cacheHit: cachedTokens > 0,
+              estimatedCostUsd: estimateCostUsd(
+                'deepseek',
+                params.model,
+                inputTokens,
+                outputTokens,
+                cachedTokens,
+              ),
+            },
+          }),
+        );
+      } catch (err) {
+        controller.enqueue(
+          encodeSSEEvent({
+            type: 'error',
+            error: err instanceof Error ? err.message : 'DeepSeek streaming error.',
+          }),
+        );
+      } finally {
+        reader.releaseLock();
+        controller.close();
+      }
+    },
+  });
+}
+
+function createGeminiSSEStream(params: {
+  upstream: Response;
+  model: string;
+  safeThinking: 'minimal' | 'low' | 'medium' | 'high';
+  cacheMode: 'explicit' | 'implicit';
+  cacheName?: string;
+  fallbackCachedTokens?: number;
+  startedAt: number;
+  promptLengthText: string;
+}): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const reader = params.upstream.body?.getReader();
+      if (!reader) {
+        controller.enqueue(encodeSSEEvent({ type: 'error', error: 'Upstream stream body is empty.' }));
+        controller.close();
+        return;
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let fullText = '';
+      let fullThinking = '';
+      let usageMetadata: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        cachedContentTokenCount?: number;
+        totalTokenCount?: number;
+      } | undefined;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+
+            try {
+              const parsed = JSON.parse(payload) as {
+                candidates?: Array<{
+                  content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+                }>;
+                usageMetadata?: typeof usageMetadata;
+              };
+              const parts = parsed.candidates?.[0]?.content?.parts ?? [];
+              for (const part of parts) {
+                if (!part.text) continue;
+                if (part.thought) {
+                  fullThinking += part.text;
+                  controller.enqueue(encodeSSEEvent({ type: 'thinking', delta: part.text }));
+                } else {
+                  fullText += part.text;
+                  controller.enqueue(encodeSSEEvent({ type: 'text', delta: part.text }));
+                }
+              }
+              if (parsed.usageMetadata) {
+                usageMetadata = parsed.usageMetadata;
+              }
+            } catch {
+              // Ignore malformed partial SSE frames
+            }
+          }
+        }
+
+        const inputTokens =
+          usageMetadata?.promptTokenCount ?? estimateTokens(params.promptLengthText);
+        const outputTokens =
+          usageMetadata?.candidatesTokenCount ?? estimateTokens(fullText + fullThinking);
+        const cachedTokens =
+          usageMetadata?.cachedContentTokenCount ?? params.fallbackCachedTokens ?? 0;
+
+        controller.enqueue(
+          encodeSSEEvent({
+            type: 'done',
+            text: fullText.trim(),
+            ...(fullThinking ? { thinking: fullThinking.trim() } : {}),
+            telemetry: {
+              provider: 'gemini',
+              model: params.model,
+              thinkingLevel: params.safeThinking,
+              inputTokens,
+              outputTokens,
+              cachedTokens,
+              cacheMode:
+                params.cacheMode === 'explicit'
+                  ? 'explicit'
+                  : cachedTokens > 0
+                    ? 'implicit'
+                    : 'none',
+              ...(params.cacheName ? { cacheName: params.cacheName } : {}),
+              totalTokens: usageMetadata?.totalTokenCount ?? inputTokens + outputTokens,
+              latencyMs: Date.now() - params.startedAt,
+              cacheHit: cachedTokens > 0,
+              estimatedCostUsd: estimateCostUsd(
+                'gemini',
+                params.model,
+                inputTokens,
+                outputTokens,
+                cachedTokens,
+              ),
+            },
+          }),
+        );
+      } catch (err) {
+        controller.enqueue(
+          encodeSSEEvent({
+            type: 'error',
+            error: err instanceof Error ? err.message : 'Gemini streaming error.',
+          }),
+        );
+      } finally {
+        reader.releaseLock();
+        controller.close();
+      }
     },
   });
 }
@@ -245,6 +502,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
         ? 'deepseek-reasoner'
         : 'deepseek-chat';
 
+    const wantStream = body.stream === true;
     const upstream = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
       headers: {
@@ -254,6 +512,9 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       body: JSON.stringify({
         model,
         max_tokens: model === 'deepseek-reasoner' ? 16384 : 8192,
+        ...(wantStream
+          ? { stream: true, stream_options: { include_usage: true } }
+          : {}),
         messages: [
           ...(layer1 ? [{ role: 'system', content: layer1 }] : []),
           { role: 'user', content: orderedUserPrompt },
@@ -266,6 +527,18 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       return jsonResponse(
         { error: `DeepSeek error (${upstream.status}): ${errText.slice(0, 240)}` },
         upstream.status,
+      );
+    }
+
+    if (wantStream) {
+      return createSSEResponse(
+        createDeepSeekSSEStream({
+          upstream,
+          model,
+          requestedThinking,
+          startedAt,
+          promptLengthText: layer1 + orderedUserPrompt,
+        }),
       );
     }
 
@@ -339,8 +612,10 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
         }));
       if (cachedName) {
         const thinkingBudget = mapThinkingBudget(safeThinking);
+        const wantStream = body.stream === true;
+        const geminiAction = wantStream ? 'streamGenerateContent?alt=sse' : 'generateContent';
         const genRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:${geminiAction}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
@@ -348,12 +623,33 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
               cachedContent: cachedName,
               contents: [{ role: 'user', parts: [{ text: orderedUserPrompt }] }],
               ...(thinkingBudget !== undefined
-                ? { generationConfig: { thinkingConfig: { thinkingBudget } } }
+                ? {
+                    generationConfig: {
+                      thinkingConfig: {
+                        thinkingBudget,
+                        ...(wantStream && thinkingBudget > 0 ? { includeThoughts: true } : {}),
+                      },
+                    },
+                  }
                 : {}),
             }),
           },
         );
         if (genRes.ok) {
+          if (wantStream) {
+            return createSSEResponse(
+              createGeminiSSEStream({
+                upstream: genRes,
+                model,
+                safeThinking,
+                cacheMode: 'explicit',
+                cacheName: cachedName,
+                fallbackCachedTokens: layer1EstTokens,
+                startedAt,
+                promptLengthText: layer1 + orderedUserPrompt,
+              }),
+            );
+          }
           const genJson = (await genRes.json()) as {
             candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
             usageMetadata?: {
@@ -401,6 +697,51 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
     } catch {
       // Fall through cleanly to Implicit Prefix Caching
     }
+  }
+
+  if (body.stream === true) {
+    const thinkingBudget = mapThinkingBudget(safeThinking);
+    const streamEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
+    const upstream = await fetch(streamEndpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': geminiKey,
+      },
+      body: JSON.stringify({
+        ...(layer1 ? { systemInstruction: { parts: [{ text: layer1 }] } } : {}),
+        contents: [{ role: 'user', parts: [{ text: orderedUserPrompt }] }],
+        ...(thinkingBudget !== undefined
+          ? {
+              generationConfig: {
+                thinkingConfig: {
+                  thinkingBudget,
+                  ...(thinkingBudget > 0 ? { includeThoughts: true } : {}),
+                },
+              },
+            }
+          : {}),
+      }),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text();
+      return jsonResponse(
+        { error: `Gemini error (${upstream.status}): ${errText.slice(0, 240)}` },
+        upstream.status,
+      );
+    }
+
+    return createSSEResponse(
+      createGeminiSSEStream({
+        upstream,
+        model,
+        safeThinking,
+        cacheMode: 'implicit',
+        startedAt,
+        promptLengthText: layer1 + orderedUserPrompt,
+      }),
+    );
   }
 
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';

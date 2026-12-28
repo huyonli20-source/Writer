@@ -197,6 +197,7 @@ export interface PipelineStepLog {
 
 export interface PipelineCheckpointData {
   step_outputs: Partial<Record<PipelineStepKey, string>>;
+  step_thinking?: Partial<Record<PipelineStepKey, string>>;
   step_statuses: Record<PipelineStepKey, 'pending' | 'running' | 'completed' | 'failed'>;
   step_errors?: Partial<Record<PipelineStepKey, string>>;
   selected_codex_codes?: string[];

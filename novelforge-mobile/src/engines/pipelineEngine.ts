@@ -56,6 +56,8 @@ export interface PipelineExecutionContext {
   chapter: ChapterRecord;
   allChapters: ChapterRecord[];
   sceneNo?: number;
+  userNote?: string;
+  onChunk?: (chunk: { type: 'thinking' | 'text'; delta: string }) => void;
 }
 
 export const ORDERED_STEP_KEYS: PipelineStepKey[] = PIPELINE_STEPS_META.map((s) => s.key);
@@ -548,6 +550,11 @@ export async function executePipelineStep(
     if (stepKey === 'step3_draft' && shouldSplitScenes) {
       const slot = getStepSlot(ctx.settings, stepKey);
       const sceneDrafts: Record<number, string> = { ...(runningRun.checkpoint_data.scene_drafts ?? {}) };
+      const noteBlock = ctx.userNote?.trim()
+        ? `\n\n[Ghi chú bổ sung từ tác giả cho bước này]\n${ctx.userNote.trim()}`
+        : '';
+      let stepThinking = '';
+      let emittedAnyText = false;
       let totalIn = 0;
       let totalCached = 0;
       let totalOut = 0;
@@ -559,6 +566,9 @@ export async function executePipelineStep(
         // Resume support: skip already-completed scenes in checkpoint_data.scene_drafts
         if (sceneDrafts[sc.scene_no] && sceneDrafts[sc.scene_no].trim().length > 0) {
           continue;
+        }
+        if (ctx.onChunk && emittedAnyText) {
+          ctx.onChunk({ type: 'text', delta: sc.scene_break === true ? '\n\n***\n\n' : '\n\n' });
         }
         const compiled = compileThreeLayerContext({
           project: ctx.project,
@@ -587,7 +597,7 @@ export async function executePipelineStep(
           layer1FrozenPrefix: compiled.layer1FrozenCachePrefix,
           sharedContextPrefix: compiled.sharedContextPrefix,
           layer2RoleTone: compiled.layer2RoleOrTone,
-          layer3DynamicPayload: compiled.layer3SurgicalDynamicPayload,
+          layer3DynamicPayload: compiled.layer3SurgicalDynamicPayload + noteBlock,
           prefixCacheKey: compiled.prefixCacheKey,
           explicitCacheEnabled:
             slot.provider === 'gemini' &&
@@ -598,8 +608,21 @@ export async function executePipelineStep(
           stepNumber: stepIndex,
           stepKey,
           signal,
+          onChunk: ctx.onChunk
+            ? (chunk) => {
+                if (chunk.type === 'thinking') {
+                  stepThinking += chunk.delta;
+                } else {
+                  emittedAnyText = true;
+                }
+                ctx.onChunk?.(chunk);
+              }
+            : undefined,
         });
 
+        if (res.thinking && !stepThinking) {
+          stepThinking = res.thinking;
+        }
         sceneDrafts[sc.scene_no] = res.text.trim();
         totalIn += res.log.input_tokens;
         totalCached += res.log.cached_tokens;
@@ -613,6 +636,14 @@ export async function executePipelineStep(
           ...runningRun.checkpoint_data,
           active_scene_no: sc.scene_no,
           scene_drafts: { ...sceneDrafts },
+          ...(stepThinking
+            ? {
+                step_thinking: {
+                  ...(runningRun.checkpoint_data.step_thinking ?? {}),
+                  step3_draft: stepThinking,
+                },
+              }
+            : {}),
         };
         runningRun.updated_at = new Date().toISOString();
         await ctx.adapter.savePipelineRun(runningRun);
@@ -654,6 +685,14 @@ export async function executePipelineStep(
           scene_drafts: sceneDrafts,
           step_outputs: { ...runningRun.checkpoint_data.step_outputs, step3_draft: outputText },
           step_statuses: { ...runningRun.checkpoint_data.step_statuses, step3_draft: 'completed' },
+          ...(stepThinking
+            ? {
+                step_thinking: {
+                  ...(runningRun.checkpoint_data.step_thinking ?? {}),
+                  step3_draft: stepThinking,
+                },
+              }
+            : {}),
         },
         step_logs: [...runningRun.step_logs.filter((l) => l.step !== 'step3_draft'), stepLog],
         updated_at: new Date().toISOString(),
@@ -723,6 +762,10 @@ export async function executePipelineStep(
     });
 
     const slot = getStepSlot(ctx.settings, stepKey);
+    const noteBlock = ctx.userNote?.trim()
+      ? `\n\n[Ghi chú bổ sung từ tác giả cho bước này]\n${ctx.userNote.trim()}`
+      : '';
+    let stepThinking = '';
     const aiResult = await invokeAIProxy({
       provider: slot.provider,
       model: slot.model,
@@ -731,7 +774,7 @@ export async function executePipelineStep(
       layer1FrozenPrefix: compiled.layer1FrozenCachePrefix,
       sharedContextPrefix: compiled.sharedContextPrefix,
       layer2RoleTone: compiled.layer2RoleOrTone,
-      layer3DynamicPayload: compiled.layer3SurgicalDynamicPayload,
+      layer3DynamicPayload: compiled.layer3SurgicalDynamicPayload + noteBlock,
       prefixCacheKey: compiled.prefixCacheKey,
       explicitCacheEnabled:
         slot.provider === 'gemini' &&
@@ -742,8 +785,19 @@ export async function executePipelineStep(
       stepNumber: stepIndex,
       stepKey,
       signal,
+      onChunk: ctx.onChunk
+        ? (chunk) => {
+            if (chunk.type === 'thinking') {
+              stepThinking += chunk.delta;
+            }
+            ctx.onChunk?.(chunk);
+          }
+        : undefined,
     });
 
+    if (aiResult.thinking && !stepThinking) {
+      stepThinking = aiResult.thinking;
+    }
     outputText = aiResult.text;
     stepLog = aiResult.log;
 
@@ -783,6 +837,12 @@ export async function executePipelineStep(
     }
 
     const parsedRes = applyParsedArtifactsToCheckpoint(nextRunBase, stepKey, outputText, ctx);
+    if (stepThinking) {
+      parsedRes.checkpoint.step_thinking = {
+        ...(parsedRes.checkpoint.step_thinking ?? {}),
+        [stepKey]: stepThinking,
+      };
+    }
     if (hasRemainingScenes) {
       parsedRes.checkpoint.step_statuses.step3_draft = 'pending';
       parsedRes.checkpoint.active_scene_no = nextPendingSceneNo;

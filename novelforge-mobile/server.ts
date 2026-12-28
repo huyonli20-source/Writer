@@ -29,6 +29,7 @@ interface AIProxyRequestBody {
   systemInstruction?: string;
   prompt?: string;
   stepKey?: string;
+  stream?: boolean;
 }
 
 interface NormalizedTelemetry {
@@ -434,6 +435,390 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
   };
 }
 
+function writeSSEEvent(res: express.Response, event: Record<string, unknown>): void {
+  res.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+async function runAIStreamRequest(body: AIProxyRequestBody, res: express.Response): Promise<void> {
+  const provider = body.provider === 'deepseek' ? 'deepseek' : 'gemini';
+
+  const layer1 =
+    typeof body.layer1FrozenPrefix === 'string' && body.layer1FrozenPrefix.trim().length > 0
+      ? body.layer1FrozenPrefix.trim()
+      : typeof body.systemInstruction === 'string'
+        ? body.systemInstruction.trim()
+        : '';
+  const sharedContext =
+    typeof body.sharedContextPrefix === 'string' ? body.sharedContextPrefix.trim() : '';
+  const layer2 = typeof body.layer2RoleTone === 'string' ? body.layer2RoleTone.trim() : '';
+  const layer3 =
+    typeof body.layer3DynamicPayload === 'string' && body.layer3DynamicPayload.trim().length > 0
+      ? body.layer3DynamicPayload.trim()
+      : typeof body.prompt === 'string'
+        ? body.prompt.trim()
+        : '';
+
+  const orderedUserPrompt = [sharedContext, layer2, layer3].filter(Boolean).join('\n\n');
+
+  const requestedThinking: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on' =
+    body.thinkingLevel &&
+    ['off', 'minimal', 'low', 'medium', 'high', 'on'].includes(body.thinkingLevel)
+      ? body.thinkingLevel
+      : 'low';
+
+  if (!orderedUserPrompt) {
+    throw Object.assign(new Error('Dynamic prompt payload is required.'), { statusCode: 400 });
+  }
+  if (orderedUserPrompt.length > 120_000 || layer1.length > 80_000) {
+    throw Object.assign(new Error('Prompt exceeds maximum allowed length.'), { statusCode: 400 });
+  }
+
+  const startedAt = Date.now();
+  const promptLengthText = layer1 + orderedUserPrompt;
+
+  const initSSEHeaders = () => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+  };
+
+  if (provider === 'deepseek') {
+    const deepseekKey = process.env.DEEPSEEK_API_KEY;
+    if (!deepseekKey) {
+      throw Object.assign(
+        new Error(
+          'DEEPSEEK_API_KEY is not set on the server. Switch provider to Gemini in Settings or configure DEEPSEEK_API_KEY in your deployment environment.',
+        ),
+        { statusCode: 503 },
+      );
+    }
+
+    const isDeepSeekThinkingOn = requestedThinking === 'on' || requestedThinking === 'high';
+    const model =
+      isDeepSeekThinkingOn || body.model === 'deepseek-reasoner'
+        ? 'deepseek-reasoner'
+        : 'deepseek-chat';
+
+    const upstream = await fetch('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${deepseekKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        stream: true,
+        stream_options: { include_usage: true },
+        max_tokens: model === 'deepseek-reasoner' ? 16384 : 8192,
+        messages: [
+          ...(layer1 ? [{ role: 'system', content: layer1 }] : []),
+          { role: 'user', content: orderedUserPrompt },
+        ],
+      }),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text();
+      throw Object.assign(
+        new Error(`DeepSeek upstream error (${upstream.status}): ${errText.slice(0, 240)}`),
+        { statusCode: upstream.status },
+      );
+    }
+
+    initSSEHeaders();
+    const reader = upstream.body?.getReader();
+    if (!reader) {
+      writeSSEEvent(res, { type: 'error', error: 'Upstream stream body is empty.' });
+      res.end();
+      return;
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+    let fullThinking = '';
+    let usage: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      total_tokens?: number;
+      prompt_cache_hit_tokens?: number;
+      prompt_tokens_details?: { cached_tokens?: number };
+    } | undefined;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payload) as {
+              choices?: Array<{
+                delta?: { content?: string; reasoning_content?: string };
+                finish_reason?: string | null;
+              }>;
+              usage?: typeof usage;
+            };
+            const delta = parsed.choices?.[0]?.delta;
+            if (delta?.reasoning_content) {
+              fullThinking += delta.reasoning_content;
+              writeSSEEvent(res, { type: 'thinking', delta: delta.reasoning_content });
+            }
+            if (delta?.content) {
+              fullText += delta.content;
+              writeSSEEvent(res, { type: 'text', delta: delta.content });
+            }
+            if (parsed.usage) {
+              usage = parsed.usage;
+            }
+          } catch {
+            // Ignore partial/malformed SSE lines
+          }
+        }
+      }
+
+      const inputTokens = usage?.prompt_tokens ?? estimateTokens(promptLengthText);
+      const outputTokens = usage?.completion_tokens ?? estimateTokens(fullText + fullThinking);
+      const cachedTokens =
+        usage?.prompt_cache_hit_tokens ?? usage?.prompt_tokens_details?.cached_tokens ?? 0;
+
+      writeSSEEvent(res, {
+        type: 'done',
+        text: fullText.trim(),
+        ...(fullThinking ? { thinking: fullThinking.trim() } : {}),
+        telemetry: {
+          provider: 'deepseek',
+          model,
+          thinkingLevel: requestedThinking,
+          inputTokens,
+          outputTokens,
+          cachedTokens,
+          cacheMode: cachedTokens > 0 ? 'deepseek_disk' : 'none',
+          totalTokens: usage?.total_tokens ?? inputTokens + outputTokens,
+          latencyMs: Date.now() - startedAt,
+          cacheHit: cachedTokens > 0,
+          estimatedCostUsd: estimateCostUsd('deepseek', model, inputTokens, outputTokens, cachedTokens),
+        },
+      });
+    } catch (err) {
+      writeSSEEvent(res, {
+        type: 'error',
+        error: err instanceof Error ? err.message : 'DeepSeek streaming error.',
+      });
+    } finally {
+      reader.releaseLock();
+      res.end();
+    }
+    return;
+  }
+
+  // Gemini SSE Streaming via streamGenerateContent?alt=sse
+  const apiKey = getGeminiApiKey();
+  const requestedModel = typeof body.model === 'string' ? body.model : 'gemini-helium';
+  const model = ALLOWED_GEMINI_MODELS.has(requestedModel) ? requestedModel : 'gemini-helium';
+  const safeThinking: 'minimal' | 'low' | 'medium' | 'high' =
+    model === 'gemini-3.5-flash-lite' || requestedThinking === 'off'
+      ? 'minimal'
+      : requestedThinking === 'on'
+        ? 'high'
+        : requestedThinking;
+  const thinkingBudgetMap: Record<'minimal' | 'low' | 'medium' | 'high', number> = {
+    minimal: 256,
+    low: 1024,
+    medium: 4096,
+    high: 8192,
+  };
+  const thinkingBudget = thinkingBudgetMap[safeThinking];
+
+  let upstream: Response | null = null;
+  let cacheMode: 'explicit' | 'implicit' = 'implicit';
+  let usedCacheName: string | undefined;
+  const layer1EstTokens = estimateTokens(layer1);
+
+  if (body.explicitCacheEnabled && layer1 && layer1EstTokens >= 2048) {
+    const providedHandle =
+      typeof body.cachedContentName === 'string' && body.cachedContentName.startsWith('cachedContents/')
+        ? body.cachedContentName
+        : null;
+    const cachedContentName =
+      providedHandle ??
+      (body.prefixCacheKey
+        ? await tryGetOrCreateExplicitGeminiCache({
+            apiKey,
+            model,
+            prefixCacheKey: body.prefixCacheKey,
+            layer1FrozenPrefix: layer1,
+            ttlMinutes: body.cacheTtlMinutes ?? 45,
+          })
+        : null);
+
+    if (cachedContentName) {
+      const explicitRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            cachedContent: cachedContentName,
+            contents: [{ role: 'user', parts: [{ text: orderedUserPrompt }] }],
+            generationConfig: {
+              thinkingConfig: {
+                thinkingBudget,
+                ...(thinkingBudget > 0 ? { includeThoughts: true } : {}),
+              },
+            },
+          }),
+        },
+      );
+      if (explicitRes.ok) {
+        upstream = explicitRes;
+        cacheMode = 'explicit';
+        usedCacheName = cachedContentName;
+      } else if (body.prefixCacheKey) {
+        explicitCacheRegistry.delete(`${model}::${body.prefixCacheKey}`);
+      }
+    }
+  }
+
+  if (!upstream) {
+    upstream = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          ...(layer1 ? { systemInstruction: { parts: [{ text: layer1 }] } } : {}),
+          contents: [{ role: 'user', parts: [{ text: orderedUserPrompt }] }],
+          generationConfig: {
+            thinkingConfig: {
+              thinkingBudget,
+              ...(thinkingBudget > 0 ? { includeThoughts: true } : {}),
+            },
+          },
+        }),
+      },
+    );
+  }
+
+  if (!upstream.ok) {
+    const errText = await upstream.text();
+    throw Object.assign(
+      new Error(`Gemini upstream error (${upstream.status}): ${errText.slice(0, 240)}`),
+      { statusCode: upstream.status },
+    );
+  }
+
+  initSSEHeaders();
+  const reader = upstream.body?.getReader();
+  if (!reader) {
+    writeSSEEvent(res, { type: 'error', error: 'Upstream stream body is empty.' });
+    res.end();
+    return;
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+  let fullThinking = '';
+  let usageMetadata: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    cachedContentTokenCount?: number;
+    totalTokenCount?: number;
+  } | undefined;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payload) as {
+            candidates?: Array<{
+              content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+            }>;
+            usageMetadata?: typeof usageMetadata;
+          };
+          const parts = parsed.candidates?.[0]?.content?.parts ?? [];
+          for (const part of parts) {
+            if (!part.text) continue;
+            if (part.thought) {
+              fullThinking += part.text;
+              writeSSEEvent(res, { type: 'thinking', delta: part.text });
+            } else {
+              fullText += part.text;
+              writeSSEEvent(res, { type: 'text', delta: part.text });
+            }
+          }
+          if (parsed.usageMetadata) {
+            usageMetadata = parsed.usageMetadata;
+          }
+        } catch {
+          // Ignore partial/malformed SSE lines
+        }
+      }
+    }
+
+    const inputTokens = usageMetadata?.promptTokenCount ?? estimateTokens(promptLengthText);
+    const outputTokens =
+      usageMetadata?.candidatesTokenCount ?? estimateTokens(fullText + fullThinking);
+    const cachedTokens =
+      usageMetadata?.cachedContentTokenCount ?? (cacheMode === 'explicit' ? layer1EstTokens : 0);
+
+    writeSSEEvent(res, {
+      type: 'done',
+      text: fullText.trim(),
+      ...(fullThinking ? { thinking: fullThinking.trim() } : {}),
+      telemetry: {
+        provider: 'gemini',
+        model,
+        thinkingLevel: safeThinking,
+        inputTokens,
+        outputTokens,
+        cachedTokens,
+        cacheMode:
+          cacheMode === 'explicit' ? 'explicit' : cachedTokens > 0 ? 'implicit' : 'none',
+        ...(usedCacheName ? { cacheName: usedCacheName } : {}),
+        totalTokens: usageMetadata?.totalTokenCount ?? inputTokens + outputTokens,
+        latencyMs: Date.now() - startedAt,
+        cacheHit: cachedTokens > 0,
+        estimatedCostUsd: estimateCostUsd('gemini', model, inputTokens, outputTokens, cachedTokens),
+      },
+    });
+  } catch (err) {
+    writeSSEEvent(res, {
+      type: 'error',
+      error: err instanceof Error ? err.message : 'Gemini streaming error.',
+    });
+  } finally {
+    reader.releaseLock();
+    res.end();
+  }
+}
+
 const EXPRESS_STEP_KEYS = [
   'step1_outline',
   'step2_outline_audit',
@@ -508,9 +893,22 @@ async function startServer() {
       return;
     }
     try {
-      const result = await runAIRequest(req.body as AIProxyRequestBody);
+      const body = req.body as AIProxyRequestBody;
+      if (body?.stream === true) {
+        await runAIStreamRequest(body, res);
+        return;
+      }
+      const result = await runAIRequest(body);
       res.json(result);
     } catch (err) {
+      if (res.headersSent) {
+        writeSSEEvent(res, {
+          type: 'error',
+          error: err instanceof Error ? err.message : 'AI proxy streaming failed.',
+        });
+        res.end();
+        return;
+      }
       const error = err as Error & { statusCode?: number; status?: number };
       const status = error.statusCode || error.status || 500;
       res.status(status).json({

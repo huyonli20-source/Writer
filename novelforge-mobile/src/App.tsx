@@ -54,8 +54,9 @@ const ArcSheet = lazy(() =>
 const CodexSheet = lazy(() =>
   import('./components/sheets/CodexSheet').then((m) => ({ default: m.CodexSheet })),
 );
-const AgentSheet = lazy(() =>
-  import('./components/sheets/AgentSheet').then((m) => ({ default: m.AgentSheet })),
+import type { StreamingStepState } from './components/sheets/AgentStudioView';
+const AgentStudioView = lazy(() =>
+  import('./components/sheets/AgentStudioView').then((m) => ({ default: m.AgentStudioView })),
 );
 const ReviewLockSheet = lazy(() =>
   import('./components/sheets/ReviewLockSheet').then((m) => ({ default: m.ReviewLockSheet })),
@@ -192,6 +193,7 @@ export default function App() {
   const [pinLocked, setPinLocked] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const [isPipelineRunning, setIsPipelineRunning] = useState(false);
+  const [streamingState, setStreamingState] = useState<StreamingStepState | null>(null);
   const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -1280,7 +1282,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
   }, [project, activeChapter, activeRun, settings.pipelineMode, upsertRun]);
 
   const handleRunSingleStep = useCallback(
-    async (stepKey: PipelineStepKey, sceneNo?: number) => {
+    async (stepKey: PipelineStepKey, sceneNo?: number, userNote?: string) => {
       if (!project || !activeChapter || !adapterRef.current) return;
       const run = await ensureRunForChapter();
       if (!run) return;
@@ -1288,6 +1290,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       const controller = new AbortController();
       abortRef.current = controller;
       setIsPipelineRunning(true);
+      setStreamingState({ stepKey, thinking: '', text: '', phase: 'thinking' });
       try {
         const { executePipelineStep } = await import('./engines/pipelineEngine');
         const res = await executePipelineStep(
@@ -1305,6 +1308,25 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             chapter: activeChapter,
             allChapters: chapters,
             sceneNo,
+            userNote,
+            onChunk: (chunk) => {
+              setStreamingState((prev) => {
+                if (!prev || prev.stepKey !== stepKey) {
+                  return {
+                    stepKey,
+                    thinking: chunk.type === 'thinking' ? chunk.delta : '',
+                    text: chunk.type === 'text' ? chunk.delta : '',
+                    phase: chunk.type,
+                  };
+                }
+                return {
+                  stepKey,
+                  thinking: chunk.type === 'thinking' ? prev.thinking + chunk.delta : prev.thinking,
+                  text: chunk.type === 'text' ? prev.text + chunk.delta : prev.text,
+                  phase: chunk.type,
+                };
+              });
+            },
           },
           controller.signal,
         );
@@ -1324,6 +1346,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         showToast(msg);
       } finally {
         setIsPipelineRunning(false);
+        setStreamingState(null);
         abortRef.current = null;
       }
     },
@@ -1343,7 +1366,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     ],
   );
 
-  const handleRunOrResume = useCallback(async () => {
+  const handleRunOrResume = useCallback(async (userNote?: string) => {
     if (!project || !activeChapter || !adapterRef.current) return;
     const initialRun = await ensureRunForChapter();
     if (!initialRun) return;
@@ -1359,14 +1382,20 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       } = await import('./engines/pipelineEngine');
       let currentRun: PipelineRunRecord = initialRun;
       let workingChapter: ChapterRecord = activeChapter;
+      let pendingUserNote = userNote;
       let stepToRun: PipelineStepKey | null =
         ORDERED_STEP_KEYS.find((k) => currentRun.checkpoint_data.step_statuses[k] !== 'completed') ??
         null;
 
       while (stepToRun && !controller.signal.aborted) {
+        const runningKey = stepToRun;
+        setStreamingState({ stepKey: runningKey, thinking: '', text: '', phase: 'thinking' });
+        const noteForStep = pendingUserNote;
+        pendingUserNote = undefined;
+
         const res = await executePipelineStep(
           currentRun,
-          stepToRun,
+          runningKey,
           {
             adapter: adapterRef.current,
             project,
@@ -1378,6 +1407,25 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             activeArc,
             chapter: workingChapter,
             allChapters: chapters,
+            userNote: noteForStep,
+            onChunk: (chunk) => {
+              setStreamingState((prev) => {
+                if (!prev || prev.stepKey !== runningKey) {
+                  return {
+                    stepKey: runningKey,
+                    thinking: chunk.type === 'thinking' ? chunk.delta : '',
+                    text: chunk.type === 'text' ? chunk.delta : '',
+                    phase: chunk.type,
+                  };
+                }
+                return {
+                  stepKey: runningKey,
+                  thinking: chunk.type === 'thinking' ? prev.thinking + chunk.delta : prev.thinking,
+                  text: chunk.type === 'text' ? prev.text + chunk.delta : prev.text,
+                  phase: chunk.type,
+                };
+              });
+            },
           },
           controller.signal,
         );
@@ -1416,6 +1464,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       showToast(msg);
     } finally {
       setIsPipelineRunning(false);
+      setStreamingState(null);
       abortRef.current = null;
     }
   }, [
@@ -2248,102 +2297,98 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         </>
       )}
 
-      {/* TAB 2: TRỢ LÝ AI (Full-Screen) */}
+      {/* TAB 2: TRỢ LÝ AI (Full-Screen Chat Studio) */}
       {activeSheet === 'agent' && (
-        <div className="min-h-screen flex flex-col">
-          {renderScreenHeader('agent')}
-          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-28">
-            <Suspense fallback={<SheetSuspenseFallback />}>
-              <AgentSheet
-                project={project}
-                chapter={activeChapter}
-                allChapters={chapters}
-                activeArc={activeArc}
-                ruleDocs={ruleDocs}
-                codexEntries={codexEntries}
-                knowledgeMatrix={knowledgeMatrix}
-                rpgState={activeRpgState}
-                settings={settings}
-                activeRun={activeRun}
-                isRunning={isPipelineRunning}
-                onChangeMode={async (mode: PipelineRunMode) => {
-                  await handleSaveSettings({ ...settings, pipelineMode: mode });
-                  if (activeRun && activeRun.mode !== mode && adapterRef.current) {
-                    const updatedRun: PipelineRunRecord = {
-                      ...activeRun,
-                      mode,
-                      updated_at: new Date().toISOString(),
-                    };
-                    await adapterRef.current.savePipelineRun(updatedRun);
-                    upsertRun(updatedRun);
-                  }
-                }}
-                onToggleFogOfWar={() =>
-                  handleSaveSettings({ ...settings, fogOfWarEnabled: !settings.fogOfWarEnabled })
-                }
-                onToggleCheckpoint1={() =>
-                  handleSaveSettings({
-                    ...settings,
-                    checkpoint1PauseEnabled: !settings.checkpoint1PauseEnabled,
-                  })
-                }
-                onToggleFastOutline={() =>
-                  handleSaveSettings({
-                    ...settings,
-                    fastOutlineMode: !settings.fastOutlineMode,
-                  })
-                }
-                onSelectCluster={async (clusterId: string) => {
-                  if (!adapterRef.current || !project) return;
-                  const baseRun: PipelineRunRecord = activeRun ?? {
-                    id: createUuid(),
-                    project_id: project.id,
-                    chapter_num: activeChapter.chapter_num,
-                    mode: settings.pipelineMode,
-                    status: 'paused_checkpoint',
-                    current_step: 'step1_outline',
-                    checkpoint_data: {
-                      step_outputs: {},
-                      step_statuses: {
-                        step1_outline: 'pending',
-                        step2_outline_audit: 'pending',
-                        step3_draft: 'pending',
-                        step4_logic_audit: 'pending',
-                        step5_style_audit: 'pending',
-                        step6_patch: 'pending',
-                        step7_lockin: 'pending',
-                      },
-                    },
-                    step_logs: [],
-                    updated_at: new Date().toISOString(),
-                  };
-                  const updatedRun: PipelineRunRecord = {
-                    ...baseRun,
-                    checkpoint_data: {
-                      ...baseRun.checkpoint_data,
-                      selected_cluster_id: clusterId,
-                    },
-                    updated_at: new Date().toISOString(),
-                  };
-                  await adapterRef.current.savePipelineRun(updatedRun);
-                  upsertRun(updatedRun);
-                  showToast(`Đã chọn cụm nhịp: ${clusterId}`);
-                }}
-                onUpdateSettings={handleSaveSettings}
-                onRunOrResume={handleRunOrResume}
-                onRunSingleStep={handleRunSingleStep}
-                onPasteExternalOutput={handlePasteExternalOutput}
-                onPauseRun={handlePauseRun}
-                onResetRun={handleResetRun}
-                onCommitProseToCanvas={handleCommitProseToCanvas}
-                onUndoHardPatch={handleUndoHardPatch}
-                onRespondSoftFix={handleRespondSoftFix}
-                onAcceptAllSoftFixes={handleAcceptAllSoftFixes}
-                onCommitLockinDelta={handleCommitLockinDelta}
-              />
-            </Suspense>
-          </main>
-        </div>
+        <Suspense fallback={<SheetSuspenseFallback />}>
+          <AgentStudioView
+            project={project}
+            chapter={activeChapter}
+            allChapters={chapters}
+            activeArc={activeArc}
+            ruleDocs={ruleDocs}
+            codexEntries={codexEntries}
+            knowledgeMatrix={knowledgeMatrix}
+            rpgState={activeRpgState}
+            settings={settings}
+            activeRun={activeRun}
+            isRunning={isPipelineRunning}
+            streamingState={streamingState}
+            onChangeMode={async (mode: PipelineRunMode) => {
+              await handleSaveSettings({ ...settings, pipelineMode: mode });
+              if (activeRun && activeRun.mode !== mode && adapterRef.current) {
+                const updatedRun: PipelineRunRecord = {
+                  ...activeRun,
+                  mode,
+                  updated_at: new Date().toISOString(),
+                };
+                await adapterRef.current.savePipelineRun(updatedRun);
+                upsertRun(updatedRun);
+              }
+            }}
+            onToggleFogOfWar={() =>
+              handleSaveSettings({ ...settings, fogOfWarEnabled: !settings.fogOfWarEnabled })
+            }
+            onToggleCheckpoint1={() =>
+              handleSaveSettings({
+                ...settings,
+                checkpoint1PauseEnabled: !settings.checkpoint1PauseEnabled,
+              })
+            }
+            onToggleFastOutline={() =>
+              handleSaveSettings({
+                ...settings,
+                fastOutlineMode: !settings.fastOutlineMode,
+              })
+            }
+            onSelectCluster={async (clusterId: string) => {
+              if (!adapterRef.current || !project) return;
+              const baseRun: PipelineRunRecord = activeRun ?? {
+                id: createUuid(),
+                project_id: project.id,
+                chapter_num: activeChapter.chapter_num,
+                mode: settings.pipelineMode,
+                status: 'paused_checkpoint',
+                current_step: 'step1_outline',
+                checkpoint_data: {
+                  step_outputs: {},
+                  step_statuses: {
+                    step1_outline: 'pending',
+                    step2_outline_audit: 'pending',
+                    step3_draft: 'pending',
+                    step4_logic_audit: 'pending',
+                    step5_style_audit: 'pending',
+                    step6_patch: 'pending',
+                    step7_lockin: 'pending',
+                  },
+                },
+                step_logs: [],
+                updated_at: new Date().toISOString(),
+              };
+              const updatedRun: PipelineRunRecord = {
+                ...baseRun,
+                checkpoint_data: {
+                  ...baseRun.checkpoint_data,
+                  selected_cluster_id: clusterId,
+                },
+                updated_at: new Date().toISOString(),
+              };
+              await adapterRef.current.savePipelineRun(updatedRun);
+              upsertRun(updatedRun);
+              showToast(`Đã chọn cụm nhịp: ${clusterId}`);
+            }}
+            onUpdateSettings={handleSaveSettings}
+            onRunOrResume={handleRunOrResume}
+            onRunSingleStep={handleRunSingleStep}
+            onPasteExternalOutput={handlePasteExternalOutput}
+            onPauseRun={handlePauseRun}
+            onResetRun={handleResetRun}
+            onCommitProseToCanvas={handleCommitProseToCanvas}
+            onUndoHardPatch={handleUndoHardPatch}
+            onRespondSoftFix={handleRespondSoftFix}
+            onAcceptAllSoftFixes={handleAcceptAllSoftFixes}
+            onCommitLockinDelta={handleCommitLockinDelta}
+          />
+        </Suspense>
       )}
 
       {/* TAB 3: HỒ SƠ & CHẶNG (Full-Screen unified with scrollable sub-tabs) */}

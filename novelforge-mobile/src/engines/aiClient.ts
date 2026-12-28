@@ -19,10 +19,12 @@ export interface AICallParams {
   stepKey: PipelineStepKey | string;
   pipelineSecret?: string;
   signal?: AbortSignal;
+  onChunk?: (chunk: { type: 'thinking' | 'text'; delta: string }) => void;
 }
 
 export interface AICallResult {
   text: string;
+  thinking?: string;
   log: PipelineStepLog;
 }
 
@@ -255,6 +257,8 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
     ? getStoredCacheHandle(cacheKeyComposite)
     : undefined;
 
+  const wantStream = Boolean(params.onChunk) && endpoint === '/api/ai-proxy';
+
   // Send strictly the layered fields (eliminating duplicate systemInstruction/prompt upload payload on mobile)
   const payload = {
     ...(endpoint === '/api/pipeline-worker'
@@ -272,10 +276,14 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
     explicitCacheEnabled: params.explicitCacheEnabled,
     cacheTtlMinutes: params.cacheTtlMinutes,
     ...(cachedContentName ? { cachedContentName } : {}),
+    ...(wantStream ? { stream: true } : {}),
   };
 
   const storedPin = getStoredAppPin();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (wantStream) {
+    headers.Accept = 'text/event-stream';
+  }
   if (storedPin) {
     headers['X-App-Pin'] = storedPin;
   }
@@ -301,6 +309,7 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
 
   let data: {
     text?: string;
+    thinking?: string;
     code?: string;
     telemetry?: {
       provider?: AIProvider;
@@ -317,10 +326,121 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
     error?: string;
   } = {};
 
-  try {
-    data = (await response.json()) as typeof data;
-  } catch {
-    data = {};
+  const contentType = response.headers.get('content-type') || '';
+
+  if (wantStream && response.ok && contentType.includes('text/event-stream') && response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let accumulatedText = '';
+    let accumulatedThinking = '';
+    let doneEvent: {
+      text?: string;
+      thinking?: string;
+      telemetry?: typeof data.telemetry;
+    } | null = null;
+
+    try {
+      while (true) {
+        if (params.signal?.aborted) {
+          throw params.signal.reason ?? new DOMException('Aborted', 'AbortError');
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split(/\r?\n\r?\n/);
+        buffer = events.pop() ?? '';
+
+        for (const block of events) {
+          const lines = block.split(/\r?\n/);
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const jsonStr = line.slice(5).trim();
+            if (!jsonStr || jsonStr === '[DONE]') continue;
+            let evt: {
+              type?: 'thinking' | 'text' | 'done' | 'error';
+              delta?: string;
+              text?: string;
+              thinking?: string;
+              telemetry?: typeof data.telemetry;
+              error?: string;
+            };
+            try {
+              evt = JSON.parse(jsonStr) as typeof evt;
+            } catch {
+              continue;
+            }
+
+            if (evt.type === 'thinking' && typeof evt.delta === 'string' && evt.delta.length > 0) {
+              accumulatedThinking += evt.delta;
+              params.onChunk?.({ type: 'thinking', delta: evt.delta });
+            } else if (evt.type === 'text' && typeof evt.delta === 'string' && evt.delta.length > 0) {
+              accumulatedText += evt.delta;
+              params.onChunk?.({ type: 'text', delta: evt.delta });
+            } else if (evt.type === 'done') {
+              doneEvent = {
+                text: evt.text,
+                thinking: evt.thinking,
+                telemetry: evt.telemetry,
+              };
+            } else if (evt.type === 'error') {
+              throw new Error(evt.error || 'Lỗi khi stream dữ liệu từ AI.');
+            }
+          }
+        }
+      }
+
+      // Flush trailing buffer if stream closed without trailing blank line
+      if (buffer.trim()) {
+        for (const rawLine of buffer.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          try {
+            const evt = JSON.parse(jsonStr) as {
+              type?: 'thinking' | 'text' | 'done' | 'error';
+              delta?: string;
+              text?: string;
+              thinking?: string;
+              telemetry?: typeof data.telemetry;
+              error?: string;
+            };
+            if (evt.type === 'thinking' && evt.delta) {
+              accumulatedThinking += evt.delta;
+              params.onChunk?.({ type: 'thinking', delta: evt.delta });
+            } else if (evt.type === 'text' && evt.delta) {
+              accumulatedText += evt.delta;
+              params.onChunk?.({ type: 'text', delta: evt.delta });
+            } else if (evt.type === 'done') {
+              doneEvent = { text: evt.text, thinking: evt.thinking, telemetry: evt.telemetry };
+            } else if (evt.type === 'error') {
+              throw new Error(evt.error || 'Lỗi khi stream dữ liệu từ AI.');
+            }
+          } catch (err) {
+            if (err instanceof Error && !err.message.includes('JSON')) throw err;
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    data = {
+      text: (doneEvent?.text ?? accumulatedText).trim(),
+      thinking: (doneEvent?.thinking ?? accumulatedThinking).trim() || undefined,
+      telemetry: doneEvent?.telemetry,
+    };
+  } else {
+    try {
+      data = (await response.json()) as typeof data;
+    } catch {
+      data = {};
+    }
+    if (wantStream && response.ok && data.text) {
+      params.onChunk?.({ type: 'text', delta: data.text });
+    }
   }
 
   if (response.status === 401 && data.code === 'PIN_REQUIRED') {
@@ -385,7 +505,7 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
     completed_at: new Date().toISOString(),
   };
 
-  return { text: data.text, log };
+  return { text: data.text, ...(data.thinking ? { thinking: data.thinking } : {}), log };
 }
 
 export async function fetchProxyHealth(

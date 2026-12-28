@@ -38,6 +38,7 @@ import {
   runTier1Lint,
 } from '../src/engines/tier1Linter';
 import {
+  executeAIProxy,
   isPinConfigured,
   onRequestGet as aiProxyGet,
   onRequestPost as aiProxyPost,
@@ -3230,4 +3231,194 @@ describe('Pipeline Bug #1/#2 fixes & Shared Cache Prefix (DeepSeek Hit Boost)', 
     assert.ok(!manualSlice.activeClusterSlice.includes('Luật hai'));
   });
 });
+
+describe('SSE Streaming (ai-proxy.ts & aiClient.ts)', () => {
+  it('streams DeepSeek reasoning_content as thinking, content as text, and done telemetry', async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedStream = false;
+
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { stream?: boolean };
+      capturedStream = Boolean(parsed.stream);
+      const encoder = new TextEncoder();
+      const ssePayload = [
+        'data: {"choices":[{"delta":{"reasoning_content":"Bước 1: phân tích "}}]}\n\n',
+        'data: {"choices":[{"delta":{"reasoning_content":"nhân vật."}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"Xin chào "}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"dị giới!"}}]}\n\n',
+        'data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":45,"total_tokens":165,"prompt_cache_hit_tokens":100}}\n\n',
+        'data: [DONE]\n\n',
+      ].join('');
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(ssePayload));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const res = await executeAIProxy(
+        {
+          provider: 'deepseek',
+          model: 'deepseek-reasoner',
+          thinkingLevel: 'on',
+          layer1FrozenPrefix: 'SYS',
+          layer3DynamicPayload: 'USER',
+          stream: true,
+        },
+        { DEEPSEEK_API_KEY: 'sk-test-key' },
+      );
+
+      assert.equal(capturedStream, true);
+      assert.ok((res.headers.get('content-type') || '').includes('text/event-stream'));
+
+      const raw = await res.text();
+      const events = raw
+        .split('\n\n')
+        .filter((b) => b.trim().startsWith('data:'))
+        .map((b) => JSON.parse(b.trim().slice(5).trim()) as {
+          type: string;
+          delta?: string;
+          text?: string;
+          thinking?: string;
+          telemetry?: { cachedTokens: number; inputTokens: number; cacheMode: string; estimatedCostUsd: number };
+        });
+
+      assert.deepEqual(
+        events.map((e) => e.type),
+        ['thinking', 'thinking', 'text', 'text', 'done'],
+      );
+      const done = events[events.length - 1];
+      assert.equal(done.text, 'Xin chào dị giới!');
+      assert.equal(done.thinking, 'Bước 1: phân tích nhân vật.');
+      assert.equal(done.telemetry?.cachedTokens, 100);
+      assert.equal(done.telemetry?.inputTokens, 120);
+      assert.equal(done.telemetry?.cacheMode, 'deepseek_disk');
+      assert.equal(typeof done.telemetry?.estimatedCostUsd, 'number');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('streams Gemini via streamGenerateContent?alt=sse emitting thinking/text/done', async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = '';
+
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      capturedUrl = String(url);
+      const encoder = new TextEncoder();
+      const ssePayload = [
+        'data: {"candidates":[{"content":{"parts":[{"text":"Suy luận cảnh 1.","thought":true}]}}]}\n\n',
+        'data: {"candidates":[{"content":{"parts":[{"text":"Ánh trăng "}]}}]}\n\n',
+        'data: {"candidates":[{"content":{"parts":[{"text":"rơi xuống."}]}}],"usageMetadata":{"promptTokenCount":200,"candidatesTokenCount":30,"cachedContentTokenCount":150,"totalTokenCount":230}}\n\n',
+      ].join('');
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(ssePayload));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const res = await executeAIProxy(
+        {
+          provider: 'gemini',
+          model: 'gemini-helium',
+          thinkingLevel: 'medium',
+          layer1FrozenPrefix: 'SYS',
+          layer3DynamicPayload: 'USER',
+          stream: true,
+        },
+        { GEMINI_API_KEY: 'gm-test-key' },
+      );
+
+      assert.ok(capturedUrl.includes('streamGenerateContent?alt=sse'));
+      const raw = await res.text();
+      const events = raw
+        .split('\n\n')
+        .filter((b) => b.trim().startsWith('data:'))
+        .map((b) => JSON.parse(b.trim().slice(5).trim()) as {
+          type: string;
+          delta?: string;
+          text?: string;
+          thinking?: string;
+          telemetry?: { cachedTokens: number; cacheMode: string };
+        });
+
+      assert.deepEqual(
+        events.map((e) => e.type),
+        ['thinking', 'text', 'text', 'done'],
+      );
+      const done = events[events.length - 1];
+      assert.equal(done.text, 'Ánh trăng rơi xuống.');
+      assert.equal(done.thinking, 'Suy luận cảnh 1.');
+      assert.equal(done.telemetry?.cachedTokens, 150);
+      assert.equal(done.telemetry?.cacheMode, 'implicit');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('invokeAIProxy sends stream: true and forwards real-time chunks via onChunk', async () => {
+    const originalFetch = globalThis.fetch;
+    let sentStream = false;
+
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { stream?: boolean };
+      sentStream = Boolean(parsed.stream);
+      const encoder = new TextEncoder();
+      const ssePayload = [
+        'data: {"type":"thinking","delta":"Đang nghĩ..."}\n\n',
+        'data: {"type":"text","delta":"Nội dung "}\n\n',
+        'data: {"type":"text","delta":"đang chảy."}\n\n',
+        'data: {"type":"done","text":"Nội dung đang chảy.","thinking":"Đang nghĩ...","telemetry":{"provider":"deepseek","model":"deepseek-reasoner","inputTokens":50,"outputTokens":20,"cachedTokens":30}}\n\n',
+      ].join('');
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(ssePayload));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const chunks: Array<{ type: 'thinking' | 'text'; delta: string }> = [];
+      const result = await invokeAIProxy({
+        provider: 'deepseek',
+        model: 'deepseek-reasoner',
+        thinkingLevel: 'on',
+        executionMode: 'client',
+        layer1FrozenPrefix: 'SYS',
+        layer2RoleTone: '',
+        layer3DynamicPayload: 'USER',
+        stepKey: 'step3_draft',
+        onChunk: (chunk) => chunks.push(chunk),
+      });
+
+      assert.equal(sentStream, true);
+      assert.deepEqual(chunks, [
+        { type: 'thinking', delta: 'Đang nghĩ...' },
+        { type: 'text', delta: 'Nội dung ' },
+        { type: 'text', delta: 'đang chảy.' },
+      ]);
+      assert.equal(result.text, 'Nội dung đang chảy.');
+      assert.equal(result.thinking, 'Đang nghĩ...');
+      assert.equal(result.log.cached_tokens, 30);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 

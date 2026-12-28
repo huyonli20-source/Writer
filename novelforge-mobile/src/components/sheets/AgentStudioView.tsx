@@ -1,0 +1,1533 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCopy,
+  ClipboardPaste,
+  Eye,
+  Flag,
+  Layers,
+  Loader2,
+  Lock,
+  Plus,
+  RotateCcw,
+  Settings,
+  Sparkles,
+  Square,
+  StepForward,
+  Undo2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { formatVnd } from '../../engines/aiClient';
+import { compileThreeLayerContext, splitArcStaticAndProgress } from '../../engines/contextCompiler';
+import { getStepSlot, summarizeRunTelemetry } from '../../engines/pipelineEngine';
+import { PIPELINE_STEPS_META } from '../../storage/pipelineMeta';
+import type {
+  AIProvider,
+  ArcOutlineRecord,
+  ChapterRecord,
+  CodexEntry,
+  KnowledgeMatrixEntry,
+  ProjectRecord,
+  RoutingMode,
+  RpgStateRecord,
+  RuleDocRecord,
+  StudioSettings,
+  ThinkingLevel,
+} from '../../types/database';
+import type {
+  AppliedHardPatchSpan,
+  InteractiveSoftFixCard,
+  LockinDelta,
+  PipelineRunMode,
+  PipelineRunRecord,
+  PipelineStepKey,
+} from '../../types/pipeline';
+
+export interface StreamingStepState {
+  stepKey: PipelineStepKey;
+  thinking: string;
+  text: string;
+  phase: 'thinking' | 'text';
+}
+
+interface AgentStudioViewProps {
+  project: ProjectRecord;
+  chapter: ChapterRecord;
+  allChapters: ChapterRecord[];
+  activeArc: ArcOutlineRecord | null;
+  ruleDocs: RuleDocRecord[];
+  codexEntries: CodexEntry[];
+  knowledgeMatrix: KnowledgeMatrixEntry[];
+  rpgState: RpgStateRecord | null;
+  settings: StudioSettings;
+  activeRun: PipelineRunRecord | null;
+  isRunning: boolean;
+  streamingState: StreamingStepState | null;
+  onChangeMode: (mode: PipelineRunMode) => void;
+  onToggleFogOfWar: () => void;
+  onToggleCheckpoint1: () => void;
+  onToggleFastOutline?: () => void;
+  onSelectCluster?: (clusterId: string) => void | Promise<void>;
+  onUpdateSettings: (next: StudioSettings) => Promise<void>;
+  onRunOrResume: (userNote?: string) => Promise<void>;
+  onRunSingleStep: (stepKey: PipelineStepKey, sceneNo?: number, userNote?: string) => Promise<void>;
+  onPasteExternalOutput: (stepKey: PipelineStepKey, pastedText: string) => Promise<void>;
+  onPauseRun: () => void;
+  onResetRun: () => Promise<void>;
+  onCommitProseToCanvas: (text: string) => Promise<void>;
+  onUndoHardPatch: (span: AppliedHardPatchSpan) => Promise<void>;
+  onRespondSoftFix: (card: InteractiveSoftFixCard, decision: 'accepted' | 'rejected') => Promise<void>;
+  onAcceptAllSoftFixes: () => Promise<void>;
+  onCommitLockinDelta: (delta: LockinDelta) => Promise<void>;
+}
+
+const SOFT_STATUS_LABELS: Record<InteractiveSoftFixCard['status'], string> = {
+  pending: 'Chờ duyệt',
+  accepted: 'Đã chấp nhận',
+  rejected: 'Đã bỏ qua',
+};
+
+export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
+  project,
+  chapter,
+  allChapters,
+  activeArc,
+  ruleDocs,
+  codexEntries,
+  knowledgeMatrix,
+  rpgState,
+  settings,
+  activeRun,
+  isRunning,
+  streamingState,
+  onChangeMode,
+  onToggleFogOfWar,
+  onToggleCheckpoint1,
+  onToggleFastOutline,
+  onSelectCluster,
+  onUpdateSettings,
+  onRunOrResume,
+  onRunSingleStep,
+  onPasteExternalOutput,
+  onPauseRun,
+  onResetRun,
+  onCommitProseToCanvas,
+  onUndoHardPatch,
+  onRespondSoftFix,
+  onAcceptAllSoftFixes,
+  onCommitLockinDelta,
+}) => {
+  const [selectedStep, setSelectedStep] = useState<PipelineStepKey>(
+    activeRun?.current_step ?? 'step1_outline',
+  );
+  const [selectedSceneNo, setSelectedSceneNo] = useState<number>(
+    activeRun?.checkpoint_data.active_scene_no ?? 1,
+  );
+  const [userNote, setUserNote] = useState('');
+  const [showClusterMenu, setShowClusterMenu] = useState(false);
+  const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
+  const [showStepTelemetry, setShowStepTelemetry] = useState(false);
+  const [showPlusMenu, setShowPlusMenu] = useState(false);
+  const [showPromptModal, setShowPromptModal] = useState(false);
+  const [showPasteBox, setShowPasteBox] = useState(false);
+  const [pasteDraft, setPasteDraft] = useState('');
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [committingDelta, setCommittingDelta] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [expandedThinking, setExpandedThinking] = useState<Partial<Record<PipelineStepKey, boolean>>>({});
+  const [autoScrollLocked, setAutoScrollLocked] = useState(true);
+
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+  const bubbleRefs = useRef<Partial<Record<PipelineStepKey, HTMLDivElement | null>>>({});
+  const lastTrackedStepRef = useRef<PipelineStepKey | undefined>(activeRun?.current_step);
+
+  useEffect(() => {
+    if (activeRun?.current_step && activeRun.current_step !== lastTrackedStepRef.current) {
+      lastTrackedStepRef.current = activeRun.current_step;
+      setSelectedStep(activeRun.current_step);
+    }
+  }, [activeRun?.current_step]);
+
+  useEffect(() => {
+    if (!isRunning) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    setElapsedSec(0);
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isRunning, activeRun?.current_step, streamingState?.stepKey]);
+
+  const elapsedLabel = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
+
+  const activeMode = activeRun?.mode ?? settings.pipelineMode;
+  const outlineSpec = activeRun?.checkpoint_data.outline_spec ?? null;
+  const sceneCount = outlineSpec?.scenes.length || chapter.outline_json?.scene_cards?.length || 1;
+  const telemetry = useMemo(() => summarizeRunTelemetry(activeRun), [activeRun]);
+
+  const compiledPreview = useMemo(
+    () =>
+      compileThreeLayerContext({
+        project,
+        ruleDocs,
+        codexEntries,
+        knowledgeMatrix,
+        rpgState,
+        activeArc,
+        chapter,
+        allChapters,
+        stepKey: selectedStep,
+        fogOfWarEnabled: settings.fogOfWarEnabled,
+        priorStepOutputs: activeRun?.checkpoint_data.step_outputs ?? {},
+        outlineSpec,
+        aliasDetectedCodes: activeRun?.checkpoint_data.alias_detected_codes ?? [],
+        sceneDrafts: activeRun?.checkpoint_data.scene_drafts ?? {},
+        selectedCodexCodes: activeRun?.checkpoint_data.selected_codex_codes,
+        mode: activeMode,
+        sceneNo: selectedSceneNo,
+        targetClusterId: activeRun?.checkpoint_data.selected_cluster_id,
+      }),
+    [
+      project,
+      ruleDocs,
+      codexEntries,
+      knowledgeMatrix,
+      rpgState,
+      activeArc,
+      chapter,
+      allChapters,
+      selectedStep,
+      settings.fogOfWarEnabled,
+      activeMode,
+      selectedSceneNo,
+      activeRun,
+      outlineSpec,
+    ],
+  );
+
+  const arcClusterMeta = useMemo(() => {
+    if (compiledPreview.availableClusters && compiledPreview.availableClusters.length > 0) {
+      return {
+        activeClusterId: compiledPreview.activeClusterId,
+        availableClusters: compiledPreview.availableClusters,
+      };
+    }
+    const split = splitArcStaticAndProgress(
+      activeArc,
+      chapter,
+      activeRun?.checkpoint_data.selected_cluster_id,
+    );
+    return {
+      activeClusterId: split.selectedClusterId,
+      availableClusters: split.availableClusters,
+    };
+  }, [
+    compiledPreview.activeClusterId,
+    compiledPreview.availableClusters,
+    activeArc,
+    chapter,
+    activeRun?.checkpoint_data.selected_cluster_id,
+  ]);
+
+  const activeClusterLabel = useMemo(() => {
+    const id = activeRun?.checkpoint_data.selected_cluster_id || arcClusterMeta.activeClusterId;
+    if (!id) return 'Cụm nhịp';
+    const match = arcClusterMeta.availableClusters.find((c) => c.id === id);
+    return match?.label || id;
+  }, [activeRun?.checkpoint_data.selected_cluster_id, arcClusterMeta]);
+
+  const statuses = activeRun?.checkpoint_data.step_statuses;
+  const errors = activeRun?.checkpoint_data.step_errors ?? {};
+  const logsByStep = useMemo(
+    () => new Map((activeRun?.step_logs ?? []).map((l) => [l.step, l])),
+    [activeRun?.step_logs],
+  );
+
+  const chatSteps = useMemo(() => {
+    return PIPELINE_STEPS_META.filter((step) => {
+      const st = statuses?.[step.key] ?? 'pending';
+      const isStreamingThis = streamingState?.stepKey === step.key;
+      const isActiveNow = isRunning && activeRun?.current_step === step.key;
+      const hasOutput = Boolean(activeRun?.checkpoint_data.step_outputs?.[step.key]);
+      const hasThinking = Boolean(activeRun?.checkpoint_data.step_thinking?.[step.key]);
+      return (
+        st !== 'pending' ||
+        isStreamingThis ||
+        isActiveNow ||
+        hasOutput ||
+        hasThinking ||
+        logsByStep.has(step.key) ||
+        Boolean(errors[step.key])
+      );
+    });
+  }, [statuses, streamingState?.stepKey, isRunning, activeRun, logsByStep, errors]);
+
+  // Auto-scroll smoothly when streaming or adding a new bubble, unless user scrolled up
+  useEffect(() => {
+    if (!autoScrollLocked) return;
+    const el = chatScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [
+    chatSteps.length,
+    streamingState?.text,
+    streamingState?.thinking,
+    isRunning,
+    activeRun?.checkpoint_data.awaiting_checkpoint,
+    autoScrollLocked,
+  ]);
+
+  const handleChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setAutoScrollLocked(distFromBottom < 80);
+  };
+
+  const handleJumpToStep = (stepKey: PipelineStepKey) => {
+    setSelectedStep(stepKey);
+    const target = bubbleRefs.current[stepKey];
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleCopyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(compiledPreview.fullPromptText);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 1800);
+    } catch {
+      // Clipboard blocked fallback
+    }
+  };
+
+  const handleApplyExternalPaste = async () => {
+    if (!pasteDraft.trim()) return;
+    await onPasteExternalOutput(selectedStep, pasteDraft);
+    setPasteDraft('');
+    setShowPasteBox(false);
+    setShowPlusMenu(false);
+  };
+
+  const handleSendOrRun = async () => {
+    if (isRunning) {
+      onPauseRun();
+      return;
+    }
+    const note = userNote.trim() || undefined;
+    setUserNote('');
+    setAutoScrollLocked(true);
+    if (note) {
+      await onRunSingleStep(
+        selectedStep,
+        selectedStep === 'step3_draft' && activeMode === 'scene_by_scene'
+          ? selectedSceneNo
+          : undefined,
+        note,
+      );
+    } else {
+      await onRunOrResume();
+    }
+  };
+
+  const selectedMeta = PIPELINE_STEPS_META.find((m) => m.key === selectedStep);
+  const fow = compiledPreview.fogOfWarReport;
+  const hardPatches = activeRun?.checkpoint_data.applied_hard_patches ?? [];
+  const softCards = activeRun?.checkpoint_data.soft_fix_cards ?? [];
+  const pendingSoftCount = softCards.filter((c) => c.status === 'pending').length;
+  const lockinDelta = activeRun?.checkpoint_data.lockin_delta ?? null;
+
+  const isThinkingOpen = (stepKey: PipelineStepKey, isStreamingThinking: boolean): boolean => {
+    const manual = expandedThinking[stepKey];
+    if (manual !== undefined) return manual;
+    return isStreamingThinking;
+  };
+
+  const toggleThinkingBlock = (stepKey: PipelineStepKey, currentlyOpen: boolean) => {
+    setExpandedThinking((prev) => ({ ...prev, [stepKey]: !currentlyOpen }));
+  };
+
+  const getNextStepFor = (stepKey: PipelineStepKey): PipelineStepKey | null => {
+    const idx = PIPELINE_STEPS_META.findIndex((s) => s.key === stepKey);
+    if (idx < 0 || idx >= PIPELINE_STEPS_META.length - 1) return null;
+    return PIPELINE_STEPS_META[idx + 1].key;
+  };
+
+  return (
+    <div className="fixed inset-0 z-20 flex flex-col nf-canvas-bg overflow-hidden">
+      {/* 1. Header 1 dòng gọn: Ch.X · Cụm nhịp ▾ + ⚙️ */}
+      <header className="relative shrink-0 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#DDD0B3] dark:bg-[#0E1014]/95 dark:border-[#1E222B] oled:bg-black/95 oled:border-[#1A1D24] backdrop-blur-md z-30">
+        <div className="max-w-3xl mx-auto h-12 px-3 sm:px-4 flex items-center justify-between gap-2">
+          <div className="relative min-w-0 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowClusterMenu((v) => !v);
+                setShowSettingsDrawer(false);
+              }}
+              className="inline-flex items-center gap-1.5 min-h-[36px] max-w-[70vw] px-2.5 -ml-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-[#191D26] text-left nf-tap cursor-pointer"
+              aria-expanded={showClusterMenu}
+              aria-label="Chọn cụm nhịp đề cương"
+            >
+              <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
+                Ch.{chapter.chapter_num} · {activeClusterLabel}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#8E95A2] transition-transform ${
+                  showClusterMenu ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showClusterMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowClusterMenu(false)}
+                />
+                <div className="absolute top-11 left-0 z-50 w-72 max-w-[85vw] max-h-64 overflow-y-auto rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#141821] oled:border-[#222632] oled:bg-[#0B0C10] shadow-xl p-1.5 space-y-1">
+                  {arcClusterMeta.availableClusters.length > 0 ? (
+                    arcClusterMeta.availableClusters.map((c) => {
+                      const isActive =
+                        (activeRun?.checkpoint_data.selected_cluster_id ||
+                          arcClusterMeta.activeClusterId) === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            if (onSelectCluster) void onSelectCluster(c.id);
+                            setShowClusterMenu(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467] font-semibold'
+                              : 'text-[#2A2117] dark:text-[#E5E2D9] hover:bg-black/5 dark:hover:bg-[#1D2230]'
+                          }`}
+                        >
+                          <span className="truncate">{c.label}</span>
+                          {c.status && (
+                            <span className="text-[10px] opacity-75 shrink-0">{c.status}</span>
+                          )}
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div className="px-3 py-2 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
+                      Chưa có cụm nhịp trong đề cương 03.
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isRunning && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#C89B54]/15 border border-[#C89B54]/40 text-[10.5px] font-mono font-semibold text-[#9A6B26] dark:text-[#E2B467]">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                {elapsedLabel}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowSettingsDrawer((v) => !v);
+                setShowClusterMenu(false);
+              }}
+              className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl transition-colors nf-tap cursor-pointer ${
+                showSettingsDrawer
+                  ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467]'
+                  : 'text-[#5D4E3B] hover:text-[#2A2117] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#191D26]'
+              }`}
+              aria-label="Mở cài đặt Trợ lý AI"
+              aria-expanded={showSettingsDrawer}
+            >
+              <Settings className="w-[18px] h-[18px]" />
+            </button>
+          </div>
+        </div>
+
+        {/* Drawer nhỏ chứa 4 toggle, chọn model, thống kê token & mã đệm */}
+        {showSettingsDrawer && (
+          <>
+            <div
+              className="fixed inset-0 top-12 z-40 bg-black/30 backdrop-blur-[1px]"
+              onClick={() => setShowSettingsDrawer(false)}
+            />
+            <div className="absolute right-0 left-0 z-50 border-b sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#283040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl max-h-[75dvh] overflow-y-auto animate-nf-fade-in">
+              <div className="max-w-3xl mx-auto p-4 space-y-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                    Cấu hình Trợ lý AI
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSettingsDrawer(false)}
+                    className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    aria-label="Đóng cài đặt"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* 4 Toggle gọn */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {/* Toggle 1: Mode */}
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#232938] dark:bg-[#0E1118] oled:bg-black">
+                    <span className="font-medium text-[#2A2117] dark:text-[#EAE6DD]">Chế độ viết</span>
+                    <div className="flex items-center p-0.5 rounded-lg sepia:bg-[#EAE0C8] dark:bg-[#171B26]">
+                      {(
+                        [
+                          { id: 'scene_by_scene', label: 'Từng cảnh' },
+                          { id: 'full_chapter', label: 'Cả chương' },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onChangeMode(m.id)}
+                          className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                            activeMode === m.id
+                              ? 'sepia:bg-[#FAF5E8] dark:bg-[#262C3B] text-[#231B12] dark:text-[#F7F4EC] shadow-xs'
+                              : 'text-[#6F5F4B] dark:text-[#8E95A2]'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Toggle 2: Trạm dừng 1 */}
+                  <button
+                    type="button"
+                    onClick={onToggleCheckpoint1}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-colors ${
+                      settings.checkpoint1PauseEnabled
+                        ? 'border-[#C89B54]/60 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467]'
+                        : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#232938] dark:bg-[#0E1118] text-[#6F5F4B] dark:text-[#8E95A2]'
+                    }`}
+                  >
+                    <span className="font-medium">Trạm dừng 1 (duyệt dàn ý)</span>
+                    <span className="font-mono text-[11px] font-semibold">
+                      {settings.checkpoint1PauseEnabled ? 'BẬT' : 'TẮT'}
+                    </span>
+                  </button>
+
+                  {/* Toggle 3: Dàn ý 1 lượt */}
+                  {onToggleFastOutline && (
+                    <button
+                      type="button"
+                      onClick={onToggleFastOutline}
+                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-colors ${
+                        settings.fastOutlineMode
+                          ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#232938] dark:bg-[#0E1118] text-[#6F5F4B] dark:text-[#8E95A2]'
+                      }`}
+                    >
+                      <span className="font-medium">Dàn ý 1 lượt (gộp B1+B2)</span>
+                      <span className="font-mono text-[11px] font-semibold">
+                        {settings.fastOutlineMode ? 'BẬT' : 'TẮT'}
+                      </span>
+                    </button>
+                  )}
+
+                  {/* Toggle 4: Lọc góc nhìn */}
+                  <button
+                    type="button"
+                    onClick={onToggleFogOfWar}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-colors ${
+                      settings.fogOfWarEnabled
+                        ? 'border-[#C89B54]/60 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467]'
+                        : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#232938] dark:bg-[#0E1118] text-[#6F5F4B] dark:text-[#8E95A2]'
+                    }`}
+                  >
+                    <span className="font-medium">
+                      Lọc góc nhìn ({fow.strippedSecrets.length} bí mật)
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold">
+                      {settings.fogOfWarEnabled ? 'BẬT' : 'TẮT'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Chọn Model & Suy luận */}
+                <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#232938] dark:bg-[#0E1118] oled:bg-black p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                      Mô hình AI &amp; Suy luận
+                    </span>
+                    <div className="flex items-center p-0.5 rounded-lg sepia:bg-[#EAE0C8] dark:bg-[#171B26]">
+                      {(
+                        [
+                          { id: 'global', label: 'Dùng chung' },
+                          { id: 'per_stage', label: 'Theo bước' },
+                        ] as Array<{ id: RoutingMode; label: string }>
+                      ).map((rm) => (
+                        <button
+                          key={rm.id}
+                          type="button"
+                          onClick={() => onUpdateSettings({ ...settings, routingMode: rm.id })}
+                          className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                            settings.routingMode === rm.id
+                              ? 'sepia:bg-[#FAF5E8] dark:bg-[#262C3B] text-[#231B12] dark:text-[#F7F4EC] shadow-xs'
+                              : 'text-[#6F5F4B] dark:text-[#8E95A2]'
+                          }`}
+                        >
+                          {rm.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {settings.routingMode === 'global' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <select
+                        value={settings.aiProvider}
+                        onChange={(e) => {
+                          const nextProv = e.target.value as AIProvider;
+                          onUpdateSettings({
+                            ...settings,
+                            aiProvider: nextProv,
+                            thinkingLevel: nextProv === 'deepseek' ? 'off' : 'medium',
+                          });
+                        }}
+                        className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] text-xs"
+                      >
+                        <option value="gemini">Gemini</option>
+                        <option value="deepseek">DeepSeek</option>
+                      </select>
+                      {settings.aiProvider === 'gemini' ? (
+                        <select
+                          value={settings.geminiModel}
+                          onChange={(e) =>
+                            onUpdateSettings({ ...settings, geminiModel: e.target.value })
+                          }
+                          className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] text-xs font-mono"
+                        >
+                          <option value="gemini-helium">gemini-helium</option>
+                          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                        </select>
+                      ) : (
+                        <select
+                          value={settings.deepseekModel}
+                          onChange={(e) =>
+                            onUpdateSettings({ ...settings, deepseekModel: e.target.value })
+                          }
+                          className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] text-xs font-mono"
+                        >
+                          <option value="deepseek-chat">deepseek-chat</option>
+                          <option value="deepseek-reasoner">deepseek-reasoner</option>
+                        </select>
+                      )}
+                      <select
+                        value={settings.thinkingLevel}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            ...settings,
+                            thinkingLevel: e.target.value as ThinkingLevel,
+                            deepseekModel:
+                              settings.aiProvider === 'deepseek'
+                                ? e.target.value === 'on'
+                                  ? 'deepseek-reasoner'
+                                  : 'deepseek-chat'
+                                : settings.deepseekModel,
+                          })
+                        }
+                        className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] text-xs"
+                      >
+                        {settings.aiProvider === 'deepseek' ? (
+                          <>
+                            <option value="off">Suy luận: Tắt (nhanh)</option>
+                            <option value="on">Suy luận: Sâu</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="off">Suy luận: Tắt</option>
+                            <option value="low">Suy luận: Nhẹ</option>
+                            <option value="medium">Suy luận: Vừa</option>
+                            <option value="high">Suy luận: Sâu</option>
+                          </>
+                        )}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {PIPELINE_STEPS_META.filter((s) => !s.isPureCode).map((step) => {
+                        const slot = getStepSlot(settings, step.key);
+                        const updateSlot = (patch: Partial<typeof slot>) => {
+                          const merged = { ...slot, ...patch };
+                          if (merged.provider === 'deepseek') {
+                            if (patch.model === 'deepseek-reasoner') {
+                              merged.thinking = 'on';
+                              merged.model = 'deepseek-reasoner';
+                            } else if (patch.model === 'deepseek-chat') {
+                              merged.thinking = 'off';
+                              merged.model = 'deepseek-chat';
+                            } else {
+                              merged.thinking =
+                                merged.thinking === 'on' || merged.thinking === 'high' ? 'on' : 'off';
+                              merged.model =
+                                merged.thinking === 'on' ? 'deepseek-reasoner' : 'deepseek-chat';
+                            }
+                          } else if (merged.model.startsWith('deepseek')) {
+                            merged.model = 'gemini-helium';
+                            merged.thinking = 'medium';
+                          }
+                          onUpdateSettings({
+                            ...settings,
+                            stepModelMatrix: {
+                              ...settings.stepModelMatrix,
+                              [step.key]: merged,
+                            },
+                          });
+                        };
+                        return (
+                          <div
+                            key={step.key}
+                            className="grid grid-cols-12 gap-1 items-center text-[10.5px]"
+                          >
+                            <span className="col-span-2 truncate font-medium text-[#2A2117] dark:text-[#D5D0C5]">
+                              B{step.index}
+                            </span>
+                            <select
+                              value={slot.provider}
+                              onChange={(e) => updateSlot({ provider: e.target.value as AIProvider })}
+                              className="col-span-3 min-h-[32px] px-1 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620]"
+                            >
+                              <option value="gemini">Gemini</option>
+                              <option value="deepseek">DeepSeek</option>
+                            </select>
+                            <select
+                              value={slot.model}
+                              onChange={(e) => updateSlot({ model: e.target.value })}
+                              className="col-span-4 min-h-[32px] px-1 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] font-mono"
+                            >
+                              {slot.provider === 'gemini' ? (
+                                <>
+                                  <option value="gemini-helium">helium</option>
+                                  <option value="gemini-3.5-flash-lite">flash-lite</option>
+                                </>
+                              ) : (
+                                <>
+                                  <option value="deepseek-chat">chat</option>
+                                  <option value="deepseek-reasoner">reasoner</option>
+                                </>
+                              )}
+                            </select>
+                            <select
+                              value={slot.thinking}
+                              onChange={(e) => updateSlot({ thinking: e.target.value as ThinkingLevel })}
+                              className="col-span-3 min-h-[32px] px-1 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620]"
+                            >
+                              {slot.provider === 'deepseek' ? (
+                                <>
+                                  <option value="off">Tắt</option>
+                                  <option value="on">Sâu</option>
+                                </>
+                              ) : (
+                                <>
+                                  <option value="off">Tắt</option>
+                                  <option value="low">Nhẹ</option>
+                                  <option value="medium">Vừa</option>
+                                  <option value="high">Sâu</option>
+                                </>
+                              )}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Thống kê Token & Mã đệm */}
+                <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#232938] dark:bg-[#0E1118] oled:bg-black p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[#5D4E3B] dark:text-[#A6ADB9]">
+                      <span className="font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                        {telemetry.completedSteps}/7 bước
+                      </span>
+                      <span>·</span>
+                      <span className="text-emerald-700 dark:text-emerald-400">
+                        Đệm {telemetry.avgCacheHitPct}%
+                      </span>
+                      <span>·</span>
+                      <span className="font-mono">
+                        {telemetry.totalInputTokens.toLocaleString('vi-VN')} vào /{' '}
+                        {telemetry.totalCachedTokens.toLocaleString('vi-VN')} đệm /{' '}
+                        {telemetry.totalOutputTokens.toLocaleString('vi-VN')} ra
+                      </span>
+                      <span>·</span>
+                      <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                        ${telemetry.totalCostUsd.toFixed(4)} ({formatVnd(telemetry.totalCostUsd)})
+                      </span>
+                    </div>
+                    {compiledPreview.cacheGroup !== 'PURE_CODE' && (
+                      <span className="px-1.5 py-0.5 rounded font-mono text-[10.5px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                        #{compiledPreview.prefixHash}
+                      </span>
+                    )}
+                  </div>
+
+                  {(activeRun?.step_logs.length ?? 0) > 0 && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowStepTelemetry((v) => !v)}
+                        className="text-[11px] text-[#9A6B26] dark:text-[#D4A359] hover:underline cursor-pointer"
+                      >
+                        {showStepTelemetry
+                          ? 'Ẩn chi tiết từng bước'
+                          : `Xem chi tiết (${activeRun?.step_logs.length} bước)`}
+                      </button>
+                      {showStepTelemetry && activeRun && (
+                        <div className="mt-2 pt-2 border-t sepia:border-[#DFD2B6] dark:border-[#1E222E] overflow-x-auto">
+                          <table className="w-full text-left font-mono tabular-nums text-[10.5px]">
+                            <thead className="text-[#6F5F4B] dark:text-[#7E8594] font-sans">
+                              <tr>
+                                <th className="py-1 pr-2">Bước</th>
+                                <th className="py-1 pr-2">Đệm</th>
+                                <th className="py-1 pr-2">Vào / Đệm / Ra</th>
+                                <th className="py-1 text-right">Chi phí</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y sepia:divide-[#EAE0C8] dark:divide-[#1E222E]">
+                              {activeRun.step_logs.map((log, i) => (
+                                <tr key={`${log.step}-${i}`}>
+                                  <td className="py-1 pr-2">{log.step.replace('step', 'B')}</td>
+                                  <td className="py-1 pr-2 text-emerald-700 dark:text-emerald-400">
+                                    {log.cache_hit_pct}%
+                                  </td>
+                                  <td className="py-1 pr-2">
+                                    {log.input_tokens}/{log.cached_tokens}/{log.output_tokens}
+                                  </td>
+                                  <td className="py-1 text-right text-[#9A6B26] dark:text-[#D4A359]">
+                                    {formatVnd(log.est_cost_usd)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* 2. Thanh stepper 7 bước siêu gọn 1 dòng ngay dưới header */}
+        <div className="border-t sepia:border-[#E5D9BF] dark:border-[#1A1E28] oled:border-[#151820]">
+          <div className="max-w-3xl mx-auto px-2 sm:px-4 h-9 flex items-center gap-1 overflow-x-auto no-scrollbar">
+            {PIPELINE_STEPS_META.map((step) => {
+              const st = statuses?.[step.key] ?? 'pending';
+              const isSelected = selectedStep === step.key;
+              const isLive = streamingState?.stepKey === step.key || (isRunning && activeRun?.current_step === step.key);
+              return (
+                <button
+                  key={step.key}
+                  type="button"
+                  onClick={() => handleJumpToStep(step.key)}
+                  className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467] font-semibold'
+                      : st === 'completed'
+                        ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10'
+                        : st === 'failed'
+                          ? 'text-red-600 dark:text-red-400 hover:bg-red-500/10'
+                          : 'text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isLive
+                        ? 'bg-[#C89B54] animate-pulse'
+                        : st === 'completed'
+                          ? 'bg-emerald-500'
+                          : st === 'failed'
+                            ? 'bg-red-500'
+                            : isSelected
+                              ? 'bg-[#C89B54]'
+                              : 'bg-current opacity-30'
+                    }`}
+                  />
+                  <span className="font-mono text-[10.5px]">B{step.index}</span>
+                  <span className="hidden sm:inline">{step.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      {/* 3. Vùng Chat cuộn dọc chiếm phần lớn màn hình */}
+      <div
+        ref={chatScrollRef}
+        onScroll={handleChatScroll}
+        className="flex-1 overflow-y-auto px-3 sm:px-4 py-4"
+      >
+        <div className="max-w-3xl mx-auto space-y-4">
+          {chatSteps.length === 0 ? (
+            <div className="py-12 sm:py-16 text-center space-y-4">
+              <div className="w-11 h-11 mx-auto rounded-2xl bg-[#C89B54]/15 border border-[#C89B54]/35 flex items-center justify-center text-[#9A6B26] dark:text-[#E2B467]">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-display text-lg font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                  Studio Trợ lý AI · Chương {chapter.chapter_num}
+                </h2>
+                <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] max-w-md mx-auto leading-relaxed">
+                  {chapter.title} · Chọn bước ở thanh trên hoặc bấm Chạy để AI lập dàn ý, suy luận và viết chữ trực tiếp theo thời gian thực.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => void onRunOrResume()}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold nf-tap cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Chạy quy trình 7 bước</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onRunSingleStep(selectedStep)}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#141821] text-xs font-medium text-[#2A2117] dark:text-[#EAE6DD] nf-tap cursor-pointer"
+                >
+                  <StepForward className="w-3.5 h-3.5" />
+                  <span>Chỉ chạy {selectedMeta?.shortLabel ?? 'bước này'}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            chatSteps.map((step) => {
+              const st = statuses?.[step.key] ?? 'pending';
+              const log = logsByStep.get(step.key);
+              const err = errors[step.key];
+              const isStreamingThis = streamingState?.stepKey === step.key;
+              const isActiveNow = isStreamingThis || (isRunning && activeRun?.current_step === step.key);
+              const thinkingText = isStreamingThis
+                ? streamingState.thinking
+                : activeRun?.checkpoint_data.step_thinking?.[step.key] ?? '';
+              const outputText = isStreamingThis
+                ? streamingState.text
+                : activeRun?.checkpoint_data.step_outputs?.[step.key] ?? '';
+              const isStreamingThinking = isStreamingThis && streamingState.phase === 'thinking';
+              const thinkingOpen = isThinkingOpen(step.key, isStreamingThinking);
+              const nextStepKey = getNextStepFor(step.key);
+              const isCheckpoint1Here =
+                activeRun?.checkpoint_data.awaiting_checkpoint === 'checkpoint1_outline' &&
+                (step.key === 'step1_outline' || step.key === 'step2_outline_audit');
+              const isStep6 = step.key === 'step6_patch';
+              const isStep7 = step.key === 'step7_lockin';
+
+              return (
+                <div
+                  key={step.key}
+                  ref={(el) => {
+                    bubbleRefs.current[step.key] = el;
+                  }}
+                  className="space-y-2 scroll-mt-4"
+                >
+                  {/* Bong bóng tin nhắn Assistant */}
+                  <div
+                    className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 transition-colors ${
+                      st === 'failed' || err
+                        ? 'border-red-500/40 bg-red-500/5'
+                        : isActiveNow
+                          ? 'border-[#C89B54]/55 sepia:bg-[#FAF5E8] dark:bg-[#131722] oled:bg-[#0B0C10]'
+                          : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#222836] dark:bg-[#12161F] oled:border-[#1E222C] oled:bg-[#0A0B0F]'
+                    }`}
+                  >
+                    {/* Header nhỏ của bong bóng */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-lg text-[10.5px] font-mono font-bold flex items-center justify-center shrink-0 ${
+                            isActiveNow
+                              ? 'bg-[#C89B54] text-[#0E1014]'
+                              : st === 'failed' || err
+                                ? 'bg-red-500/20 text-red-600 dark:text-red-300'
+                                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          B{step.index}
+                        </span>
+                        <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
+                          {step.shortLabel}
+                        </span>
+                        {isActiveNow && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[#9A6B26] dark:text-[#E2B467] font-medium">
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            {isStreamingThinking ? 'Đang suy nghĩ...' : 'Đang viết...'}
+                          </span>
+                        )}
+                      </div>
+
+                      {log && !isActiveNow && (
+                        <div className="flex items-center gap-1.5 text-[10.5px] font-mono text-[#6F5F4B] dark:text-[#8E95A2] tabular-nums">
+                          <span>{(log.duration_ms / 1000).toFixed(1)}s</span>
+                          <span>·</span>
+                          <span>{formatVnd(log.est_cost_usd)}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Khối gập 💭 Suy nghĩ của AI */}
+                    {thinkingText && (
+                      <div className="rounded-xl border sepia:border-[#E5D9BF] sepia:bg-[#F3E9D2]/60 dark:border-[#242B3A] dark:bg-[#0D1017] oled:bg-black/80 overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => toggleThinkingBlock(step.key, thinkingOpen)}
+                          className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-[11.5px] font-medium text-[#6F5F4B] dark:text-[#9CA3B2] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <span>💭</span>
+                            <span className="truncate">
+                              Suy nghĩ của AI
+                              {isStreamingThinking
+                                ? ' · đang chạy...'
+                                : ` · ${thinkingText.length.toLocaleString('vi-VN')} ký tự`}
+                            </span>
+                          </span>
+                          {thinkingOpen ? (
+                            <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                        </button>
+                        {thinkingOpen && (
+                          <div className="px-3 pb-3 pt-1 border-t sepia:border-[#E5D9BF]/70 dark:border-[#1E2432] max-h-60 overflow-y-auto">
+                            <pre className="whitespace-pre-wrap text-[11.5px] leading-relaxed font-sans text-[#6F5F4B] dark:text-[#969EAE]">
+                              {thinkingText}
+                              {isStreamingThinking && (
+                                <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-[#C89B54] animate-pulse" />
+                              )}
+                            </pre>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Error */}
+                    {err && (
+                      <div className="flex items-start gap-2 rounded-xl border border-red-500/35 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{err}</span>
+                      </div>
+                    )}
+
+                    {/* Checkpoint 1 Outline Summary Card */}
+                    {isCheckpoint1Here && outlineSpec && (
+                      <div className="rounded-xl border border-[#C89B54]/50 bg-[#C89B54]/8 p-3 space-y-2 text-xs">
+                        <div className="font-semibold text-[#8C5E1A] dark:text-[#E2B467] flex items-center gap-1.5">
+                          <Flag className="w-3.5 h-3.5" />
+                          <span>Trạm dừng 1 · Duyệt dàn ý trước khi viết</span>
+                        </div>
+                        <p className="text-[#5D4E3B] dark:text-[#D5D0C5] leading-relaxed">
+                          {outlineSpec.chapter_goal}
+                        </p>
+                        <div className="space-y-1.5">
+                          {outlineSpec.scenes.map((sc) => (
+                            <div
+                              key={sc.scene_no}
+                              className="rounded-lg sepia:bg-[#FAF5E8] dark:bg-[#0F131C] p-2.5 border sepia:border-[#DFD2B6] dark:border-[#232836] space-y-1"
+                            >
+                              <div className="font-mono text-[10.5px] text-[#6F5F4B] dark:text-[#8E95A2] flex justify-between gap-2">
+                                <span>
+                                  Cảnh {sc.scene_no} · {sc.tone_key} · POV {sc.pov_code}
+                                </span>
+                                <span className="truncate">{sc.codex_codes.join(', ')}</span>
+                              </div>
+                              {sc.beats.map((b, idx) => (
+                                <div key={idx} className="text-[#2A2117] dark:text-[#EAE6DD] leading-snug">
+                                  <span className="font-mono text-[10.5px] text-[#9A6B26] dark:text-[#D4A359] mr-1">
+                                    [{b.speed}]
+                                  </span>
+                                  {b.text}
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Main Streaming / Completed Result Text */}
+                    {outputText ? (
+                      <div className="text-[13.5px] leading-relaxed text-[#2A2117] dark:text-[#EAE6DD] whitespace-pre-wrap break-words font-sans">
+                        {outputText}
+                        {isStreamingThis && streamingState.phase === 'text' && (
+                          <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#C89B54] animate-pulse" />
+                        )}
+                      </div>
+                    ) : (
+                      isActiveNow &&
+                      !thinkingText && (
+                        <div className="flex items-center gap-2 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C89B54]" />
+                          <span>Đang kết nối và nhận luồng phản hồi từ AI...</span>
+                        </div>
+                      )
+                    )}
+
+                    {/* Step 6 Patch Cards */}
+                    {isStep6 && (hardPatches.length > 0 || softCards.length > 0) && (
+                      <div className="space-y-2.5 pt-1">
+                        {hardPatches.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              Lỗi cứng đã tự vá ({hardPatches.filter((h) => !h.undone).length})
+                            </div>
+                            {hardPatches.slice(0, 6).map((sp) => (
+                              <div
+                                key={sp.id}
+                                className={`rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] ${
+                                  sp.undone
+                                    ? 'opacity-50 line-through sepia:border-[#DFD2B6] dark:border-[#242936]'
+                                    : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100'
+                                }`}
+                              >
+                                <span className="truncate">
+                                  “{sp.before}” → “{sp.after || '[XÓA]'}”
+                                </span>
+                                {!sp.undone && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onUndoHardPatch(sp)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-500/40 text-[10.5px] shrink-0 cursor-pointer"
+                                  >
+                                    <Undo2 className="w-3 h-3" />
+                                    Hoàn tác
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {softCards.length > 0 && (
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-[#231B12] dark:text-[#EAE6DD]">
+                                Gợi ý sửa mềm ({pendingSoftCount} chờ duyệt)
+                              </span>
+                            </div>
+                            {softCards.map((card) => (
+                              <div
+                                key={card.id}
+                                className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#252C3B] dark:bg-[#0D1119] p-2.5 space-y-1.5 text-xs"
+                              >
+                                <div className="flex items-center justify-between text-[11px]">
+                                  <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#E2B467]">
+                                    {card.badge} · {card.action === 'DELETE' ? 'Xóa' : 'Thay'}
+                                  </span>
+                                  <span className="text-[#6F5F4B] dark:text-[#8E95A2]">
+                                    {SOFT_STATUS_LABELS[card.status]}
+                                  </span>
+                                </div>
+                                <div className="leading-snug">“{card.quote}”</div>
+                                {card.action === 'REPLACE' && (
+                                  <div className="text-emerald-700 dark:text-emerald-400">
+                                    → “{card.replacement}”
+                                  </div>
+                                )}
+                                <div className="text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">
+                                  {card.reason}
+                                </div>
+                                {card.status === 'pending' && (
+                                  <div className="flex gap-1.5 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => void onRespondSoftFix(card, 'accepted')}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-medium cursor-pointer"
+                                    >
+                                      Chấp nhận
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void onRespondSoftFix(card, 'rejected')}
+                                      className="px-2.5 py-1 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#2E3545] text-[11px] cursor-pointer"
+                                    >
+                                      Bỏ qua
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Step 7 LockinDelta Preview */}
+                    {isStep7 && lockinDelta && (
+                      <div className="rounded-xl border border-[#C89B54]/50 bg-[#C89B54]/10 p-3 space-y-1.5 text-xs">
+                        <div className="font-semibold text-[#8C5E1A] dark:text-[#E2B467] flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Xem trước biến động trước khi Khóa sổ</span>
+                        </div>
+                        <div className="text-[#5D4E3B] dark:text-[#D5D0C5] leading-relaxed">
+                          <strong>Tóm tắt:</strong> {lockinDelta.summary_short}
+                        </div>
+                        <div className="text-[11px] font-medium text-[#8C5E1A] dark:text-[#E2B467]">
+                          Hồ sơ: {lockinDelta.codex_updates.length} · Nhận thức:{' '}
+                          {lockinDelta.knowledge_updates.length} · Phục bút:{' '}
+                          {lockinDelta.foreshadowing_updates.length} · Chặng 03:{' '}
+                          {lockinDelta.arc_03_marks.length}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Các nút hành động ngay dưới bong bóng */}
+                  {!isActiveNow && (
+                    <div className="flex flex-wrap items-center gap-1.5 px-1">
+                      {/* Duyệt & Chạy tiếp */}
+                      {(isCheckpoint1Here || (st === 'completed' && nextStepKey && !isStep7)) && (
+                        <button
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() =>
+                            void onRunSingleStep(
+                              isCheckpoint1Here ? 'step3_draft' : (nextStepKey as PipelineStepKey),
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] text-[11.5px] font-semibold nf-tap cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Duyệt &amp; Chạy tiếp</span>
+                        </button>
+                      )}
+
+                      {/* Đưa lên Khung viết */}
+                      {(step.key === 'step3_draft' || step.key === 'step6_patch') && outputText && (
+                        <button
+                          type="button"
+                          onClick={() => void onCommitProseToCanvas(outputText)}
+                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border border-[#C89B54]/55 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-[11.5px] font-semibold nf-tap cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Đưa lên Khung viết</span>
+                        </button>
+                      )}
+
+                      {/* Áp dụng sửa */}
+                      {(step.key === 'step4_logic_audit' ||
+                        step.key === 'step5_style_audit') &&
+                        st === 'completed' && (
+                          <button
+                            type="button"
+                            disabled={isRunning}
+                            onClick={() => void onRunSingleStep('step6_patch')}
+                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#141821] text-[11.5px] font-medium text-[#2A2117] dark:text-[#EAE6DD] nf-tap cursor-pointer"
+                          >
+                            <Layers className="w-3.5 h-3.5" />
+                            <span>Áp dụng sửa</span>
+                          </button>
+                        )}
+                      {isStep6 && pendingSoftCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void onAcceptAllSoftFixes()}
+                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border border-emerald-500/45 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11.5px] font-semibold nf-tap cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Áp dụng sửa ({pendingSoftCount})</span>
+                        </button>
+                      )}
+
+                      {/* Khóa sổ */}
+                      {isStep7 && lockinDelta && (
+                        <button
+                          type="button"
+                          disabled={committingDelta}
+                          onClick={async () => {
+                            setCommittingDelta(true);
+                            try {
+                              await onCommitLockinDelta(lockinDelta);
+                            } finally {
+                              setCommittingDelta(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] text-[11.5px] font-semibold nf-tap cursor-pointer disabled:opacity-50"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>{committingDelta ? 'Đang khóa sổ...' : 'Khóa sổ'}</span>
+                        </button>
+                      )}
+                      {isStep6 && st === 'completed' && (
+                        <button
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() => void onRunSingleStep('step7_lockin')}
+                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#141821] text-[11.5px] font-medium text-[#2A2117] dark:text-[#EAE6DD] nf-tap cursor-pointer"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Khóa sổ</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Dán kết quả chạy ngoài (inline panel above composer when opened) */}
+      {showPasteBox && (
+        <div className="shrink-0 border-t sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#272D3B] dark:bg-[#121620] oled:bg-[#0A0B0F] px-3 sm:px-4 py-3 z-20">
+          <div className="max-w-3xl mx-auto space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                Dán kết quả chạy ngoài cho {selectedMeta?.shortLabel ?? selectedStep} (0đ)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPasteBox(false)}
+                className="text-[#6F5F4B] dark:text-[#8E95A2] hover:text-[#231B12] dark:hover:text-white cursor-pointer"
+                aria-label="Đóng khung dán"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <textarea
+              rows={4}
+              value={pasteDraft}
+              onChange={(e) => setPasteDraft(e.target.value)}
+              placeholder="Dán kết quả dàn ý / thẻ soi lỗi / văn xuôi / biến động khóa sổ..."
+              className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#262B38] dark:bg-[#0D1016] oled:bg-black p-2.5 text-xs font-mono text-[#231B12] dark:text-[#F3F0E8] focus:outline-none focus:border-[#C89B54]"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPasteBox(false)}
+                className="px-3 py-1.5 rounded-lg text-[#6F5F4B] dark:text-[#8E95A2] cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={!pasteDraft.trim()}
+                onClick={() => void handleApplyExternalPaste()}
+                className="px-3.5 py-1.5 rounded-lg bg-[#C89B54] text-[#0E1014] font-semibold disabled:opacity-40 cursor-pointer"
+              >
+                Lưu kết quả
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Thanh nhập dưới đáy: + | ghi chú bổ sung | Chạy/Dừng */}
+      <div className="shrink-0 border-t sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/95 dark:border-[#1E222B] dark:bg-[#0E1014]/95 oled:border-[#1A1D24] oled:bg-black/95 backdrop-blur-md px-3 sm:px-4 pt-2 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] z-20">
+        <div className="max-w-3xl mx-auto space-y-2">
+          {/* Scene selector pill row when drafting scene-by-scene */}
+          {selectedStep === 'step3_draft' && activeMode === 'scene_by_scene' && sceneCount > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {Array.from({ length: sceneCount }, (_, idx) => idx + 1).map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => setSelectedSceneNo(num)}
+                  className={`h-7 px-2.5 rounded-lg border text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    selectedSceneNo === num
+                      ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
+                      : 'sepia:border-[#D5C6A5] dark:border-[#262B38] text-[#6F5F4B] dark:text-[#8E95A2]'
+                  }`}
+                >
+                  Cảnh {num} {activeRun?.checkpoint_data.scene_drafts?.[num] ? '✓' : ''}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="relative flex items-center gap-2 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#283040] dark:bg-[#141821] oled:border-[#222632] oled:bg-[#0B0C10] p-1.5 shadow-xs">
+            {/* Nút + mở menu */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowPlusMenu((v) => !v)}
+                className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors nf-tap cursor-pointer ${
+                  showPlusMenu
+                    ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467]'
+                    : 'text-[#5D4E3B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5'
+                }`}
+                aria-label="Mở công cụ thêm"
+                aria-expanded={showPlusMenu}
+              >
+                <Plus className={`w-5 h-5 transition-transform ${showPlusMenu ? 'rotate-45' : ''}`} />
+              </button>
+
+              {showPlusMenu && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setShowPlusMenu(false)}
+                  />
+                  <div className="absolute bottom-12 left-0 z-50 w-56 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#141821] oled:border-[#222632] oled:bg-[#0B0C10] shadow-xl p-1.5 space-y-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPromptModal(true);
+                        setShowPlusMenu(false);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
+                    >
+                      <Eye className="w-4 h-4 text-[#C89B54]" />
+                      <span>Xem lệnh AI</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleCopyPrompt();
+                        setShowPlusMenu(false);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
+                    >
+                      {copiedPrompt ? (
+                        <Check className="w-4 h-4 text-emerald-500" />
+                      ) : (
+                        <ClipboardCopy className="w-4 h-4 text-[#C89B54]" />
+                      )}
+                      <span>{copiedPrompt ? 'Đã chép lệnh' : 'Chép lệnh'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPasteBox(true);
+                        setShowPlusMenu(false);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
+                    >
+                      <ClipboardPaste className="w-4 h-4 text-[#C89B54]" />
+                      <span>Dán kết quả chạy ngoài</span>
+                    </button>
+                    <div className="my-1 border-t sepia:border-[#E5D9BF] dark:border-[#242B3A]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPlusMenu(false);
+                        void onResetRun();
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>Reset phiên chạy</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Ô nhập ghi chú bổ sung nhanh */}
+            <input
+              type="text"
+              value={userNote}
+              onChange={(e) => setUserNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSendOrRun();
+                }
+              }}
+              placeholder={`Ghi chú nhanh cho B${selectedMeta?.index ?? ''} (${selectedMeta?.shortLabel ?? 'bước sắp chạy'})...`}
+              className="flex-1 min-w-0 h-10 bg-transparent px-1 text-sm text-[#231B12] dark:text-[#F3F0E8] placeholder:text-[#8E7D67] dark:placeholder:text-[#6E7686] focus:outline-none"
+            />
+
+            {/* Nút Chạy / Dừng */}
+            <button
+              type="button"
+              onClick={() => void handleSendOrRun()}
+              className={`h-10 px-3.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold shrink-0 nf-tap cursor-pointer ${
+                isRunning
+                  ? 'bg-amber-600 text-white'
+                  : 'bg-[#C89B54] text-[#0E1014] hover:bg-[#d5a962]'
+              }`}
+              aria-label={isRunning ? 'Dừng AI' : 'Chạy bước AI'}
+            >
+              {isRunning ? (
+                <>
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  <span>Dừng</span>
+                </>
+              ) : (
+                <>
+                  <ArrowUp className="w-4 h-4" />
+                  <span>Chạy</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Modal xem trước lệnh gửi AI */}
+      {showPromptModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xem trước nội dung lệnh gửi AI"
+          onClick={() => setShowPromptModal(false)}
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-xs sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-2xl max-h-[85dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
+          >
+            <div className="px-4 py-3 border-b sepia:border-[#DFD2B6] dark:border-[#222733] flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h4 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F7F4EC] truncate">
+                  Nội dung lệnh AI · {selectedMeta?.title ?? selectedStep}
+                </h4>
+                <div className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#8E95A2]">
+                  T1 ~{compiledPreview.estimatedLayer1Tokens} · T2 ~
+                  {compiledPreview.estimatedLayer2Tokens} · T3 ~
+                  {compiledPreview.estimatedLayer3Tokens} (#{compiledPreview.prefixHash})
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPrompt()}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold nf-tap cursor-pointer"
+                >
+                  {copiedPrompt ? <Check className="w-4 h-4" /> : <ClipboardCopy className="w-4 h-4" />}
+                  <span>{copiedPrompt ? 'Đã chép' : 'Chép'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPromptModal(false)}
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#9DA3AE] cursor-pointer"
+                  aria-label="Đóng"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4">
+              <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-[#2A2117] dark:text-[#E5E0D5]">
+                {compiledPreview.fullPromptText}
+              </pre>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
