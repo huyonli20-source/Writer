@@ -52,12 +52,6 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 3.2);
 }
 
-function truncateText(text: string, maxChars: number): string {
-  const trimmed = (text ?? '').trim();
-  if (trimmed.length <= maxChars) return trimmed;
-  return `${trimmed.slice(0, maxChars).trimEnd()}…`;
-}
-
 function hashPrefix(group: PipelineCacheGroup, prefixText: string): string {
   let hash = 2166136261;
   for (let i = 0; i < prefixText.length; i += 1) {
@@ -1008,51 +1002,39 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     return sharedParts.join('\n\n');
   };
 
-  const scanMatchedLaws = (haystackText: string): CodexEntry[] => {
-    const matchedCodes = new Set(scanCodexAliasesInText(haystackText, hotCodex));
-    const upper = haystackText.toUpperCase();
-    return hotCodex.filter(
-      (c) =>
-        (c.category === 'mechanic_law' || /^LAW_/i.test(c.code)) &&
-        (matchedCodes.has(c.code) || upper.includes(c.code.toUpperCase())),
-    );
-  };
+  const escapeRegExp = (raw: string): string => raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-  const scoreAndLimitMatchedLaws = (haystackText: string, maxCount = 5): CodexEntry[] => {
+  const scanMatchedLaws = (haystackText: string): CodexEntry[] => {
     if (!haystackText.trim()) return [];
     const lower = haystackText.toLowerCase();
     const upper = haystackText.toUpperCase();
-    const scored: Array<{ entry: CodexEntry; score: number }> = [];
 
-    for (const c of hotCodex) {
-      if (c.category !== 'mechanic_law' && !/^LAW_/i.test(c.code)) continue;
-      let score = 0;
+    return hotCodex.filter((c) => {
+      if (c.category !== 'mechanic_law' && !/^LAW_/i.test(c.code)) return false;
+
       const codeUpper = c.code.trim().toUpperCase();
-      if (codeUpper && upper.includes(codeUpper)) {
-        score += 5;
+      if (codeUpper) {
+        const codeRx = new RegExp(`(?<![A-Z0-9_])${escapeRegExp(codeUpper)}(?![A-Z0-9_])`);
+        if (codeRx.test(upper)) return true;
       }
+
       const mainName = c.name.trim().toLowerCase();
-      if (mainName.length >= 2 && lower.includes(mainName)) {
-        score += 4;
+      if (mainName.length >= 4 && lower.includes(mainName)) {
+        return true;
       }
-      const seenAliases = new Set<string>();
+
+      const matchedAliases = new Set<string>();
       for (const rawAlias of c.aliases ?? []) {
         const alias = rawAlias.trim().toLowerCase();
-        if (alias.length < 2 || alias === mainName || seenAliases.has(alias)) continue;
-        seenAliases.add(alias);
+        if (alias.length < 4 || alias === mainName || matchedAliases.has(alias)) continue;
         if (lower.includes(alias)) {
-          score += alias.length >= 5 ? 2 : 1;
+          matchedAliases.add(alias);
+          if (matchedAliases.size >= 2) return true;
         }
       }
-      if (score > 0) {
-        scored.push({ entry: c, score });
-      }
-    }
 
-    return scored
-      .sort((a, b) => b.score - a.score || b.entry.name.length - a.entry.name.length)
-      .slice(0, maxCount)
-      .map((item) => item.entry);
+      return false;
+    });
   };
 
   // =========================================================================
@@ -1126,7 +1108,13 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       const matchedEntityCards = hotCodex.filter(
         (c) => c.category !== 'mechanic_law' && matchedCodes.has(c.code),
       );
-      const matchedLawCards = scoreAndLimitMatchedLaws(chapterContextForScan, 5);
+      const matchedLawCards = scanMatchedLaws(chapterContextForScan);
+      const matchedLawCodes = new Set(matchedLawCards.map((l) => l.code));
+      const unmatchedLawCards = hotCodex.filter(
+        (c) =>
+          (c.category === 'mechanic_law' || /^LAW_/i.test(c.code)) &&
+          !matchedLawCodes.has(c.code),
+      );
       const extracted00b =
         !hasImportedLawCards && doc00b
           ? extractRelevant00bBranches(doc00b.content_md, chapterContextForScan, 2800)
@@ -1145,21 +1133,24 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         l3.push(
           `\n--- THẺ CODEX KHỚP CỤM NHỊP (${matchedEntityCards.length}) ---`,
           ...matchedEntityCards.map(
-            (c) =>
-              `[${c.code}] ${c.name} | Public: ${truncateText(c.public_layer, 280)} | State: ${c.current_state}`,
+            (c) => `[${c.code}] ${c.name} | Index: ${c.one_line_index} | State: ${c.current_state}`,
           ),
         );
       }
       if (matchedLawCards.length > 0) {
         l3.push(
           `\n--- THẺ LUẬT LAW_* KHỚP CỤM NHỊP (${matchedLawCards.length}) ---`,
-          ...matchedLawCards.map(
-            (l) => `- [${l.code}] ${l.name}: ${truncateText(l.public_layer, 600)}`,
-          ),
+          ...matchedLawCards.map((l) => `- [${l.code}] ${l.name}: ${l.public_layer}`),
         );
       } else if (extracted00b?.text) {
         l3.push(
           `\n--- 00b. NHÁNH LUẬT KHỚP TỪ KHÓA (${extracted00b.matchedHeadings.length}/${extracted00b.totalBranches}) ---\n${extracted00b.text}`,
+        );
+      }
+      if (unmatchedLawCards.length > 0) {
+        l3.push(
+          '\n--- CHỈ MỤC LUẬT LAW_* RÚT GỌN (code | name | 1-line) ---',
+          ...unmatchedLawCards.map((l) => `${l.code} | ${l.name} | ${l.one_line_index}`),
         );
       }
       if (lastTwoChapters.length > 0) {
