@@ -49,7 +49,13 @@ export interface CompileContextInput {
 
 function estimateTokens(text: string): number {
   if (!text) return 0;
-  return Math.ceil(text.length / 2.2);
+  return Math.ceil(text.length / 3.2);
+}
+
+function truncateText(text: string, maxChars: number): string {
+  const trimmed = (text ?? '').trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, maxChars).trimEnd()}…`;
 }
 
 function hashPrefix(group: PipelineCacheGroup, prefixText: string): string {
@@ -1012,6 +1018,43 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     );
   };
 
+  const scoreAndLimitMatchedLaws = (haystackText: string, maxCount = 5): CodexEntry[] => {
+    if (!haystackText.trim()) return [];
+    const lower = haystackText.toLowerCase();
+    const upper = haystackText.toUpperCase();
+    const scored: Array<{ entry: CodexEntry; score: number }> = [];
+
+    for (const c of hotCodex) {
+      if (c.category !== 'mechanic_law' && !/^LAW_/i.test(c.code)) continue;
+      let score = 0;
+      const codeUpper = c.code.trim().toUpperCase();
+      if (codeUpper && upper.includes(codeUpper)) {
+        score += 5;
+      }
+      const mainName = c.name.trim().toLowerCase();
+      if (mainName.length >= 2 && lower.includes(mainName)) {
+        score += 4;
+      }
+      const seenAliases = new Set<string>();
+      for (const rawAlias of c.aliases ?? []) {
+        const alias = rawAlias.trim().toLowerCase();
+        if (alias.length < 2 || alias === mainName || seenAliases.has(alias)) continue;
+        seenAliases.add(alias);
+        if (lower.includes(alias)) {
+          score += alias.length >= 5 ? 2 : 1;
+        }
+      }
+      if (score > 0) {
+        scored.push({ entry: c, score });
+      }
+    }
+
+    return scored
+      .sort((a, b) => b.score - a.score || b.entry.name.length - a.entry.name.length)
+      .slice(0, maxCount)
+      .map((item) => item.entry);
+  };
+
   // =========================================================================
   // GROUP A: Planning & Merged Audit (Step 1, Step 2, Step 4)
   // =========================================================================
@@ -1083,7 +1126,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       const matchedEntityCards = hotCodex.filter(
         (c) => c.category !== 'mechanic_law' && matchedCodes.has(c.code),
       );
-      const matchedLawCards = scanMatchedLaws(chapterContextForScan);
+      const matchedLawCards = scoreAndLimitMatchedLaws(chapterContextForScan, 5);
       const extracted00b =
         !hasImportedLawCards && doc00b
           ? extractRelevant00bBranches(doc00b.content_md, chapterContextForScan, 2800)
@@ -1102,14 +1145,17 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         l3.push(
           `\n--- THẺ CODEX KHỚP CỤM NHỊP (${matchedEntityCards.length}) ---`,
           ...matchedEntityCards.map(
-            (c) => `[${c.code}] ${c.name} | Public: ${c.public_layer} | State: ${c.current_state}`,
+            (c) =>
+              `[${c.code}] ${c.name} | Public: ${truncateText(c.public_layer, 280)} | State: ${c.current_state}`,
           ),
         );
       }
       if (matchedLawCards.length > 0) {
         l3.push(
           `\n--- THẺ LUẬT LAW_* KHỚP CỤM NHỊP (${matchedLawCards.length}) ---`,
-          ...matchedLawCards.map((l) => `- [${l.code}] ${l.name}: ${l.public_layer}`),
+          ...matchedLawCards.map(
+            (l) => `- [${l.code}] ${l.name}: ${truncateText(l.public_layer, 600)}`,
+          ),
         );
       } else if (extracted00b?.text) {
         l3.push(
