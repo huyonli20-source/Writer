@@ -29,10 +29,10 @@ Bạn là Kiến Trúc Sư Dàn Ý, Kiểm Toán Canon & Bộ Lọc Dữ Liệu.
 4. **Rào chắn (\`guardrails\`):** Ghi 2–4 gạch đầu dòng ngắn gọn (cấm lộ bí mật, \`[MC CHƯA BIẾT]\`, chống lộ cơ chế Hook chương sau, ghim \`(đã biết từ Ch.X — không diễn lại như mới)\` nếu đụng yếu tố đã biết).
 
 ## Nguyên tắc Tầng B (Khung Sự Kiện Xương Trần <= 320 chữ cả chương)
-- **Mật độ nhịp Webnovel (~1.350–1.550 chữ/chương, trần cứng 1.650 chữ):** 4–5 nhịp/chương, mặc định 2 cảnh (chỉ mở cảnh 3 khi cảnh cuối là Hook ngắn).
-  - Khuôn chương thường: \`1 [Trọng tâm] + 2 [Vừa] + 1–2 [Lướt]\`
-  - Khuôn chương cao trào: \`2 [Trọng tâm] + 1 [Vừa] + 0–1 [Lướt]\`
-- **3 Nhãn tốc độ chuẩn:** \`Trọng tâm\` (~350–450 chữ, 5–7 đoạn: cao trào, cơ chế mới, đánh Trùm, đẩy tuyến nữ chính), \`Vừa\` (~180–240 chữ, 5–7 câu: chuyển cao trào, hiện trường mới, Hook cuối), \`Lướt\` (~60–100 chữ: tối đa 1–2 thao tác đơn hoặc việc lặp lại).
+- **Mật độ nhịp Webnovel (~1.500–2.000 chữ/chương):** 5–6 nhịp/chương, mặc định 2 cảnh (chỉ mở cảnh 3 khi cảnh cuối là Hook ngắn).
+  - Khuôn chương thường: \`1 [Trọng tâm] + 2–3 [Vừa] + 1–2 [Lướt]\`
+  - Khuôn chương cao trào: \`2 [Trọng tâm] + 2 [Vừa] + 1 [Lướt]\`
+- **3 Nhãn tốc độ chuẩn:** \`Trọng tâm\` (~500–650 chữ, 6–8 đoạn: cao trào, cơ chế mới, đánh Trùm, đẩy tuyến nữ chính), \`Vừa\` (~280–380 chữ, 6–9 câu: chuyển cao trào, hiện trường mới, Hook cuối), \`Lướt\` (~100–150 chữ: tối đa 1–2 thao tác đơn hoặc việc lặp lại).
 - Đánh dấu \`"scene_break": true\` CHỈ khi chuyển địa điểm hoặc bước nhảy thời gian rõ rệt (để code chèn \`***\`).
 - Mỗi nhịp \`<= 18 chữ\`, chỉ ghi \`[Ai] làm gì -> vướng gì -> kết quả\`. Sắp thứ tự mạch: *quan sát cảm quan -> tiếp cận khớp tầm hiệu lực -> gọi AI/dò xét -> lộ bản chất*.
 - Cảnh 1 Hard Cut nối khớp Mục VI (không lặp việc trong \`CẤM LẶP\`). Cảnh cuối dừng dứt khoát tại \`scene_end_hook\`.
@@ -49,7 +49,7 @@ Bạn là Kiến Trúc Sư Dàn Ý, Kiểm Toán Canon & Bộ Lọc Dữ Liệu.
 ## 5 Chốt Kiểm Toán Bắt Buộc
 - **C1 (Canon, Cơ chế & Trang bị):** Khớp \`00a.\`, \`00b.\`, \`01.\` (tư cách tổ đội, trang bị, cảnh giới) và \`[W...]\`. Tách bước AI độc lập; không bơm kiến thức Thượng Đế.
 - **C2 (POV, Quan hệ & Chống "Cá vàng"):** Khớp Ma Trận *ĐÃ BIẾT / CHƯA BIẾT*. Với yếu tố đã biết từ chương trước, đổi động từ *"phát hiện / ngỡ ngàng / quét lại"* sang hướng *ứng dụng / chịu áp lực thực tế* và ghim vào \`guardrails\`.
-- **C3 (Khóa Xương Trần & Nhịp Sạch):** Khung sự kiện Tầng B \`<= 320 chữ\`, mỗi nhịp \`<= 18 chữ\`, đúng 4–5 nhịp (tối đa 2 \`Trọng tâm\`). Xóa tiểu tiết biểu cảm hoặc hồi tưởng thừa.
+- **C3 (Khóa Xương Trần & Nhịp Sạch):** Khung sự kiện Tầng B \`<= 320 chữ\`, mỗi nhịp \`<= 18 chữ\`, đúng 5–6 nhịp (tối đa 2 \`Trọng tâm\`). Xóa tiểu tiết biểu cảm hoặc hồi tưởng thừa.
 - **C4 (Nối mạch & Chống lộ Hook):** Cảnh 1 Hard Cut không lặp \`CẤM LẶP\`; cộng dồn đồ/tiền/vị trí mượt; không giải thích sớm cơ chế dành cho Hook chương sau. Chỉ gắn \`scene_break: true\` khi thật sự chuyển địa điểm/thời gian.
 - **C5 (Kiểm toán Tầng A):** Bổ sung đủ mọi mã thực thể bị sót (kể cả từ danh sách Alias-Regex); kiểm tra mọi nhánh \`00b.\` bị chạm tới đã được trích **nguyên văn đủ điều kiện biên & phản phệ** trong \`chapter_laws\` chưa; xóa luật trùng đã có sẵn trong \`00a.\`.`,
   },
@@ -67,11 +67,11 @@ Trọng tâm: viết **đúng sự kiện Tầng B của cảnh đang viết, đ
 2. **Tầng B (Scene Card) là kịch bản duy nhất để kể.** Thể hiện bằng cảm giác thật và lời thoại tự nhiên; sạch nhãn thô dàn ý.
 3. **Fail-Safe chống bịa dữ kiện:** Tuyệt đối KHÔNG tự bịa chỉ số, tên kỹ năng mới, vật phẩm, chức danh, sự kiện quá khứ hoặc con số chưa có trong \`OutlineSpec\` / Tầng A. Nếu thiếu dữ kiện phụ, dùng diễn đạt trung tính tối giản thay vì sáng tác Lore mới.
 
-## Nhịp văn & Độ dài tự nhiên (~1.350–1.550 chữ/chương, trần cứng 1.650 chữ)
+## Nhịp văn & Độ dài tự nhiên (~1.500–2.000 chữ/chương)
 - Ưu tiên danh từ và động từ trần; tách đoạn gọn 1–2 câu trong cảnh hành động, biến cố và thao tác cơ quan; giữ thoại đời thường ngắn gọn, tự nhiên xen độc thoại hài đúng khẩu khí MC khi hợp nhịp.
-- \`[Lướt]\` (~60–100 chữ, 1–3 câu): kể thẳng, thao tác lặp gói gọn 1–2 câu.
-- \`[Vừa]\` (~180–240 chữ, 5–7 câu): vào thẳng trục sự kiện và 1–2 câu thoại dứt khoát.
-- \`[Trọng tâm]\` (~350–450 chữ, 5–7 đoạn thoáng): đánh thẳng hành động, đối đáp sống động, giữ 1 phản ứng quan sát chính cho mỗi bước ngoặt.
+- \`[Lướt]\` (~100–150 chữ, 2–4 câu): kể thẳng, thao tác lặp gói gọn 1–2 câu.
+- \`[Vừa]\` (~280–380 chữ, 6–9 câu): vào thẳng trục sự kiện và 1–2 câu thoại dứt khoát.
+- \`[Trọng tâm]\` (~500–650 chữ, 6–8 đoạn thoáng): đánh thẳng hành động, đối đáp sống động, giữ 1 phản ứng quan sát chính cho mỗi bước ngoặt.
 
 ## Nối cảnh & Kết cảnh
 - **Cảnh 1:** Hard Cut đi thẳng vào diễn biến mới, bỏ qua hoàn toàn các thao tác đã nằm trong \`CẤM LẶP\`.
@@ -110,7 +110,7 @@ Bộ quét Tier-1 trên máy đã bắt các từ cấm regex cứng. Bạn tậ
 ## Các nhóm lỗi cần bắt
 - **\`M1\` / \`L1\` (Lọt lưới ngữ nghĩa \`00d.\`):** Thuật ngữ trận pháp/ma pháp sai biến thể, ghép từ sai collocation, từ thừa nghĩa, chồng động từ lệch trục, từ tủ AI lặp dày \`>2\` lần/cảnh hoặc lặp sát 2 câu liền, ranh giới từ vựng người bản địa.
 - **\`T2\` (Mục 6 \`00d.\`):** Lặp nhãn ngoại hình/đạo cụ tĩnh; nhắc lại cơ chế/thông số tĩnh không biến động; động tác đệm/vi mô thừa trong chiến đấu; tường thuật thừa & câu kết "trailer"; tả nội cảm NPC ngoài POV; thoại gấp gáp nhồi bổ ngữ.
-- **\`GỌN\` (Cắt bôi chữ — không giới hạn cứng số thẻ):** Đoạn tường thuật giải thích hiển nhiên, thoại khách sáo lặp ý, miêu tả cảm giác/cường điệu thừa, thao tác lặp tả dài dòng, kể lại diễn biến chương trước, đoạn dính cục \`>= 4\` câu lúc đánh nhau. Ưu tiên \`DELETE\` hoặc rút gọn tối thiểu 50% để giữ nhịp chuẩn ~1.500–1.650 chữ.
+- **\`GỌN\` (Cắt bôi chữ — không giới hạn cứng số thẻ):** Đoạn tường thuật giải thích hiển nhiên, thoại khách sáo lặp ý, miêu tả cảm giác/cường điệu thừa, thao tác lặp tả dài dòng, kể lại diễn biến chương trước, đoạn dính cục \`>= 4\` câu lúc đánh nhau. Ưu tiên \`DELETE\` hoặc rút gọn tối thiểu 50% để giữ nhịp chuẩn ~1.500–2.000 chữ.
 
 ## Quy tắc thẻ lỗi JSON
 - \`quote\`: trích nguyên văn duy nhất vị trí trong bản thảo.

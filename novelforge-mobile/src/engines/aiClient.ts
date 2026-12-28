@@ -8,6 +8,7 @@ export interface AICallParams {
   executionMode: ExecutionMode;
   // Strict Section 4 3-layer ordering:
   layer1FrozenPrefix: string;
+  sharedContextPrefix?: string;
   layer2RoleTone: string;
   layer3DynamicPayload: string;
   prefixCacheKey?: string;
@@ -238,7 +239,11 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
       ? '/api/pipeline-worker'
       : '/api/ai-proxy';
 
-  const orderedUserPrompt = [params.layer2RoleTone, params.layer3DynamicPayload]
+  const orderedUserPrompt = [
+    params.sharedContextPrefix,
+    params.layer2RoleTone,
+    params.layer3DynamicPayload,
+  ]
     .filter(Boolean)
     .join('\n\n');
 
@@ -250,7 +255,7 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
     ? getStoredCacheHandle(cacheKeyComposite)
     : undefined;
 
-  // Send strictly the 3-layer fields (eliminating duplicate systemInstruction/prompt upload payload on mobile)
+  // Send strictly the layered fields (eliminating duplicate systemInstruction/prompt upload payload on mobile)
   const payload = {
     ...(endpoint === '/api/pipeline-worker'
       ? { runId: params.runId, stepNumber: params.stepNumber }
@@ -260,6 +265,7 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
     thinkingLevel: params.thinkingLevel,
     stepKey: params.stepKey,
     layer1FrozenPrefix: params.layer1FrozenPrefix,
+    ...(params.sharedContextPrefix ? { sharedContextPrefix: params.sharedContextPrefix } : {}),
     layer2RoleTone: params.layer2RoleTone,
     layer3DynamicPayload: params.layer3DynamicPayload,
     prefixCacheKey: params.prefixCacheKey,

@@ -51,6 +51,7 @@ export interface ProxyPayload {
   model?: string;
   thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
   layer1FrozenPrefix?: string;
+  sharedContextPrefix?: string;
   layer2RoleTone?: string;
   layer3DynamicPayload?: string;
   prefixCacheKey?: string;
@@ -213,6 +214,8 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       : typeof body.systemInstruction === 'string'
         ? body.systemInstruction.trim()
         : '';
+  const sharedContext =
+    typeof body.sharedContextPrefix === 'string' ? body.sharedContextPrefix.trim() : '';
   const layer2 = typeof body.layer2RoleTone === 'string' ? body.layer2RoleTone.trim() : '';
   const layer3 =
     typeof body.layer3DynamicPayload === 'string' && body.layer3DynamicPayload.trim()
@@ -221,7 +224,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
         ? body.prompt.trim()
         : '';
 
-  const orderedUserPrompt = [layer2, layer3].filter(Boolean).join('\n\n');
+  const orderedUserPrompt = [sharedContext, layer2, layer3].filter(Boolean).join('\n\n');
 
   if (!orderedUserPrompt) {
     return jsonResponse({ error: 'Prompt payload is required.' }, 400);

@@ -892,6 +892,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   });
 
   let layer1FrozenCachePrefix = '';
+  let sharedContextPrefix = '';
   let layer2RoleOrTone = '';
   let layer3SurgicalDynamicPayload = '';
 
@@ -901,6 +902,19 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   // =========================================================================
   const frozen00aPrefix = getDocText(ruleDocs, '00a');
   const hasImportedLawCards = hotCodex.some((c) => c.category === 'mechanic_law');
+
+  const chapterDraftForShared =
+    priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft || '';
+  const buildAuditLockinSharedPrefix = (): string => {
+    const sharedParts: string[] = [];
+    if (compactRpgLine) {
+      sharedParts.push(`--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
+    }
+    if (chapterDraftForShared.trim()) {
+      sharedParts.push(`--- WRITTEN CHAPTER TEXT ---\n${chapterDraftForShared}`);
+    }
+    return sharedParts.join('\n\n');
+  };
 
   const scanMatchedLaws = (haystackText: string): CodexEntry[] => {
     const matchedCodes = new Set(scanCodexAliasesInText(haystackText, hotCodex));
@@ -918,6 +932,27 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   if (groupInfo.group === 'A') {
     const { progressLines, activeClusterSlice } = splitArcStaticAndProgress(activeArc, chapter);
     layer1FrozenCachePrefix = frozen00aPrefix;
+
+    if (stepKey === 'step1_outline' || stepKey === 'step2_outline_audit') {
+      const sharedParts: string[] = [];
+      if (activeClusterSlice) {
+        sharedParts.push(activeClusterSlice);
+      }
+      if (relationshipLines.length > 0) {
+        sharedParts.push(
+          [
+            '--- BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG (Cặp không có tên mặc định CHƯA TỪNG GẶP) ---',
+            ...relationshipLines,
+          ].join('\n'),
+        );
+      }
+      if (compactRpgLine) {
+        sharedParts.push(`--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
+      }
+      sharedContextPrefix = sharedParts.join('\n\n');
+    } else {
+      sharedContextPrefix = buildAuditLockinSharedPrefix();
+    }
 
     const stageSkillKey: RuleDocKey =
       stepKey === 'step1_outline'
@@ -943,9 +978,6 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     if (stepKey === 'step1_outline') {
       if (progressLines.length > 0) {
         l3.push('--- 03_PROGRESS ---', ...progressLines.slice(0, 6), '');
-      }
-      if (activeClusterSlice) {
-        l3.push(activeClusterSlice, '');
       }
 
       const doc00b = findDoc(ruleDocs, '00b');
@@ -994,15 +1026,6 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         l3.push(
           `\n--- 00b. NHÁNH LUẬT KHỚP TỪ KHÓA (${extracted00b.matchedHeadings.length}/${extracted00b.totalBranches}) ---\n${extracted00b.text}`,
         );
-      }
-      if (relationshipLines.length > 0) {
-        l3.push(
-          '\n--- BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG (Cặp không có tên mặc định CHƯA TỪNG GẶP) ---',
-          ...relationshipLines,
-        );
-      }
-      if (compactRpgLine) {
-        l3.push(`\n--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
       }
       if (lastTwoChapters.length > 0) {
         l3.push(
@@ -1061,9 +1084,6 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
           ),
         );
       }
-      if (compactRpgLine) {
-        l3.push(`\n--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI ---\n${compactRpgLine}`);
-      }
       if (lawCards.length > 0 || extracted00b?.text) {
         l3.push('\n--- LUẬT TRONG CẢNH ---');
         for (const l of lawCards) {
@@ -1080,8 +1100,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     } else {
       // STEP 4: MERGED LOGIC + STYLE AUDIT (1 cheap deepseek-chat call!)
       // Code already pre-patched deterministic 00d->00c hard errors before sending draft here.
-      const writtenChapter =
-        priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft;
+      const writtenChapter = chapterDraftForShared;
       const draftScanCodes = new Set([
         ...scanCodexAliasesInText(writtenChapter, hotCodex),
         ...aliasDetectedCodes,
@@ -1143,13 +1162,9 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
           l3.push(`\n--- 00b. NHÁNH LUẬT KHỚP BẢN THẢO ---\n${fallback00b.text}`);
         }
       }
-      if (compactRpgLine) {
-        l3.push(`\n--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI (RPG STATE) ---\n${compactRpgLine}`);
-      }
       if (prevChapter1?.no_repeat_checklist) {
         l3.push(`\n--- CẤM LẶP CH.${prevChapter1.chapter_num} ---\n${prevChapter1.no_repeat_checklist}`);
       }
-      l3.push(`\n--- WRITTEN CHAPTER TEXT ---\n${writtenChapter}`);
       l3.push(
         '\n--- OUTPUT CONTRACT (JSON 1 DÒNG — reason <=15 từ, bỏ mảng rỗng nếu không có lỗi, KHÔNG báo lại lỗi Tier-1 đã vá) ---',
         '{"logic_cards":[{"id":"#L1","severity":"C1","quote":"trích ngắn nguyên văn","reason":"<=15 từ","action":"REPLACE","replacement":"..."}],"style_cards":[{"id":"#S1","type":"T2","quote":"trích ngắn nguyên văn","reason":"<=15 từ","action":"REPLACE","replacement":"..."}]}',
@@ -1184,10 +1199,18 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       .filter(Boolean)
       .join('\n\n');
 
+    const sceneCount = outlineSpec?.scenes?.length || chapter.outline_json?.scene_cards?.length || 1;
+    const targetModeLabel =
+      mode === 'scene_by_scene'
+        ? sceneCount >= 3
+          ? `SCENE ${sceneNo}/${sceneCount} · MỤC TIÊU: 600–750 TỪ/CẢNH · TỔNG CHƯƠNG 1.600–2.100 TỪ`
+          : sceneCount === 2
+            ? `SCENE ${sceneNo}/2 · MỤC TIÊU: 850–1.050 TỪ/CẢNH · TỔNG CHƯƠNG 1.600–2.000 TỪ`
+            : `SCENE ${sceneNo} · MỤC TIÊU: 1.500–2.000 TỪ`
+        : 'FULL CHAPTER · MỤC TIÊU: 1.500–2.000 TỪ';
+
     const l3: string[] = [
-      `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · POV: ${povCode} · ${
-        mode === 'scene_by_scene' ? `SCENE ${sceneNo}` : 'FULL CHAPTER'
-      } · MỤC TIÊU: 1.500–2.000 TỪ ===`,
+      `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · POV: ${povCode} · ${targetModeLabel} ===`,
       'QUY TẮC ĐẦU RA: CHỈ xuất văn xuôi sạch (Clean prose only). CẤM tiêu đề markdown, CẤM ghi chú hay bình luận.',
     ];
 
@@ -1317,10 +1340,11 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
 
   // =========================================================================
   // GROUP C: Standalone Style Audit (Step 5 — Manual Option)
-  // Uses strictly 00a. as Layer 1; drops long raw 00c./00d. tables!
+  // Uses strictly 00a. as Layer 1; shares RPG + draft with Step 4 & Step 7!
   // =========================================================================
   else if (groupInfo.group === 'C') {
     layer1FrozenCachePrefix = frozen00aPrefix;
+    sharedContextPrefix = buildAuditLockinSharedPrefix();
 
     const compactToneHeader = extractCompactToneHeader(getDocText(ruleDocs, activeTone));
     layer2RoleOrTone = [
@@ -1332,8 +1356,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       .filter(Boolean)
       .join('\n\n');
 
-    const chapterText =
-      priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft;
+    const chapterText = chapterDraftForShared;
     const tier1 = runTier1Lint(chapterText, ruleDocs, activeTone);
     const tier1Summary = [
       tier1.matches.length === 0
@@ -1362,19 +1385,19 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       '[{"id":"#1","type":"T2","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}]',
       ...(semantic00d ? [`\n${semantic00d}`] : []),
       `\n--- TIER-1 CODE LINTER SUMMARY ---\n${tier1Summary}`,
-      `\n--- FULL CHAPTER TEXT ---\n${chapterText}`,
     ].join('\n');
   }
 
   // =========================================================================
   // GROUP D: Lock-In (Step 7 Delta Extraction — Filtered to chapter entities)
-  // Uses strictly 00a. as Layer 1 to share cache prefix across ALL steps!
+  // Uses strictly 00a. as Layer 1 and shares RPG + draft with Step 4 & Step 5!
   // =========================================================================
   else if (groupInfo.group === 'D') {
     layer1FrozenCachePrefix = frozen00aPrefix;
+    sharedContextPrefix = buildAuditLockinSharedPrefix();
     layer2RoleOrTone = getDocText(ruleDocs, 'skill_lockin');
 
-    const finalDraftText = chapter.human_final_draft || chapter.ai_clean_draft || '';
+    const finalDraftText = chapterDraftForShared;
     const scannedDraftCodes = new Set(scanCodexAliasesInText(finalDraftText, hotCodex));
     const draftUpper = finalDraftText.toUpperCase();
     const touchedSet = new Set([
@@ -1415,7 +1438,6 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
 
     const l3: string[] = [
       `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 7 LOCK-IN DELTA EXTRACT ===`,
-      `\n--- HUMAN FINAL DRAFT ---\n${finalDraftText}`,
       `\n--- THẺ CODEX XUẤT HIỆN (${touchedCodex.length}) ---`,
       ...touchedCodex.map((c) => `[${c.code}] ${c.name}: ${c.current_state}`),
     ];
@@ -1438,9 +1460,6 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         ),
       );
     }
-    if (compactRpgLine) {
-      l3.push(`\n--- CHỈ SỐ & KHO ĐỒ HIỆN TẠI ---\n${compactRpgLine}`);
-    }
 
     l3.push(
       '\n--- OUTPUT CONTRACT (JSON 1 DÒNG LockinDelta — CHỈ trả trường có biến động, bỏ mảng rỗng, bridge_excerpt code tự cắt) ---',
@@ -1450,6 +1469,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     layer3SurgicalDynamicPayload = l3.join('\n');
   } else {
     layer1FrozenCachePrefix = '';
+    sharedContextPrefix = '';
     layer2RoleOrTone = '';
     layer3SurgicalDynamicPayload =
       'Step 6 chạy hoàn toàn bằng bộ vá code thuần (00d + C1 Hard Fixes & C2/C3/T2/GỌN Soft Fixes), 0 token AI.';
@@ -1465,6 +1485,9 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     layer1FrozenCachePrefix
       ? `<<< LAYER 1 · FROZEN CACHE PREFIX (${groupInfo.label} · #${prefixHash}) >>>\n${layer1FrozenCachePrefix}`
       : '',
+    sharedContextPrefix
+      ? `<<< SHARED CONTEXT PREFIX (CACHE) >>>\n${sharedContextPrefix}`
+      : '',
     layer2RoleOrTone ? `<<< LAYER 2 · ROLE / TONE >>>\n${layer2RoleOrTone}` : '',
     layer3SurgicalDynamicPayload
       ? `<<< LAYER 3 · SURGICAL DYNAMIC PAYLOAD >>>\n${layer3SurgicalDynamicPayload}`
@@ -1477,6 +1500,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     cacheGroup: groupInfo.group,
     cacheGroupLabel: groupInfo.label,
     layer1FrozenCachePrefix,
+    sharedContextPrefix,
     layer2RoleOrTone,
     layer3SurgicalDynamicPayload,
     hardFirewallBlocked: groupInfo.firewall,

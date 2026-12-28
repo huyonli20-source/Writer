@@ -638,7 +638,8 @@ describe('contextCompiler Cache Hit prefix ordering & Fog-of-War', () => {
     assert.equal(s7.cacheGroup, 'D');
     assert.ok(s7.layer1FrozenCachePrefix.includes('[00A'));
     assert.ok(s7.layer2RoleOrTone.includes('[SKILL_LOCKIN'));
-    assert.ok(s7.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(s7.sharedContextPrefix.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(!s7.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
     assert.ok(s7.fullPromptText.indexOf('<<< LAYER 1') < s7.fullPromptText.indexOf('<<< LAYER 3'));
   });
 });
@@ -1840,9 +1841,11 @@ Kỹ Năng:
       stepKey: 'step1_outline',
       fogOfWarEnabled: true,
     });
-    assert.ok(step1.layer3SurgicalDynamicPayload.includes('BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG'));
-    assert.ok(step1.layer3SurgicalDynamicPayload.includes('Alden ↔ Garrick'));
-    assert.ok(step1.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(step1.sharedContextPrefix.includes('BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG'));
+    assert.ok(step1.sharedContextPrefix.includes('Alden ↔ Garrick'));
+    assert.ok(step1.sharedContextPrefix.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(!step1.layer3SurgicalDynamicPayload.includes('BẢNG QUAN HỆ ĐANG HOẠT ĐỘNG'));
+    assert.ok(!step1.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
     assert.ok(!step1.layer3SurgicalDynamicPayload.includes('REL_MATRIX |'));
 
     const step3 = compileThreeLayerContext({
@@ -2098,7 +2101,8 @@ Kỹ Năng:
       stepKey: 'step1_outline',
       fogOfWarEnabled: true,
     });
-    assert.ok(step1.layer3SurgicalDynamicPayload.includes('03_ACTIVE_SLICE'));
+    assert.ok(step1.sharedContextPrefix.includes('03_ACTIVE_SLICE'));
+    assert.ok(!step1.layer3SurgicalDynamicPayload.includes('03_ACTIVE_SLICE'));
     assert.ok(!step1.layer3SurgicalDynamicPayload.includes('[00C'));
 
     const step5 = compileThreeLayerContext({
@@ -2345,7 +2349,8 @@ describe('Real Story Bible PDF alignment & Wave 1-3 regressions', () => {
       fogOfWarEnabled: true,
     });
     assert.ok(step7.layer3SurgicalDynamicPayload.includes('CỤM NHỊP 03. LIÊN QUAN'));
-    assert.ok(step7.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(step7.sharedContextPrefix.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(!step7.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
   });
 
   it('retries transient HTTP 429 in invokeAIProxy and resumes Step 3 scene checkpoints with conditional ***', async () => {
@@ -2968,5 +2973,280 @@ describe('Story Bible real-doc compatibility (01., 00c., 00d.)', () => {
     assert.deepEqual(lintReport.matches[0].suggestions, ['người dày dạn']);
     assert.ok(!lintReport.matches[0].suggestions.includes('bất quá'));
     assert.ok(!lintReport.matches[0].suggestions.includes('lập tức'));
+  });
+});
+
+describe('Pipeline Bug #1/#2 fixes & Shared Cache Prefix (DeepSeek Hit Boost)', () => {
+  const makeTestSettings = () => ({
+    storageMode: 'local' as const,
+    routingMode: 'global' as const,
+    aiProvider: 'deepseek' as const,
+    geminiModel: 'gemini-helium' as const,
+    deepseekModel: 'deepseek-chat' as const,
+    thinkingLevel: 'off' as const,
+    executionMode: 'client' as const,
+    pipelineMode: 'scene_by_scene' as const,
+    checkpoint1PauseEnabled: false,
+    fogOfWarEnabled: true,
+    explicitGeminiCacheEnabled: false,
+    explicitCacheTtlMinutes: 45,
+    stepModelMatrix: {},
+    supabase: { url: '', anonKey: '' },
+    driveBridge: { bridgeUrl: '', bridgeSecret: '', folderId: '' },
+    theme: 'dark' as const,
+    readerFont: 'serif' as const,
+    readerFontSize: 18 as const,
+  });
+
+  it('Bug #1: forces full_chapter when scene_by_scene has <=1 distinct tone and ctx.sceneNo is undefined', async () => {
+    const seed = cloneSeed();
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      if (init?.body) {
+        capturedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      }
+      return new Response(
+        JSON.stringify({
+          text: 'Bản thảo cả chương gồm đủ Cảnh 1 và Cảnh 2.',
+          telemetry: {
+            provider: 'deepseek',
+            model: 'deepseek-chat',
+            inputTokens: 200,
+            outputTokens: 80,
+            cachedTokens: 100,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const mockAdapter = {
+        savePipelineRun: async () => undefined,
+      } as unknown as StorageAdapter;
+
+      const run = createPipelineRun(seed.projects[0].id, 137, 'scene_by_scene');
+      run.checkpoint_data.outline_spec = {
+        chapter_goal: 'Hai cảnh cùng tông',
+        guardrails: [],
+        chapter_laws: [],
+        scenes: [
+          {
+            scene_no: 1,
+            tone_key: 'tone_1',
+            pov_code: 'CHAR_RYAN',
+            codex_codes: ['CHAR_RYAN'],
+            law_codes: [],
+            beats: [{ speed: 'Trọng tâm', text: 'Nhịp cảnh 1 duy nhất.' }],
+            scene_end_hook: 'Hook 1',
+          },
+          {
+            scene_no: 2,
+            tone_key: 'tone_1',
+            pov_code: 'CHAR_RYAN',
+            codex_codes: ['CHAR_RYAN'],
+            law_codes: [],
+            beats: [{ speed: 'Vừa', text: 'Nhịp cảnh 2 không được rơi.' }],
+            scene_end_hook: 'Hook 2',
+          },
+        ],
+      };
+
+      const res = await executePipelineStep(run, 'step3_draft', {
+        adapter: mockAdapter,
+        project: seed.projects[0],
+        settings: makeTestSettings(),
+        ruleDocs: seed.rule_docs,
+        codexEntries: seed.codex_entries,
+        knowledgeMatrix: seed.knowledge_matrix,
+        rpgState: seed.rpg_state[0] ?? null,
+        activeArc: seed.arc_outlines[0] ?? null,
+        chapter: seed.chapters[0],
+        allChapters: seed.chapters,
+      });
+
+      assert.equal(capturedBodies.length, 1);
+      const sentPayload = String(capturedBodies[0].layer3DynamicPayload ?? '');
+      assert.ok(sentPayload.includes('FULL CHAPTER'));
+      assert.ok(sentPayload.includes('Nhịp cảnh 1 duy nhất.'));
+      assert.ok(sentPayload.includes('Nhịp cảnh 2 không được rơi.'));
+      assert.equal(res.run.checkpoint_data.step_statuses.step3_draft, 'completed');
+      assert.equal(res.run.current_step, 'step4_logic_audit');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('Bug #2: keeps step3_draft pending with next active_scene_no on manual single-scene run and resumes remaining scenes on full call', async () => {
+    const seed = cloneSeed();
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      if (init?.body) {
+        capturedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      }
+      const isSecond = capturedBodies.length >= 2;
+      return new Response(
+        JSON.stringify({
+          text: isSecond ? 'Nội dung Cảnh 2.' : 'Nội dung Cảnh 1.',
+          telemetry: {
+            provider: 'deepseek',
+            model: 'deepseek-chat',
+            inputTokens: 150,
+            outputTokens: 40,
+            cachedTokens: 80,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const mockAdapter = {
+        savePipelineRun: async () => undefined,
+      } as unknown as StorageAdapter;
+
+      const run = createPipelineRun(seed.projects[0].id, 137, 'scene_by_scene');
+      run.checkpoint_data.outline_spec = {
+        chapter_goal: 'Hai cảnh cùng tông chạy thủ công rồi chạy tiếp',
+        guardrails: [],
+        chapter_laws: [],
+        scenes: [
+          {
+            scene_no: 1,
+            tone_key: 'tone_1',
+            pov_code: 'CHAR_RYAN',
+            codex_codes: ['CHAR_RYAN'],
+            law_codes: [],
+            beats: [{ speed: 'Trọng tâm', text: 'Beat 1' }],
+            scene_end_hook: 'H1',
+          },
+          {
+            scene_no: 2,
+            tone_key: 'tone_1',
+            pov_code: 'CHAR_RYAN',
+            codex_codes: ['CHAR_RYAN'],
+            law_codes: [],
+            beats: [{ speed: 'Vừa', text: 'Beat 2' }],
+            scene_end_hook: 'H2',
+          },
+        ],
+      };
+
+      const baseCtx = {
+        adapter: mockAdapter,
+        project: seed.projects[0],
+        settings: makeTestSettings(),
+        ruleDocs: seed.rule_docs,
+        codexEntries: seed.codex_entries,
+        knowledgeMatrix: seed.knowledge_matrix,
+        rpgState: seed.rpg_state[0] ?? null,
+        activeArc: seed.arc_outlines[0] ?? null,
+        chapter: seed.chapters[0],
+        allChapters: seed.chapters,
+      };
+
+      // Manual run of Scene 1 only
+      const afterScene1 = await executePipelineStep(run, 'step3_draft', {
+        ...baseCtx,
+        sceneNo: 1,
+      });
+      assert.equal(afterScene1.run.current_step, 'step3_draft');
+      assert.equal(afterScene1.run.checkpoint_data.step_statuses.step3_draft, 'pending');
+      assert.equal(afterScene1.run.checkpoint_data.active_scene_no, 2);
+      assert.equal(afterScene1.run.checkpoint_data.scene_drafts?.[1], 'Nội dung Cảnh 1.');
+
+      // Next run with sceneNo === undefined must trigger split-scene resume (even with same tone)
+      // and write ONLY Scene 2 without overwriting Scene 1!
+      const afterResume = await executePipelineStep(afterScene1.run, 'step3_draft', baseCtx);
+      assert.equal(capturedBodies.length, 2);
+      assert.equal(afterResume.run.checkpoint_data.step_statuses.step3_draft, 'completed');
+      assert.equal(afterResume.run.current_step, 'step4_logic_audit');
+      assert.equal(afterResume.outputText, 'Nội dung Cảnh 1.\n\nNội dung Cảnh 2.');
+      assert.equal(afterResume.run.checkpoint_data.scene_drafts?.[1], 'Nội dung Cảnh 1.');
+      assert.equal(afterResume.run.checkpoint_data.scene_drafts?.[2], 'Nội dung Cảnh 2.');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('produces byte-identical sharedContextPrefix for B1<->B2 and B4<->B5<->B7 without duplicating blocks in layer3', () => {
+    const seed = cloneSeed();
+    const baseInput = {
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      fogOfWarEnabled: true,
+      priorStepOutputs: {
+        step3_draft: 'Ryan bước vào kho lạnh và chạm tay vào ấn ký cũ.',
+      },
+    };
+
+    const s1 = compileThreeLayerContext({ ...baseInput, stepKey: 'step1_outline' });
+    const s2 = compileThreeLayerContext({ ...baseInput, stepKey: 'step2_outline_audit' });
+    assert.ok(s1.sharedContextPrefix.length > 0);
+    assert.equal(s1.sharedContextPrefix, s2.sharedContextPrefix);
+    assert.equal(s1.prefixHash, s2.prefixHash);
+    assert.ok(!s1.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(!s2.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(
+      s1.fullPromptText.indexOf('<<< LAYER 1') <
+        s1.fullPromptText.indexOf('<<< SHARED CONTEXT PREFIX') &&
+        s1.fullPromptText.indexOf('<<< SHARED CONTEXT PREFIX') <
+          s1.fullPromptText.indexOf('<<< LAYER 2'),
+    );
+
+    const s4 = compileThreeLayerContext({ ...baseInput, stepKey: 'step4_logic_audit' });
+    const s5 = compileThreeLayerContext({ ...baseInput, stepKey: 'step5_style_audit' });
+    const s7 = compileThreeLayerContext({ ...baseInput, stepKey: 'step7_lockin' });
+    assert.ok(s4.sharedContextPrefix.includes('--- WRITTEN CHAPTER TEXT ---'));
+    assert.ok(s4.sharedContextPrefix.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.equal(s4.sharedContextPrefix, s5.sharedContextPrefix);
+    assert.equal(s5.sharedContextPrefix, s7.sharedContextPrefix);
+    assert.equal(s4.prefixHash, s5.prefixHash);
+    assert.equal(s5.prefixHash, s7.prefixHash);
+    assert.ok(!s4.layer3SurgicalDynamicPayload.includes('--- WRITTEN CHAPTER TEXT ---'));
+    assert.ok(!s5.layer3SurgicalDynamicPayload.includes('--- FULL CHAPTER TEXT ---'));
+    assert.ok(!s7.layer3SurgicalDynamicPayload.includes('--- HUMAN FINAL DRAFT ---'));
+
+    // Dynamic Step 3 word targets for 2 scenes vs 3 scenes
+    const outline2: OutlineSpec = {
+      chapter_goal: '2 cảnh',
+      guardrails: [],
+      chapter_laws: [],
+      scenes: [
+        { scene_no: 1, tone_key: 'tone_1', pov_code: 'CHAR_RYAN', codex_codes: [], law_codes: [], beats: [], scene_end_hook: '' },
+        { scene_no: 2, tone_key: 'tone_2', pov_code: 'CHAR_RYAN', codex_codes: [], law_codes: [], beats: [], scene_end_hook: '' },
+      ],
+    };
+    const outline3: OutlineSpec = {
+      ...outline2,
+      scenes: [
+        ...outline2.scenes,
+        { scene_no: 3, tone_key: 'tone_3', pov_code: 'CHAR_RYAN', codex_codes: [], law_codes: [], beats: [], scene_end_hook: '' },
+      ],
+    };
+    const d2 = compileThreeLayerContext({
+      ...baseInput,
+      stepKey: 'step3_draft',
+      mode: 'scene_by_scene',
+      sceneNo: 1,
+      outlineSpec: outline2,
+    });
+    const d3 = compileThreeLayerContext({
+      ...baseInput,
+      stepKey: 'step3_draft',
+      mode: 'scene_by_scene',
+      sceneNo: 1,
+      outlineSpec: outline3,
+    });
+    assert.ok(d2.layer3SurgicalDynamicPayload.includes('850–1.050 TỪ/CẢNH'));
+    assert.ok(d3.layer3SurgicalDynamicPayload.includes('600–750 TỪ/CẢNH'));
   });
 });

@@ -535,12 +535,15 @@ export async function executePipelineStep(
     const outlineSpec =
       runningRun.checkpoint_data.outline_spec ?? buildFallbackOutlineFromChapter(ctx.chapter);
 
+    const hasPartialSceneDrafts = Object.values(
+      runningRun.checkpoint_data.scene_drafts ?? {},
+    ).some((text) => typeof text === 'string' && text.trim().length > 0);
     const distinctSceneTones = new Set(outlineSpec.scenes.map((s) => s.tone_key).filter(Boolean));
     const shouldSplitScenes =
       runningRun.mode === 'scene_by_scene' &&
       ctx.sceneNo === undefined &&
       outlineSpec.scenes.length > 1 &&
-      distinctSceneTones.size > 1;
+      (distinctSceneTones.size > 1 || hasPartialSceneDrafts);
 
     if (stepKey === 'step3_draft' && shouldSplitScenes) {
       const slot = getStepSlot(ctx.settings, stepKey);
@@ -582,6 +585,7 @@ export async function executePipelineStep(
           thinkingLevel: slot.thinking,
           executionMode: ctx.settings.executionMode,
           layer1FrozenPrefix: compiled.layer1FrozenCachePrefix,
+          sharedContextPrefix: compiled.sharedContextPrefix,
           layer2RoleTone: compiled.layer2RoleOrTone,
           layer3DynamicPayload: compiled.layer3SurgicalDynamicPayload,
           prefixCacheKey: compiled.prefixCacheKey,
@@ -693,6 +697,9 @@ export async function executePipelineStep(
       }
     }
 
+    const effectiveMode: PipelineRunMode =
+      stepKey === 'step3_draft' && ctx.sceneNo === undefined ? 'full_chapter' : runningRun.mode;
+
     const compiled = compileThreeLayerContext({
       project: ctx.project,
       ruleDocs: ctx.ruleDocs,
@@ -709,7 +716,7 @@ export async function executePipelineStep(
       aliasDetectedCodes,
       sceneDrafts: runningRun.checkpoint_data.scene_drafts,
       selectedCodexCodes: selectedCodes,
-      mode: runningRun.mode,
+      mode: effectiveMode,
       sceneNo: ctx.sceneNo ?? runningRun.checkpoint_data.active_scene_no ?? 1,
       prePatchedHardCount,
     });
@@ -721,6 +728,7 @@ export async function executePipelineStep(
       thinkingLevel: slot.thinking,
       executionMode: ctx.settings.executionMode,
       layer1FrozenPrefix: compiled.layer1FrozenCachePrefix,
+      sharedContextPrefix: compiled.sharedContextPrefix,
       layer2RoleTone: compiled.layer2RoleOrTone,
       layer3DynamicPayload: compiled.layer3SurgicalDynamicPayload,
       prefixCacheKey: compiled.prefixCacheKey,
@@ -740,7 +748,9 @@ export async function executePipelineStep(
 
     // If running a specific scene in step3_draft, record it into scene_drafts and stitch
     const nextRunBase: PipelineRunRecord = { ...runningRun };
-    if (stepKey === 'step3_draft' && ctx.sceneNo) {
+    let hasRemainingScenes = false;
+    let nextPendingSceneNo: number | undefined;
+    if (stepKey === 'step3_draft' && ctx.sceneNo !== undefined) {
       const nextDrafts = { ...(runningRun.checkpoint_data.scene_drafts ?? {}), [ctx.sceneNo]: outputText };
       nextRunBase.checkpoint_data = {
         ...runningRun.checkpoint_data,
@@ -761,20 +771,37 @@ export async function executePipelineStep(
         stitchedParts.push(part);
       }
       outputText = stitchedParts.join('');
+
+      const remainingScene = specScenes.find(
+        (s) => !nextDrafts[s.scene_no] || !nextDrafts[s.scene_no].trim(),
+      );
+      if (remainingScene) {
+        hasRemainingScenes = true;
+        nextPendingSceneNo = remainingScene.scene_no;
+      }
     }
 
     const parsedRes = applyParsedArtifactsToCheckpoint(nextRunBase, stepKey, outputText, ctx);
+    if (hasRemainingScenes) {
+      parsedRes.checkpoint.step_statuses.step3_draft = 'pending';
+      parsedRes.checkpoint.active_scene_no = nextPendingSceneNo;
+      parsedRes.pauseAtCheckpoint = null;
+      parsedRes.checkpoint.awaiting_checkpoint = null;
+    }
+
     const step2Skipped =
       stepKey === 'step1_outline' &&
       parsedRes.checkpoint.step_statuses.step2_outline_audit === 'completed';
     const step5Merged =
       stepKey === 'step4_logic_audit' &&
       parsedRes.checkpoint.step_statuses.step5_style_audit === 'completed';
-    const nextStep = step2Skipped
+    const nextStep = hasRemainingScenes
       ? 'step3_draft'
-      : step5Merged
-        ? 'step6_patch'
-        : getNextStepKey(stepKey);
+      : step2Skipped
+        ? 'step3_draft'
+        : step5Merged
+          ? 'step6_patch'
+          : getNextStepKey(stepKey);
 
     const completedRun: PipelineRunRecord = {
       ...nextRunBase,
@@ -882,6 +909,7 @@ export async function executeParallelAuditSteps(
       thinkingLevel: slot.thinking,
       executionMode: ctx.settings.executionMode,
       layer1FrozenPrefix: compiled.layer1FrozenCachePrefix,
+      sharedContextPrefix: compiled.sharedContextPrefix,
       layer2RoleTone: compiled.layer2RoleOrTone,
       layer3DynamicPayload: compiled.layer3SurgicalDynamicPayload,
       prefixCacheKey: compiled.prefixCacheKey,

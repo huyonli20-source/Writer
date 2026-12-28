@@ -253,6 +253,7 @@ export interface CompiledPromptLayers {
   cacheGroup: PipelineCacheGroup;
   cacheGroupLabel: string;
   layer1FrozenCachePrefix: string;
+  sharedContextPrefix: string;
   layer2RoleOrTone: string;
   layer3SurgicalDynamicPayload: string;
   hardFirewallBlocked: string[];

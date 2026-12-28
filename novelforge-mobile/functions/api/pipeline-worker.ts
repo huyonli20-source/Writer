@@ -34,6 +34,7 @@ interface WorkerPayload {
   model?: string;
   thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
   layer1FrozenPrefix?: string;
+  sharedContextPrefix?: string;
   layer2RoleTone?: string;
   layer3DynamicPayload?: string;
   prefixCacheKey?: string;
@@ -101,7 +102,10 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
   }
 
   const hasPrompt = Boolean(
-    payload.prompt?.trim() || payload.layer3DynamicPayload?.trim() || payload.layer2RoleTone?.trim(),
+    payload.prompt?.trim() ||
+      payload.sharedContextPrefix?.trim() ||
+      payload.layer3DynamicPayload?.trim() ||
+      payload.layer2RoleTone?.trim(),
   );
   if (
     !payload.runId ||
@@ -126,6 +130,7 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
       model: payload.model,
       thinkingLevel: payload.thinkingLevel,
       layer1FrozenPrefix: payload.layer1FrozenPrefix ?? payload.systemInstruction ?? '',
+      sharedContextPrefix: payload.sharedContextPrefix ?? '',
       layer2RoleTone: payload.layer2RoleTone ?? '',
       layer3DynamicPayload: payload.layer3DynamicPayload ?? payload.prompt ?? '',
       prefixCacheKey: payload.prefixCacheKey,

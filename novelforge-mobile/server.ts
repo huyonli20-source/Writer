@@ -18,6 +18,7 @@ interface AIProxyRequestBody {
   thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
   // Strict Section 4 3-layer fields
   layer1FrozenPrefix?: string;
+  sharedContextPrefix?: string;
   layer2RoleTone?: string;
   layer3DynamicPayload?: string;
   prefixCacheKey?: string;
@@ -166,6 +167,8 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
       : typeof body.systemInstruction === 'string'
         ? body.systemInstruction.trim()
         : '';
+  const sharedContext =
+    typeof body.sharedContextPrefix === 'string' ? body.sharedContextPrefix.trim() : '';
   const layer2 = typeof body.layer2RoleTone === 'string' ? body.layer2RoleTone.trim() : '';
   const layer3 =
     typeof body.layer3DynamicPayload === 'string' && body.layer3DynamicPayload.trim().length > 0
@@ -174,7 +177,7 @@ async function runAIRequest(body: AIProxyRequestBody): Promise<{
         ? body.prompt.trim()
         : '';
 
-  const orderedUserPrompt = [layer2, layer3].filter(Boolean).join('\n\n');
+  const orderedUserPrompt = [sharedContext, layer2, layer3].filter(Boolean).join('\n\n');
 
   const requestedThinking: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on' =
     body.thinkingLevel &&
