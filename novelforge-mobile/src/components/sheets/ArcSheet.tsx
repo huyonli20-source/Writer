@@ -253,9 +253,9 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
           <button
             type="button"
             onClick={() => setShowNewArcForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#333333] dark:bg-[#212121] oled:border-[#1F232D] oled:bg-[#141414] text-xs font-medium text-[#231B12] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-xs font-medium text-[#231B12] dark:text-[#F3F3F3] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <FolderPlus className="w-4 h-4 shrink-0 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+            <FolderPlus className="w-4 h-4 shrink-0 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
             <span>Tiểu chặng mới</span>
           </button>
           {selectedArc && (
@@ -270,10 +270,10 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
               <button
                 type="button"
                 onClick={() => setShowDrivePicker((v) => !v)}
-                className={`inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
                   showDrivePicker
-                    ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#8E5E1E] dark:text-[#60A5FA]'
-                    : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#333333] dark:bg-[#212121] oled:border-[#1F232D] oled:bg-[#141414] text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A]'
+                    ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 sepia:text-[#8C5E1A] dark:text-[#60A5FA]'
+                    : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A]'
                 }`}
                 title="Kéo tệp .md hoặc Google Docs từ Google Drive (tự chụp bản sao lưu trước khi ghi đè)"
               >
@@ -283,7 +283,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#333333] dark:bg-[#212121] oled:border-[#1F232D] oled:bg-[#141414] text-xs font-medium text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-xs font-medium text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
                 title="Tự chụp bản sao lưu vào Kho sao lưu trước khi tải tệp .md lên ghi đè"
               >
                 <Upload className="w-4 h-4 shrink-0" />
@@ -292,7 +292,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
               <button
                 type="button"
                 onClick={() => handleDownloadMd(selectedArc)}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#333333] dark:bg-[#212121] oled:border-[#1F232D] oled:bg-[#141414] text-xs font-medium text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-xs font-medium text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
                 title="Tải nguyên văn tệp đại cương .md về thiết bị"
               >
                 <Download className="w-4 h-4 shrink-0" />
@@ -320,7 +320,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
         {showNewArcForm && (
           <form
             onSubmit={handleCreateNewArcSubmit}
-            className="rounded-2xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 bg-[#C89B54]/8 p-4 space-y-3"
+            className="rounded-2xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/8 dark:bg-[#1A1A1A] p-4 space-y-3"
           >
             <div className="text-xs font-semibold text-[#231B12] dark:text-[#F5F5F5]">
               Tạo Tiểu chặng độc lập (khung chuẩn 4 mục)
@@ -372,7 +372,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
               </button>
               <button
                 type="submit"
-                className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] nf-tap cursor-pointer"
+                className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] nf-tap cursor-pointer"
               >
                 Tạo Tiểu chặng
               </button>
@@ -403,7 +403,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                       onClick={() => handleSelectArc(arc)}
                       className={`text-left rounded-2xl border p-3.5 nf-tap cursor-pointer ${
                         isSelected
-                          ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] bg-[#C89B54]/14'
+                          ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/14 dark:bg-[#3B82F6]/16'
                           : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] sepia:hover:border-[#C89B54]/50 dark:hover:border-[#3B82F6]/50'
                       }`}
                     >
@@ -440,13 +440,13 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 {selectedArc.raw_md.length.toLocaleString('vi-VN')} ký tự
               </div>
             </div>
-            <div className="grid grid-cols-2 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#EAE0C8] dark:border-[#333333] dark:bg-[#1A1A1A] oled:border-[#1F232D] oled:bg-[#121212] p-1">
+            <div className="grid grid-cols-2 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#EAE0C8] dark:border-[#333333] dark:bg-[#1A1A1A] oled:border-[#262626] oled:bg-[#121212] p-1">
               <button
                 type="button"
                 onClick={() => setViewMode('structured')}
                 className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl text-xs font-semibold nf-tap cursor-pointer ${
                   viewMode === 'structured'
-                    ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2E2E2E] dark:text-[#F5F5F5] oled:bg-[#1A1E28] shadow-xs'
+                    ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2E2E2E] dark:text-[#F5F5F5] oled:bg-[#2A2A2A] shadow-xs'
                     : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
                 }`}
               >
@@ -458,7 +458,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 onClick={handleOpenRawMode}
                 className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl text-xs font-semibold nf-tap cursor-pointer ${
                   viewMode === 'raw_md'
-                    ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2E2E2E] dark:text-[#F5F5F5] oled:bg-[#1A1E28] shadow-xs'
+                    ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2E2E2E] dark:text-[#F5F5F5] oled:bg-[#2A2A2A] shadow-xs'
                     : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
                 }`}
               >
@@ -507,7 +507,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 <button
                   type="button"
                   onClick={handleSaveRawInline}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] nf-tap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] nf-tap cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
                   <span>Sao lưu &amp; Lưu bản gốc</span>
@@ -539,9 +539,9 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 </button>
 
                 {expandedSection === 1 && (
-                  <div className="px-4 pb-4 pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#1E222E] space-y-3.5">
+                  <div className="px-4 pb-4 pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#242424] space-y-3.5">
                     {hasSyncableSec1 && (
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-[#C89B54]/35 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 p-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border sepia:border-[#C89B54]/35 dark:border-[#3B82F6]/35 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 p-3">
                         <span className="text-xs text-[#5D4E3B] dark:text-[#D4D4D8]">
                           Đồng bộ 1 chạm bảng Mục I vào Hồ sơ truyện &amp; Ma trận nhận thức (không ghi đè dữ liệu cũ).
                         </span>
@@ -549,7 +549,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                           type="button"
                           onClick={handleSyncSec1}
                           disabled={isSyncingSec1}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] disabled:opacity-60 nf-tap shrink-0 cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] disabled:opacity-60 nf-tap shrink-0 cursor-pointer"
                         >
                           <RefreshCw className={`w-4 h-4 ${isSyncingSec1 ? 'animate-spin' : ''}`} />
                           <span>
@@ -567,7 +567,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                         </div>
                         <div className="overflow-x-auto rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
                           <table className="w-full text-left text-xs border-collapse">
-                            <thead className="sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
+                            <thead className="sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#212121] text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
                               <tr>
                                 <th className="px-3 py-2 font-mono font-medium">Mã</th>
                                 <th className="px-3 py-2 font-medium">Nội dung</th>
@@ -575,7 +575,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                                 <th className="px-3 py-2 font-mono font-medium">Mốc giải</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-neutral-100 dark:divide-[#1E222E]">
+                            <tbody className="divide-y divide-neutral-100 dark:divide-[#242424]">
                               {foreshadowRows.map((row, idx) => (
                                 <tr key={`${row.code}-${idx}`}>
                                   <td className="px-3 py-2 font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA] whitespace-nowrap align-top">
@@ -606,7 +606,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                         </div>
                         <div className="overflow-x-auto rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
                           <table className="w-full text-left text-xs border-collapse">
-                            <thead className="sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
+                            <thead className="sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#212121] text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
                               <tr>
                                 <th className="px-3 py-2 font-mono font-medium">Đối tượng / Mã</th>
                                 <th className="px-3 py-2 font-medium">Sự thật cốt lõi</th>
@@ -618,7 +618,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                                 </th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-neutral-100 dark:divide-[#1E222E]">
+                            <tbody className="divide-y divide-neutral-100 dark:divide-[#242424]">
                               {knowledgeRows.map((row, idx) => (
                                 <tr key={`${row.secret_code}-${idx}`}>
                                   <td className="px-3 py-2 font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA] whitespace-nowrap align-top">
@@ -672,12 +672,12 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                   )}
                 </button>
                 {expandedSection === 2 && (
-                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#1E222E] space-y-2">
+                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#242424] space-y-2">
                     {charDeltaItems.length > 0 ? (
                       charDeltaItems.map((item, idx) => (
                         <div
                           key={`${item.entity_code}-${idx}`}
-                          className="rounded-xl border border-neutral-100 dark:border-[#1E222E] bg-neutral-50/60 dark:bg-[#212121] px-3 py-2 text-xs leading-relaxed"
+                          className="rounded-xl border border-neutral-100 dark:border-[#242424] bg-neutral-50/60 dark:bg-[#212121] px-3 py-2 text-xs leading-relaxed"
                         >
                           <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA] mr-2">
                             {item.entity_code === 'NOTE' ? '•' : item.entity_code}
@@ -716,11 +716,11 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                   )}
                 </button>
                 {expandedSection === 3 && (
-                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#1E222E]">
+                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#242424]">
                     {beatRows.length > 0 ? (
                       <div className="overflow-x-auto rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
                         <table className="w-full text-left text-xs border-collapse">
-                          <thead className="sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171B26] text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
+                          <thead className="sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#212121] text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
                             <tr>
                               <th className="px-3 py-2 font-mono font-medium">Cụm nhịp</th>
                               <th className="px-3 py-2 font-medium">Chuỗi diễn biến</th>
@@ -728,7 +728,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                               <th className="px-3 py-2 font-medium">Móc câu &amp; Cấm lộ</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-neutral-100 dark:divide-[#1E222E]">
+                          <tbody className="divide-y divide-neutral-100 dark:divide-[#242424]">
                             {beatRows.map((row, idx) => (
                               <tr key={`${row.cluster_id}-${idx}`}>
                                 <td className="px-3 py-2.5 align-top">
@@ -800,9 +800,9 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                   )}
                 </button>
                 {expandedSection === 4 && (
-                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#1E222E] space-y-3">
+                  <div className="px-4 pb-4 pt-2 border-t border-neutral-100 dark:border-[#242424] space-y-3">
                     {mapSummary && (
-                      <div className="rounded-xl border border-neutral-100 dark:border-[#1E222E] bg-neutral-50/70 dark:bg-[#212121] p-3 text-xs leading-relaxed text-neutral-700 dark:text-[#D4D4D8] whitespace-pre-line">
+                      <div className="rounded-xl border border-neutral-100 dark:border-[#242424] bg-neutral-50/70 dark:bg-[#212121] p-3 text-xs leading-relaxed text-neutral-700 dark:text-[#D4D4D8] whitespace-pre-line">
                         {mapSummary}
                       </div>
                     )}
@@ -811,7 +811,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                         {exclusiveLaws.map((law, idx) => (
                           <div
                             key={`${law.code}-${idx}`}
-                            className="rounded-xl border border-neutral-200/80 dark:border-[#252B3A] px-3 py-2.5 text-xs space-y-0.5"
+                            className="rounded-xl border border-neutral-200/80 dark:border-[#2E2E2E] px-3 py-2.5 text-xs space-y-0.5"
                           >
                             <div className="flex items-center gap-2">
                               <ShieldAlert className="w-3.5 h-3.5 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
@@ -856,7 +856,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 setNewChapterTitle('');
                 setShowNewChapterInput((v) => !v);
               }}
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold sepia:hover:bg-[#C89B54]/28 dark:hover:bg-[#3B82F6]/30 nf-tap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-full sepia:bg-[#C89B54]/18 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white text-xs font-semibold sepia:hover:bg-[#C89B54]/28 dark:hover:bg-[#333333] nf-tap shrink-0 cursor-pointer"
             >
               <FilePlus2 className="w-4 h-4" />
               <span>Chương mới</span>
@@ -871,7 +871,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 setNewChapterTitle('');
                 setShowNewChapterInput(false);
               }}
-              className="flex items-center gap-2 rounded-2xl border sepia:border-[#C89B54]/50 dark:border-[#3B82F6]/50 sepia:bg-[#FAF5E8] dark:bg-[#141822] p-2.5"
+              className="flex items-center gap-2 rounded-full border sepia:border-[#C89B54]/50 dark:border-[#3B82F6]/50 sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] oled:bg-[#141414] p-1.5 pl-4"
             >
               <input
                 autoFocus
@@ -880,25 +880,25 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 onChange={(e) => setNewChapterTitle(e.target.value)}
                 placeholder="Tên chương mới (Enter để tạo ngay)..."
                 aria-label="Tên chương mới"
-                className="flex-1 min-w-0 min-h-[38px] rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#333333] dark:bg-[#141414] px-3 text-xs text-[#231B12] dark:text-[#F5F5F5] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+                className="flex-1 min-w-0 min-h-[36px] bg-transparent text-xs text-[#231B12] dark:text-[#F5F5F5] focus:outline-none"
               />
               <button
                 type="submit"
-                className="min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] nf-tap shrink-0 cursor-pointer"
+                className="min-h-[36px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] nf-tap shrink-0 cursor-pointer"
               >
                 Tạo
               </button>
               <button
                 type="button"
                 onClick={() => setShowNewChapterInput(false)}
-                className="min-h-[38px] px-2.5 rounded-xl text-xs text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 cursor-pointer"
+                className="min-h-[36px] px-3 rounded-full text-xs text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 shrink-0 cursor-pointer"
               >
                 Hủy
               </button>
             </form>
           )}
 
-          <div className="space-y-2">
+          <div className="rounded-2xl border sepia:border-[#E2D6BC]/80 sepia:bg-[#FAF5E8]/80 dark:border-[#242424] dark:bg-[#1A1A1A]/70 oled:border-[#262626] oled:bg-[#141414] overflow-hidden divide-y sepia:divide-[#E2D6BC]/60 dark:divide-white/[0.06]">
             {chapters
               .filter((c) => c.arc_code === selectedArc.arc_code)
               .sort((a, b) => b.chapter_num - a.chapter_num)
@@ -913,10 +913,10 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                 return (
                   <div
                     key={ch.id}
-                    className={`w-full text-left rounded-2xl border p-3.5 ${
+                    className={`w-full text-left px-4 py-3 transition-colors ${
                       isActive
-                        ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] bg-[#C89B54]/14'
-                        : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] sepia:hover:border-[#C89B54]/50 dark:hover:border-[#3B82F6]/50'
+                        ? 'sepia:bg-[#C89B54]/12 dark:bg-[#2A2A2A]/70 oled:bg-[#171717]'
+                        : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.02]'
                     }`}
                   >
                     {isEditing ? (
@@ -930,7 +930,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                         }}
                         className="flex items-center gap-2"
                       >
-                        <span className="font-mono tabular-nums text-xs font-semibold text-[#8E5E1E] dark:text-[#60A5FA] shrink-0">
+                        <span className="font-mono tabular-nums text-xs font-semibold sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0">
                           Ch.{ch.chapter_num}
                         </span>
                         <input
@@ -941,18 +941,18 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') setEditingChapterId(null);
                           }}
-                          className="flex-1 min-w-0 min-h-[36px] rounded-lg border sepia:border-[#C89B54] dark:border-[#3B82F6] bg-transparent px-2.5 text-xs text-[#231B12] dark:text-[#F5F5F5] focus:outline-none"
+                          className="flex-1 min-w-0 min-h-[36px] rounded-full border sepia:border-[#C89B54] dark:border-[#3B82F6] bg-transparent px-3 text-xs text-[#231B12] dark:text-[#F5F5F5] focus:outline-none"
                         />
                         <button
                           type="submit"
-                          className="min-h-[36px] px-3 rounded-lg sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold shrink-0 cursor-pointer"
+                          className="min-h-[36px] px-3.5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold shrink-0 cursor-pointer"
                         >
                           Lưu
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingChapterId(null)}
-                          className="min-h-[36px] px-2 rounded-lg text-xs text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 cursor-pointer"
+                          className="min-h-[36px] px-3 rounded-full text-xs text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 shrink-0 cursor-pointer"
                         >
                           Hủy
                         </button>
@@ -966,7 +966,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                             className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 nf-tap cursor-pointer"
                           >
                             <div className="flex items-center gap-2 min-w-0">
-                              <span className="font-mono tabular-nums text-xs font-semibold text-[#8E5E1E] dark:text-[#60A5FA] shrink-0">
+                              <span className="font-mono tabular-nums text-xs font-semibold sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0">
                                 Ch.{ch.chapter_num}
                               </span>
                               <span className="text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5] truncate">
@@ -982,8 +982,14 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                           </button>
                         </div>
 
+                        {ch.summary_short && (
+                          <p className="mt-1 text-xs text-[#6F5F4B] dark:text-[#A1A1AA] line-clamp-2 leading-relaxed">
+                            {ch.summary_short}
+                          </p>
+                        )}
+
                         {(onRenameChapter || onDeleteChapter) && (
-                          <div className="mt-2 pt-2 border-t sepia:border-[#EAE0C8]/70 dark:border-[#1E222E]/70 flex items-center justify-end gap-1.5">
+                          <div className="mt-2 flex items-center justify-end gap-1.5">
                             {onRenameChapter && (
                               <button
                                 type="button"
@@ -992,7 +998,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                                   setEditingChapterId(ch.id);
                                   setConfirmDeleteChapterId(null);
                                 }}
-                                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#333333] text-[11px] text-[#5D4E3B] dark:text-[#A6ADB9] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] cursor-pointer"
+                                className="inline-flex items-center gap-1 min-h-[30px] px-3 rounded-full border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] text-[11px] text-[#5D4E3B] dark:text-[#A1A1AA] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] cursor-pointer"
                               >
                                 <Edit3 className="w-3 h-3" />
                                 <span>Đổi tên</span>
@@ -1007,7 +1013,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                                     await onDeleteChapter(ch.id);
                                     setConfirmDeleteChapterId(null);
                                   }}
-                                  className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold cursor-pointer"
+                                  className="inline-flex items-center gap-1 min-h-[30px] px-3 rounded-full bg-red-600 text-white text-[11px] font-semibold cursor-pointer"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                   <span>Xác nhận xóa</span>
@@ -1016,7 +1022,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteChapterId(ch.id)}
-                                  className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#333333] text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:border-red-500/40 cursor-pointer"
+                                  className="inline-flex items-center gap-1 min-h-[30px] px-3 rounded-full border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:border-red-500/40 cursor-pointer"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                   <span>Xóa</span>
@@ -1024,19 +1030,13 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
                               ))}
                           </div>
                         )}
-
-                        {ch.summary_short && (
-                          <p className="mt-1.5 text-xs text-[#6F5F4B] dark:text-[#A1A1AA] line-clamp-2 leading-relaxed">
-                            {ch.summary_short}
-                          </p>
-                        )}
                       </>
                     )}
                   </div>
                 );
               })}
             {chapters.filter((c) => c.arc_code === selectedArc.arc_code).length === 0 && (
-              <div className="rounded-2xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#2E2E2E] p-4 text-center text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
+              <div className="p-5 text-center text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
                 Chưa có chương nào trong chặng {selectedArc.arc_code}. Nhấn &ldquo;Chương mới&rdquo; để khởi tạo.
               </div>
             )}

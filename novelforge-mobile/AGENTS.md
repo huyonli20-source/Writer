@@ -89,7 +89,7 @@ Tài liệu chuẩn bắt buộc tuân thủ cho mọi phiên làm việc trên 
   - **Cấm** ép chữ ngắn bẻ thành nhiều dòng dọc khó đọc (VD: `KHÓA / CỨNG / BẬT`); dùng `whitespace-nowrap`, rút gọn nhãn tiếng Việt súc tích, hoặc thanh cuộn ngang `.no-scrollbar`.
 - **Bố cục cuộn & Layering:**
   - **Cấm** dùng phần tử `sticky` trôi đè lên vùng đọc hoặc vùng nhập liệu ở giữa màn hình.
-  - Action footer trong sheet/drawer phải neo gọn ở cuối `BottomSheet.tsx`; bottom bar ngoài canvas phải có khoảng đệm đáy chuẩn để không đụng/che **`BottomPill`** (`src/components/navigation/BottomPill.tsx`).
+  - Action footer trong sheet/drawer phải neo gọn ở cuối `BottomSheet.tsx`; các màn hình điều hướng dùng ngăn kéo **`AppSidebar`** (`src/components/navigation/AppSidebar.tsx`) và tuân thủ `pt-safe` / `pb-safe`.
 - **Empty State rõ ràng:**
   - Mọi trạng thái rỗng (VD: chương 0 chữ trong `ManuscriptEditor.tsx`, chưa có mục Codex, chưa có bản sao lưu) phải có Empty State rõ ràng kèm **CTA dẫn hướng** thay vì để màn hình trống trơn.
 

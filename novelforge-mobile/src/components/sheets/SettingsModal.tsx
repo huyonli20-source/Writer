@@ -125,22 +125,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[min(92dvh,100%)] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#F7F0DE] dark:border-[#303030] dark:bg-[#11141B] oled:border-[#2A2A2A] oled:bg-[#111111] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
+        className="w-full sm:max-w-2xl max-h-[min(92dvh,100%)] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border sepia:border-[#DDD0B3] sepia:bg-[#F4ECD8] dark:border-[#2E2E2E] dark:bg-[#141414] oled:border-[#262626] oled:bg-black shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
       >
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b sepia:border-[#DFD2B6] dark:border-[#1E222E] oled:border-[#1B1E26] flex items-center justify-between shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 border-b sepia:border-[#E2D6BC] dark:border-[#242424] oled:border-[#262626] flex items-center justify-between shrink-0">
           <div className="min-w-0">
             <h2 className="font-display text-lg font-semibold text-[#231B12] dark:text-[#FFFFFF] truncate">
               Cài đặt NovelForge
             </h2>
             <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] truncate mt-0.5">
-              Mô hình AI · Lưu trữ kép · Tài liệu luật &amp; Xung đột
+              Giao diện · Mô hình AI · Lưu trữ kép
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] -mr-1.5 flex items-center justify-center rounded-xl text-[#6F5F4B] hover:text-[#231B12] dark:text-[#A1A1AA] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer shrink-0"
+            className="min-h-[40px] min-w-[40px] -mr-1.5 flex items-center justify-center rounded-full text-[#6F5F4B] hover:text-[#231B12] dark:text-[#A1A1AA] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer shrink-0"
             aria-label="Đóng cài đặt"
           >
             <X className="w-5 h-5" />
@@ -149,7 +149,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Sticky Sub-nav */}
         <div className="px-4 sm:px-5 pt-3 pb-2 shrink-0 space-y-2">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl sepia:bg-[#EAE0C8] sepia:border-[#D5C6A5] dark:bg-[#212121] dark:border-[#242934] oled:bg-[#171717] oled:border-[#1F232D] border">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-full sepia:bg-[#EDE3CB] sepia:border-[#DDD0B3] dark:bg-[#212121] dark:border-[#2E2E2E] oled:bg-[#171717] oled:border-[#262626] border">
             {(
               [
                 { id: 'models', label: 'Mô hình AI', icon: Cpu },
@@ -162,10 +162,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 nf-tap whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[40px] px-3 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 nf-tap whitespace-nowrap cursor-pointer transition-colors ${
                     tab === t.id
-                      ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2E2E2E] dark:text-[#FFFFFF] oled:bg-[#1A1E28] shadow-sm'
-                      : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
+                      ? 'sepia:bg-[#FAF5E8] sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white oled:bg-[#2A2A2A] shadow-xs'
+                      : 'text-[#6F5F4B] dark:text-[#A1A1AA] hover:dark:text-white'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -181,7 +181,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onClose();
                 onOpenRuleLibrary();
               }}
-              className="w-full min-h-[44px] px-3.5 rounded-2xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] text-xs font-semibold inline-flex items-center justify-between gap-2 sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 nf-tap cursor-pointer"
+              className="w-full min-h-[42px] px-4 rounded-full border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 sepia:text-[#8C5E1A] dark:text-[#60A5FA] text-xs font-semibold inline-flex items-center justify-between gap-2 sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 nf-tap cursor-pointer"
               title="Mở màn hình Kho luật & kiểm tra xung đột"
             >
               <span className="inline-flex items-center gap-2 min-w-0">
@@ -204,7 +204,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* TAB 1: MODELS & ROUTING */}
           {tab === 'models' && (
             <div className="space-y-4">
-              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] p-4 space-y-2 text-xs">
+              {/* Quick 3-Theme Switcher */}
+              <div className="rounded-2xl border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#231B12] dark:text-[#F5F5F5]">
+                    Giao diện đọc
+                  </span>
+                  <span className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                    Áp dụng ngay
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'dark', label: 'Tối dịu' },
+                      { id: 'oled', label: 'Đen sâu' },
+                      { id: 'sepia', label: 'Giấy ấm' },
+                    ] as const
+                  ).map((item) => {
+                    const active = draft.theme === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={async () => {
+                          const next: StudioSettings = { ...draft, theme: item.id };
+                          setDraft(next);
+                          await onSaveSettings(next);
+                        }}
+                        className={`min-h-[38px] px-3 rounded-full text-xs font-semibold nf-tap whitespace-nowrap cursor-pointer transition-colors ${
+                          active
+                            ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/60'
+                            : 'sepia:bg-[#EDE3CB]/70 sepia:text-[#6F5F4B] dark:bg-[#212121] oled:bg-[#171717] dark:text-[#A1A1AA] border border-transparent hover:dark:text-white'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-2 text-xs">
                 <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F5F5F5]">
                   <ShieldCheck className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                   <span>Server-Side AI Proxy (/api/ai-proxy)</span>
@@ -250,12 +291,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Section 5.1 Global Default Mode vs Per-Stage Override Mode */}
-              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] p-4 space-y-3 text-xs">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
                     Chế độ chọn mô hình AI
                   </span>
-                  <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#171717] border sepia:border-[#DFD2B6] dark:border-[#242934]">
+                  <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#171717] border sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
                     {(
                       [
                         { id: 'global', label: 'Global Default' },
@@ -401,7 +442,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* Per-Stage Matrix */}
                 {draft.routingMode === 'per_stage' && (
-                  <div className="space-y-2 pt-2 border-t border-neutral-100 dark:border-[#1E222E]">
+                  <div className="space-y-2 pt-2 border-t border-neutral-100 dark:border-[#242424]">
                     {PIPELINE_STEPS_META.filter((s) => !s.isPureCode).map((step) => {
                       const slot = draft.stepModelMatrix[step.key] ?? {
                         provider: draft.aiProvider,
@@ -434,7 +475,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   },
                                 });
                               }}
-                              className="min-h-[34px] shrink-0 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] px-2.5 text-xs font-medium"
+                              className="min-h-[34px] shrink-0 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2.5 text-xs font-medium"
                             >
                               <option value="gemini">Gemini</option>
                               <option value="deepseek">DeepSeek</option>
@@ -442,7 +483,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                           <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-2">
                             {isDeepSeek ? (
-                              <div className="min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] px-2.5 flex items-center font-mono text-[11px] text-neutral-500 dark:text-[#9CA3AF] truncate">
+                              <div className="min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2.5 flex items-center font-mono text-[11px] text-neutral-500 dark:text-[#9CA3AF] truncate">
                                 {slot.thinking === 'on' ? 'deepseek-reasoner' : 'deepseek-chat'}
                               </div>
                             ) : (
@@ -457,7 +498,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     },
                                   })
                                 }
-                                className="min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] px-2 font-mono text-[11px]"
+                                className="min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2 font-mono text-[11px]"
                               >
                                 {GEMINI_MODELS.map((m) => (
                                   <option key={m} value={m}>
@@ -494,7 +535,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   },
                                 });
                               }}
-                              className="min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] px-2 text-xs"
+                              className="min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2 text-xs"
                             >
                               {(isDeepSeek ? (['off', 'on'] as ThinkingLevel[]) : GEMINI_THINKING).map(
                                 (lv) => (
@@ -513,7 +554,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Execution & Checkpoint 1 & Prompt Cache Controls */}
-              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] p-4 space-y-3 text-xs">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
@@ -534,7 +575,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </div>
 
-                <div className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] flex items-center justify-between gap-2">
+                <div className="pt-2 border-t border-neutral-100 dark:border-[#242424] flex items-center justify-between gap-2">
                   <div>
                     <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
                       Bộ nhớ đệm Gemini (tối thiểu 2.048 token)
@@ -576,7 +617,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
 
-                <label className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] flex items-center justify-between gap-3">
+                <label className="pt-2 border-t border-neutral-100 dark:border-[#242424] flex items-center justify-between gap-3">
                   <span className="text-neutral-600 dark:text-[#A6ADB9]">Chế độ thực thi</span>
                   <select
                     value={draft.executionMode}
@@ -612,7 +653,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className={`min-h-[52px] rounded-2xl border p-3 flex items-center gap-2 text-xs font-medium cursor-pointer ${
                         draft.storageMode === mode.id
                           ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-[#9A6B26] dark:text-[#60A5FA]'
-                          : 'sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] text-neutral-600 dark:text-[#A6ADB9]'
+                          : 'sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] text-neutral-600 dark:text-[#A6ADB9]'
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
@@ -622,7 +663,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })}
               </div>
 
-              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] p-4 space-y-3 text-xs">
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3 text-xs">
                 <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
                   Cấu hình Supabase (URL &amp; Khóa Anon)
                 </div>
@@ -696,13 +737,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   typeof window !== 'undefined' ? window.location.origin : '';
 
                 return (
-                  <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] p-4 space-y-3 text-xs">
+                  <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F5F5F5]">
                         <HardDrive className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                         <span>Đồng bộ Google Drive</span>
                       </div>
-                      <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#171717] border sepia:border-[#DFD2B6] dark:border-[#303030]">
+                      <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#171717] border sepia:border-[#DFD2B6] dark:border-[#303030]">
                         {(
                           [
                             { id: 'oauth', label: 'Đăng nhập Google' },
@@ -828,7 +869,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   setDriveAuthBusy(false);
                                 }
                               }}
-                              className="w-full min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 cursor-pointer"
+                              className="w-full min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 cursor-pointer"
                             >
                               {driveAuthBusy ? (
                                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -863,7 +904,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               này:
                               {currentOrigin && (
                                 <div className="mt-1 flex items-center gap-1.5">
-                                  <code className="flex-1 truncate rounded-lg sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] border sepia:border-[#DFD2B6] dark:border-[#303030] px-2 py-1 font-mono text-[10px]">
+                                  <code className="flex-1 truncate rounded-lg sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] border sepia:border-[#DFD2B6] dark:border-[#303030] px-2 py-1 font-mono text-[10px]">
                                     {currentOrigin}
                                   </code>
                                   <button
@@ -877,7 +918,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         // ignore clipboard error
                                       }
                                     }}
-                                    className="min-h-[28px] px-2 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
+                                    className="min-h-[28px] px-2 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
                                   >
                                     <Copy className="w-3 h-3" />
                                     <span>{copiedOrigin ? 'Đã chép' : 'Chép'}</span>
@@ -897,11 +938,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] leading-relaxed">
                           Dán URL Web App (<span className="font-mono">/exec</span>) và{' '}
                           <span className="font-mono">BRIDGE_SECRET</span> triển khai từ{' '}
-                          <code className="font-mono break-all px-1 py-0.5 rounded sepia:bg-[#EAE0C8]/70 dark:bg-[#1C212D] oled:bg-[#212121]">
+                          <code className="font-mono break-all px-1 py-0.5 rounded sepia:bg-[#EAE0C8]/70 dark:bg-[#2A2A2A] oled:bg-[#212121]">
                             scripts/google_apps_script_bridge.gs
                           </code>
                           . Gọi qua proxy{' '}
-                          <code className="font-mono break-all px-1 py-0.5 rounded sepia:bg-[#EAE0C8]/70 dark:bg-[#1C212D] oled:bg-[#212121]">
+                          <code className="font-mono break-all px-1 py-0.5 rounded sepia:bg-[#EAE0C8]/70 dark:bg-[#2A2A2A] oled:bg-[#212121]">
                             /api/drive-sync
                           </code>
                           .
@@ -997,7 +1038,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="button"
                           disabled={!driveReady}
                           onClick={() => onOpenDriveBatchDrawer(draft.driveBridge)}
-                          className="flex-1 min-h-[40px] px-3 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-1.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                          className="flex-1 min-h-[40px] px-3 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-1.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 whitespace-nowrap cursor-pointer"
                         >
                           <CloudDownload className="w-3.5 h-3.5 shrink-0" />
                           <span>Đồng bộ nhiều tệp</span>
@@ -1057,7 +1098,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })()}
 
-              <div className="flex items-center justify-between rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#151822] p-4">
+              <div className="flex items-center justify-between rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4">
                 <div className="text-xs">
                   <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
                     Cài đặt ứng dụng PWA
@@ -1074,18 +1115,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t sepia:border-[#DFD2B6] dark:border-[#1E222E] flex justify-end gap-2">
+        <div className="px-5 py-3 border-t sepia:border-[#E2D6BC] dark:border-[#242424] oled:border-[#262626] flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[42px] px-4 rounded-xl text-xs text-neutral-500 cursor-pointer"
+            className="min-h-[42px] px-4 rounded-full text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
           >
             Đóng
           </button>
           <button
             type="button"
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 min-h-[42px] px-5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold nf-tap cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             <span>Lưu Cài đặt</span>

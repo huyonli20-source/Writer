@@ -10,6 +10,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Search,
   Shield,
   Sparkles,
   Trash2,
@@ -497,8 +498,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     <div className="space-y-4">
       {/* Sticky 5 Sub-tabs (hidden when unified inside Hồ sơ & Chặng full-screen view) */}
       {!hideInternalTabBar && (
-        <div className="sticky top-[57px] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2.5 pb-2.5 border-b sepia:border-[#DFD2B6]/80 dark:border-[#222733]/80 oled:border-[#2A2A2A] sepia:bg-[#F4ECD8]/95 dark:bg-[#141414]/95 oled:bg-black/95 backdrop-blur-md">
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap">
+        <div className="sticky top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 border-b sepia:border-[#E2D6BC]/80 dark:border-[#242424] oled:border-[#262626] sepia:bg-[#F4ECD8]/95 dark:bg-[#141414]/95 oled:bg-black/95 backdrop-blur-md">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap">
             {(
               [
                 { id: 'active', label: '01. Đang dùng' },
@@ -512,10 +513,10 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setSubTab(tab.id)}
-                className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[38px] px-4 rounded-full text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   subTab === tab.id
-                    ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8C5E1A] dark:text-[#60A5FA] shadow-xs'
-                    : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#212121] oled:border-[#1F232D] oled:bg-[#141414] text-[#6F5F4B] dark:text-[#A1A1AA]'
+                    ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white'
+                    : 'bg-transparent sepia:text-[#6F5F4B] dark:text-[#A1A1AA] hover:dark:text-white'
                 }`}
               >
                 {tab.label}
@@ -528,15 +529,15 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
       {/* TAB 1: 01. ACTIVE CODEX + KNOWLEDGE MATRIX */}
       {subTab === 'active' && (
         <div className="space-y-4">
-          {/* Category Filter Chips (Thumb-scrollable) */}
+          {/* Category Filter Chips (Thumb-scrollable, minimalist pills) */}
           <HorizontalChipBar ariaLabel="Lọc phân loại hồ sơ truyện">
             <button
               type="button"
               onClick={() => setCategoryFilter('all')}
-              className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[38px] px-4 rounded-full text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 categoryFilter === 'all'
-                  ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8E5E1E] dark:text-[#60A5FA]'
-                  : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] text-[#5D4E3B] dark:text-[#A6ADB9]'
+                  ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white'
+                  : 'sepia:bg-[#EAE0C8]/60 sepia:text-[#6F5F4B] dark:bg-transparent dark:text-[#A1A1AA] hover:dark:text-white'
               }`}
             >
               Tất cả ({codexEntries.filter((e) => e.status !== 'archived').length})
@@ -546,10 +547,10 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 key={c.value}
                 type="button"
                 onClick={() => setCategoryFilter(c.value)}
-                className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[38px] px-4 rounded-full text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   categoryFilter === c.value
-                    ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8E5E1E] dark:text-[#60A5FA]'
-                    : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] text-[#5D4E3B] dark:text-[#A6ADB9]'
+                    ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white'
+                    : 'sepia:bg-[#EAE0C8]/60 sepia:text-[#6F5F4B] dark:bg-transparent dark:text-[#A1A1AA] hover:dark:text-white'
                 }`}
               >
                 {c.label}
@@ -571,7 +572,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20 nf-tap cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20 nf-tap cursor-pointer"
                 >
                   <FileUp className="w-4 h-4" />
                   <span>Nhập tệp 01.</span>
@@ -581,22 +582,35 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             <button
               type="button"
               onClick={handleCreateCodex}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold sepia:hover:bg-[#C89B54]/28 dark:hover:bg-[#3B82F6]/30 nf-tap cursor-pointer"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold nf-tap cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Thêm hồ sơ</span>
             </button>
           </div>
 
-          {/* Search box */}
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm theo tên, mã (CHAR_...), alias hoặc tóm tắt..."
-            aria-label="Tìm kiếm hồ sơ Codex"
-            className="w-full min-h-[42px] rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] px-3.5 text-xs focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
-          />
+          {/* Search Pill */}
+          <div className="flex items-center gap-2.5 h-11 px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] focus-within:sepia:border-[#C89B54] focus-within:dark:border-[#4A4A4A]">
+            <Search className="w-4 h-4 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm theo tên, mã (CHAR_...), alias hoặc tóm tắt..."
+              aria-label="Tìm kiếm hồ sơ Codex"
+              className="flex-1 min-w-0 bg-transparent text-xs text-[#231B12] dark:text-white placeholder:text-[#8E7D67] dark:placeholder:text-[#9E9E9E] focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="p-1 rounded-full text-[#7D6C56] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                aria-label="Xóa tìm kiếm hồ sơ"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
 
           {/* Local 01. File Import Preview */}
           {pendingImport && (
@@ -769,7 +783,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>Lưu hồ sơ</span>
@@ -779,126 +793,124 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           )}
 
           {/* Active Entries List */}
-          <div className="space-y-2.5">
-            {activeEntries.length === 0 && (
-              <p className="text-xs text-neutral-500 dark:text-[#A1A1AA] text-center py-4">
-                Không tìm thấy hồ sơ Codex phù hợp.
-              </p>
-            )}
-            {activeEntries.map((entry) => {
-              const isExpanded = expandedCodexIds.has(entry.id);
-              return (
-                <div
-                  key={entry.id}
-                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] overflow-hidden"
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleCodexExpand(entry.id)}
-                    className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-neutral-50/70 dark:hover:bg-[#171B26] transition-colors cursor-pointer"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5] line-clamp-1 min-w-0 flex-1">
-                          {entry.name}
-                        </span>
-                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded sepia:bg-[#EAE0C8] dark:bg-[#262626] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 whitespace-nowrap">
-                          {categoryLabelMap[entry.category] ?? entry.category}
-                        </span>
-                      </div>
-                      <span className="font-mono text-[10.5px] font-semibold px-1.5 py-0.5 rounded sepia:bg-[#C89B54]/14 dark:bg-[#3B82F6]/18 text-[#9A6B26] dark:text-[#60A5FA] inline-block max-w-full truncate">
-                        {entry.code}
-                      </span>
-                      {entry.one_line_index && (
-                        <p className="text-[11px] text-neutral-500 dark:text-[#9CA3AF] line-clamp-2">
-                          {entry.one_line_index}
-                        </p>
-                      )}
-                    </div>
-                    <ChevronDown
-                      className={`w-4 h-4 text-neutral-400 shrink-0 transition-transform duration-150 ${
-                        isExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {isExpanded && (
-                    <div className="px-3.5 pb-3.5 pt-2.5 border-t border-neutral-100 dark:border-[#1E222E] space-y-2">
-                      {entry.public_layer && (
-                        <p className="text-xs text-neutral-600 dark:text-[#A6ADB9] whitespace-pre-line">
-                          <span className="text-neutral-400 dark:text-[#9E9E9E]">Hồ sơ / Vỏ bọc: </span>
-                          {entry.public_layer}
-                        </p>
-                      )}
-                      {entry.voice_speech && (
-                        <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
-                          <span className="text-neutral-400 dark:text-[#9E9E9E]">Khẩu khí &amp; Xưng hô: </span>
-                          {entry.voice_speech}
-                        </p>
-                      )}
-                      {entry.current_state && (
-                        <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
-                          <span className="text-neutral-400 dark:text-[#9E9E9E]">Hiện tại: </span>
-                          {entry.current_state}
-                        </p>
-                      )}
-                      {entry.secret_layer && (
-                        <p className="text-xs text-amber-800/90 dark:text-[#60A5FA]/90 flex items-start gap-1.5">
-                          <EyeOff className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                          <span>
-                            <strong className="font-medium">Bí mật ẩn:</strong> {entry.secret_layer}
+          {activeEntries.length === 0 ? (
+            <p className="text-xs text-neutral-500 dark:text-[#A1A1AA] text-center py-6">
+              Không tìm thấy hồ sơ Codex phù hợp.
+            </p>
+          ) : (
+            <div className="rounded-2xl border sepia:border-[#E2D6BC]/80 sepia:bg-[#FAF5E8]/80 dark:border-[#242424] dark:bg-[#1A1A1A]/70 oled:border-[#262626] oled:bg-[#141414] overflow-hidden divide-y sepia:divide-[#E2D6BC]/60 dark:divide-white/[0.06]">
+              {activeEntries.map((entry) => {
+                const isExpanded = expandedCodexIds.has(entry.id);
+                return (
+                  <div key={entry.id}>
+                    <button
+                      type="button"
+                      onClick={() => toggleCodexExpand(entry.id)}
+                      className="w-full text-left px-4 py-3 flex items-center justify-between gap-2.5 hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5] line-clamp-1 min-w-0 flex-1">
+                            {entry.name}
                           </span>
-                        </p>
-                      )}
-                      <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditCodex(entry)}
-                          className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#2A2117] dark:text-[#B4B4B4] nf-tap cursor-pointer"
-                        >
-                          Sửa
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSaveCodexEntry({
-                              ...entry,
-                              status: 'archived',
-                              updated_at: new Date().toISOString(),
-                            })
-                          }
-                          className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-amber-600 nf-tap cursor-pointer"
-                        >
-                          Lưu trữ
-                        </button>
-                        {onDeleteCodexEntry &&
-                          (confirmDeleteId === entry.id ? (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await onDeleteCodexEntry(entry.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="min-h-[44px] px-3.5 rounded-xl bg-red-600 text-white text-xs font-semibold nf-tap cursor-pointer"
-                            >
-                              Xác nhận xóa
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(entry.id)}
-                              className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 nf-tap cursor-pointer"
-                            >
-                              Xóa
-                            </button>
-                          ))}
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full sepia:bg-[#EAE0C8] dark:bg-[#262626] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 whitespace-nowrap">
+                            {categoryLabelMap[entry.category] ?? entry.category}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full sepia:bg-[#C89B54]/14 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/18 dark:text-[#60A5FA] inline-block max-w-full truncate">
+                          {entry.code}
+                        </span>
+                        {entry.one_line_index && (
+                          <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] line-clamp-2">
+                            {entry.one_line_index}
+                          </p>
+                        )}
                       </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-neutral-400 shrink-0 transition-transform duration-150 ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {isExpanded && (
+                      <div className="px-4 pb-3.5 pt-2.5 border-t sepia:border-[#E2D6BC]/60 dark:border-[#242424] space-y-2">
+                        {entry.public_layer && (
+                          <p className="text-xs text-[#5D4E3B] dark:text-[#D4D4D8] whitespace-pre-line">
+                            <span className="text-[#8E7D67] dark:text-[#9E9E9E]">Hồ sơ / Vỏ bọc: </span>
+                            {entry.public_layer}
+                          </p>
+                        )}
+                        {entry.voice_speech && (
+                          <p className="text-xs text-[#5D4E3B] dark:text-[#D4D4D8]">
+                            <span className="text-[#8E7D67] dark:text-[#9E9E9E]">Khẩu khí &amp; Xưng hô: </span>
+                            {entry.voice_speech}
+                          </p>
+                        )}
+                        {entry.current_state && (
+                          <p className="text-xs text-[#5D4E3B] dark:text-[#D4D4D8]">
+                            <span className="text-[#8E7D67] dark:text-[#9E9E9E]">Hiện tại: </span>
+                            {entry.current_state}
+                          </p>
+                        )}
+                        {entry.secret_layer && (
+                          <p className="text-xs sepia:text-[#8C5E1A] dark:text-[#60A5FA]/90 flex items-start gap-1.5">
+                            <EyeOff className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                            <span>
+                              <strong className="font-medium">Bí mật ẩn:</strong> {entry.secret_layer}
+                            </span>
+                          </p>
+                        )}
+                        <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditCodex(entry)}
+                            className="min-h-[38px] px-4 rounded-full border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] text-xs font-medium text-[#2A2117] dark:text-[#E4E4E7] hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer"
+                          >
+                            Sửa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSaveCodexEntry({
+                                ...entry,
+                                status: 'archived',
+                                updated_at: new Date().toISOString(),
+                              })
+                            }
+                            className="min-h-[38px] px-4 rounded-full border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-amber-600 nf-tap cursor-pointer"
+                          >
+                            Lưu trữ
+                          </button>
+                          {onDeleteCodexEntry &&
+                            (confirmDeleteId === entry.id ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onDeleteCodexEntry(entry.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="min-h-[38px] px-4 rounded-full bg-red-600 text-white text-xs font-semibold nf-tap cursor-pointer"
+                              >
+                                Xác nhận xóa
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(entry.id)}
+                                className="min-h-[38px] px-4 rounded-full border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:border-red-500/40 nf-tap cursor-pointer"
+                              >
+                                Xóa
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Bảng Quan Hệ Đang Hoạt Động (00b. Mục III) */}
           {relationshipEntry && relationshipRows.length > 0 && (
@@ -995,7 +1007,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    className="min-h-[38px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
+                    className="min-h-[38px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
                   >
                     Lưu rào chắn
                   </button>
@@ -1025,7 +1037,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                       className={`whitespace-nowrap shrink-0 min-h-[30px] px-2.5 rounded-lg border text-[11px] font-semibold nf-tap cursor-pointer ${
                         km.hard_guardrail
                           ? 'border-red-500/40 bg-red-500/12 text-red-700 dark:text-red-300'
-                          : 'sepia:border-[#DFD2B6] sepia:bg-[#EAE0C8]/70 dark:border-[#2B3242] dark:bg-[#262626] oled:border-[#2F2F2F] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#9CA3AF]'
+                          : 'sepia:border-[#DFD2B6] sepia:bg-[#EAE0C8]/70 dark:border-[#2E2E2E] dark:bg-[#262626] oled:border-[#2F2F2F] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#9CA3AF]'
                       }`}
                     >
                       {km.hard_guardrail ? 'Khóa cứng' : 'Nhắc nhẹ'}
@@ -1047,7 +1059,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                       [CHƯA BIẾT / CẤM LỘ]: {km.unknown_to.join(', ') || '—'}
                     </div>
                   </div>
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t sepia:border-[#E7DCC3] dark:border-[#1E222E] oled:border-[#181B22]">
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t sepia:border-[#E7DCC3] dark:border-[#242424] oled:border-[#262626]">
                     <button
                       type="button"
                       onClick={() => handleOpenEditKnowledge(km)}
@@ -1075,14 +1087,14 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
       {/* TAB: LUẬT & THIẾT LẬP (00b. → LAW_*) */}
       {subTab === 'laws' && (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-[#C89B54]/30 bg-[#C89B54]/8 p-3.5 space-y-2.5">
+          <div className="rounded-2xl border sepia:border-[#C89B54]/30 sepia:bg-[#C89B54]/8 dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#262626] oled:bg-[#141414] p-3.5 space-y-2.5">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-xs font-bold text-[#8E5E1E] dark:text-[#60A5FA] flex items-center gap-1.5">
+                <h3 className="text-xs font-bold sepia:text-[#8C5E1A] dark:text-[#60A5FA] flex items-center gap-1.5">
                   <Shield className="w-3.5 h-3.5" />
-                  Thẻ Luật & Thiết Lập ({lawEntries.length})
+                  Thẻ Luật &amp; Thiết Lập ({lawEntries.length})
                 </h3>
-                <p className="text-[11px] text-[#5D4E3B] dark:text-[#A6ADB9] mt-0.5 leading-relaxed">
+                <p className="text-[11px] text-[#5D4E3B] dark:text-[#A1A1AA] mt-0.5 leading-relaxed">
                   Mỗi luật/thiết lập được gắn mã <code className="font-mono">LAW_*</code> và từ khóa kích hoạt. App tự quét từ khóa để chỉ nạp đúng luật liên quan — không nạp cả tệp 00b.
                 </p>
               </div>
@@ -1093,7 +1105,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 <button
                   type="button"
                   onClick={handlePrepareLawImportFrom00b}
-                  className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20 nf-tap cursor-pointer"
+                  className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-full border border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20 nf-tap cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Đồng bộ từ 00b.</span>
@@ -1111,7 +1123,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   <button
                     type="button"
                     onClick={() => lawFileInputRef.current?.click()}
-                    className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#2C3344] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] text-neutral-700 dark:text-[#D1D5DB] text-xs font-semibold nf-tap cursor-pointer"
+                    className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-[#5D4E3B] dark:text-[#E4E4E7] text-xs font-semibold nf-tap cursor-pointer"
                   >
                     <FileUp className="w-3.5 h-3.5" />
                     <span>Nhập tệp 00b.</span>
@@ -1121,7 +1133,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               <button
                 type="button"
                 onClick={handleCreateLawEntry}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl sepia:bg-[#C89B54]/20 dark:bg-[#3B82F6]/24 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold hover:bg-[#C89B54]/30 nf-tap cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold nf-tap cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Thêm luật</span>
@@ -1181,7 +1193,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   type="button"
                   onClick={handleConfirmLawImport}
                   disabled={importingLawFile}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                 >
                   {importingLawFile ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                   <span>Áp dụng ({pendingLawImport.items.length} thẻ)</span>
@@ -1189,7 +1201,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 <button
                   type="button"
                   onClick={() => setPendingLawImport(null)}
-                  className="px-4 min-h-[40px] rounded-xl border sepia:border-[#D5C6A5] dark:border-[#2C3344] text-xs font-medium cursor-pointer"
+                  className="px-4 min-h-[40px] rounded-full border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] text-xs font-medium cursor-pointer"
                 >
                   Hủy
                 </button>
@@ -1197,49 +1209,61 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             </div>
           )}
 
-          <input
-            type="text"
-            value={lawSearchQuery}
-            onChange={(e) => setLawSearchQuery(e.target.value)}
-            placeholder="Tìm mã LAW_*, tên luật, từ khóa..."
-            className="w-full min-h-[42px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] text-xs text-neutral-900 dark:text-[#F5F5F5] placeholder:text-neutral-400 focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
-          />
+          {/* Search Pill for Laws */}
+          <div className="flex items-center gap-2.5 h-11 px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] focus-within:sepia:border-[#C89B54] focus-within:dark:border-[#4A4A4A]">
+            <Search className="w-4 h-4 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
+            <input
+              type="search"
+              value={lawSearchQuery}
+              onChange={(e) => setLawSearchQuery(e.target.value)}
+              placeholder="Tìm mã LAW_*, tên luật, từ khóa..."
+              aria-label="Tìm kiếm thẻ luật"
+              className="flex-1 min-w-0 bg-transparent text-xs text-[#231B12] dark:text-white placeholder:text-[#8E7D67] dark:placeholder:text-[#9E9E9E] focus:outline-none"
+            />
+            {lawSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setLawSearchQuery('')}
+                className="p-1 rounded-full text-[#7D6C56] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                aria-label="Xóa tìm kiếm luật"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
 
           {lawEntries.length === 0 ? (
-            <div className="rounded-2xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#2B3140] p-6 text-center text-xs text-neutral-500 dark:text-[#A1A1AA] space-y-1.5">
+            <div className="rounded-2xl border border-dashed sepia:border-[#DDD0B3] dark:border-[#2E2E2E] p-6 text-center text-xs text-[#6F5F4B] dark:text-[#A1A1AA] space-y-1.5">
               <p className="font-medium">Chưa có thẻ luật nào.</p>
               <p className="text-[11px]">
                 Bấm “Đồng bộ từ 00b.” để tự tách từng nhánh luật/thiết lập thành thẻ <code className="font-mono">LAW_*</code> có từ khóa kích hoạt.
               </p>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="rounded-2xl border sepia:border-[#E2D6BC]/80 sepia:bg-[#FAF5E8]/80 dark:border-[#242424] dark:bg-[#1A1A1A]/70 oled:border-[#262626] oled:bg-[#141414] overflow-hidden divide-y sepia:divide-[#E2D6BC]/60 dark:divide-white/[0.06]">
               {lawEntries.map((entry) => {
                 const isExpanded = expandedCodexIds.has(entry.id);
                 return (
-                  <div
-                    key={entry.id}
-                    className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2F2F2F] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#141822] overflow-hidden"
-                  >
+                  <div key={entry.id}>
                     <button
                       type="button"
                       onClick={() => toggleCodexExpand(entry.id)}
-                      className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-neutral-50/70 dark:hover:bg-[#181D2B] transition-colors cursor-pointer"
+                      className="w-full text-left px-4 py-3 flex items-center justify-between gap-2.5 hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
                     >
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center justify-between gap-2 min-w-0">
-                          <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5] line-clamp-1 min-w-0 flex-1">
+                          <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5] line-clamp-1 min-w-0 flex-1">
                             {entry.name}
                           </span>
-                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded sepia:bg-[#EAE0C8] dark:bg-[#262626] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 whitespace-nowrap">
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full sepia:bg-[#EAE0C8] dark:bg-[#262626] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 whitespace-nowrap">
                             Quy luật
                           </span>
                         </div>
-                        <span className="font-mono text-[10.5px] font-bold px-1.5 py-0.5 rounded sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#8E5E1E] dark:text-[#60A5FA] inline-block max-w-full truncate">
+                        <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-full sepia:bg-[#C89B54]/15 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/18 dark:text-[#60A5FA] inline-block max-w-full truncate">
                           {entry.code}
                         </span>
                         {entry.one_line_index && (
-                          <p className="text-[11px] text-neutral-500 dark:text-[#9CA3AF] line-clamp-2">
+                          <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] line-clamp-2">
                             {entry.one_line_index}
                           </p>
                         )}
@@ -1252,9 +1276,9 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                     </button>
 
                     {isExpanded && (
-                      <div className="px-3.5 pb-3.5 pt-2.5 border-t border-neutral-100 dark:border-[#1E222E] space-y-2">
+                      <div className="px-4 pb-3.5 pt-2.5 border-t sepia:border-[#E2D6BC]/60 dark:border-[#242424] space-y-2">
                         {entry.public_layer && (
-                          <p className="text-xs text-neutral-600 dark:text-[#A6ADB9] whitespace-pre-line">
+                          <p className="text-xs text-[#5D4E3B] dark:text-[#D4D4D8] whitespace-pre-line">
                             {entry.public_layer}
                           </p>
                         )}
@@ -1263,7 +1287,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                             {(entry.aliases ?? []).slice(0, 8).map((a) => (
                               <span
                                 key={a}
-                                className="text-[10px] px-1.5 py-0.5 rounded-md sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#2A2A2A] text-neutral-600 dark:text-[#9CA3AF]"
+                                className="text-[10px] px-2 py-0.5 rounded-full sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#2A2A2A] text-[#5D4E3B] dark:text-[#A1A1AA]"
                               >
                                 {a}
                               </span>
@@ -1279,7 +1303,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                           <button
                             type="button"
                             onClick={() => openEditCodex(entry)}
-                            className="min-h-[30px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#333333] text-[11px] text-neutral-600 dark:text-[#B4B4B4] cursor-pointer"
+                            className="min-h-[36px] px-4 rounded-full border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] text-xs font-medium text-[#2A2117] dark:text-[#E4E4E7] hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer"
                           >
                             Sửa luật
                           </button>
@@ -1296,14 +1320,14 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
 
       {/* TAB 2: CHỈ SỐ & KHO ĐỒ */}
       {subTab === 'rpg' && !rpgDraft && (
-        <div className="rounded-2xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#2A3040] sepia:bg-[#FAF5E8]/70 dark:bg-[#1A1A1A] p-6 text-center space-y-3">
+        <div className="rounded-2xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8]/70 dark:bg-[#1A1A1A] p-6 text-center space-y-3">
           <p className="text-xs text-neutral-500 dark:text-[#A1A1AA]">
             Chưa có bảng chỉ số RPG. Bạn có thể nhập tệp <strong>01. Hồ Sơ Nóng</strong> ở tab <strong>01. Dùng</strong> hoặc tạo bảng mới.
           </p>
           <button
             type="button"
             onClick={handleCreateDefaultRpg}
-            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Tạo bảng chỉ số</span>
@@ -1326,7 +1350,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               <button
                 type="button"
                 onClick={handleSaveRpg}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>{rpgSavedToast ? 'Đã lưu' : 'Lưu chỉ số'}</span>
@@ -1354,7 +1378,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             </div>
 
             {/* 4 Core Stats + Code-Calculated Cap */}
-            <div className="space-y-2 pt-2 border-t border-neutral-100 dark:border-[#1E222E]">
+            <div className="space-y-2 pt-2 border-t border-neutral-100 dark:border-[#242424]">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-neutral-700 dark:text-[#D4D4D8]">
                   4 Thuộc tính chính (Trần hiện tại: {rpgDraft.stat_caps.current_cap})
@@ -1405,7 +1429,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             </div>
 
             {/* Lilith Mốc 0..6 Stepper */}
-            <div className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="pt-2 border-t border-neutral-100 dark:border-[#242424] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
                 <span className="text-xs font-medium text-neutral-800 dark:text-[#F3F3F3]">
@@ -1420,8 +1444,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                     onClick={() => setRpgDraft({ ...rpgDraft, lilith_tier: tier })}
                     className={`w-8 h-8 rounded-lg font-mono text-xs font-semibold transition-colors cursor-pointer ${
                       rpgDraft.lilith_tier === tier
-                        ? 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white'
-                        : 'sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#262626] text-neutral-500 dark:text-[#A1A1AA]'
+                        ? 'sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white'
+                        : 'sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#262626] text-neutral-500 dark:text-[#A1A1AA]'
                     }`}
                   >
                     {tier}
@@ -1447,7 +1471,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                       {sk.max ? `cấp ${sk.level} [max]` : `cấp ${sk.level} (${sk.progress}/100)`}
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#262626] overflow-hidden">
+                  <div className="h-1.5 rounded-full sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#262626] overflow-hidden">
                     <div
                       className="h-full sepia:bg-[#C89B54] dark:bg-[#3B82F6]"
                       style={{ width: `${Math.min(100, Math.max(0, sk.progress))}%` }}
@@ -1457,7 +1481,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               ))}
             </div>
             {(rpgDraft.techniques.length > 0 || rpgDraft.traits.length > 0) && (
-              <div className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] text-xs text-neutral-600 dark:text-[#A6ADB9] space-y-1">
+              <div className="pt-2 border-t border-neutral-100 dark:border-[#242424] text-xs text-neutral-600 dark:text-[#A6ADB9] space-y-1">
                 <div>Công pháp: {rpgDraft.techniques.join(', ') || '—'}</div>
                 <div>Đặc tính &amp; Sở trường: {rpgDraft.traits.join(' · ') || '—'}</div>
               </div>
@@ -1504,7 +1528,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               {rpgDraft.inventory.map((item, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center justify-between text-xs py-1.5 border-b last:border-b-0 border-neutral-100 dark:border-[#1E222E]"
+                  className="flex items-center justify-between text-xs py-1.5 border-b last:border-b-0 border-neutral-100 dark:border-[#242424]"
                 >
                   <span className="text-neutral-800 dark:text-[#F3F3F3]">{item.name}</span>
                   <span className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] shrink-0 ml-2">

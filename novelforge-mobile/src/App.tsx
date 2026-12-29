@@ -88,9 +88,9 @@ function SheetSuspenseFallback() {
       aria-label="Đang tải bảng điều khiển"
       className="py-6 space-y-3 animate-pulse"
     >
-      <div className="h-10 w-3/4 rounded-2xl sepia:bg-[#E7DCC3] dark:bg-[#262626] oled:bg-[#12151C]" />
-      <div className="h-24 w-full rounded-2xl sepia:bg-[#EDE3CB] dark:bg-[#151923] oled:bg-[#171717]" />
-      <div className="h-16 w-full rounded-2xl sepia:bg-[#EDE3CB] dark:bg-[#151923] oled:bg-[#171717]" />
+      <div className="h-10 w-3/4 rounded-2xl sepia:bg-[#E7DCC3] dark:bg-[#212121] oled:bg-[#171717]" />
+      <div className="h-24 w-full rounded-2xl sepia:bg-[#EDE3CB] dark:bg-[#212121] oled:bg-[#171717]" />
+      <div className="h-16 w-full rounded-2xl sepia:bg-[#EDE3CB] dark:bg-[#212121] oled:bg-[#171717]" />
     </div>
   );
 }
@@ -229,10 +229,10 @@ export default function App() {
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('dark', 'theme-oled', 'theme-sepia');
-    let metaColor = '#0E1014';
+    let metaColor = '#141414';
     if (settings.theme === 'dark') {
       root.classList.add('dark');
-      metaColor = '#0E1014';
+      metaColor = '#141414';
     } else if (settings.theme === 'oled') {
       root.classList.add('dark', 'theme-oled');
       metaColor = '#000000';
@@ -2471,14 +2471,14 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     },
   };
 
-  const renderScreenHeader = (tab: 'vault' | 'review') => (
-    <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/95 dark:border-[#242424] oled:bg-black/95 oled:border-[#212121] backdrop-blur-xl">
+  const renderScreenHeader = (tab: 'vault' | 'review', extraBottom?: React.ReactNode) => (
+    <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/95 dark:border-[#242424] oled:bg-black/95 oled:border-[#262626] backdrop-blur-xl">
       <div className="max-w-3xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
-            className="min-h-[40px] min-w-[40px] -ml-1 flex items-center justify-center rounded-xl text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer shrink-0"
+            className="min-h-[40px] min-w-[40px] -ml-1 flex items-center justify-center rounded-full text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer shrink-0"
             aria-label="Mở thanh điều hướng"
           >
             <span className="flex flex-col gap-[4.5px] w-[17px]" aria-hidden="true">
@@ -2499,7 +2499,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
           <button
             type="button"
             onClick={() => setActiveSheet('write')}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#5D4E3B] dark:text-[#A1A1AA] hover:text-[#8C5E1A] dark:hover:text-[#60A5FA] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#5D4E3B] dark:text-[#A1A1AA] sepia:hover:text-[#8C5E1A] dark:hover:text-[#60A5FA] hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer"
             aria-label="Về Bản thảo"
             title="Về Bản thảo"
           >
@@ -2508,7 +2508,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
           <button
             type="button"
             onClick={() => setActiveSheet('agent')}
-            className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#8C5E1A] dark:text-[#60A5FA] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 nf-tap cursor-pointer"
+            className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full sepia:text-[#8C5E1A] dark:text-[#60A5FA] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 nf-tap cursor-pointer"
             aria-label="Mở Trợ lý AI"
             title="Mở Trợ lý AI"
           >
@@ -2520,13 +2520,14 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="hidden sm:flex min-h-[40px] min-w-[40px] -mr-1 items-center justify-center rounded-xl text-[#5D4E3B] hover:text-[#2A2117] dark:text-[#A1A1AA] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#191D26] nf-tap cursor-pointer"
+            className="hidden sm:flex min-h-[40px] min-w-[40px] -mr-1 items-center justify-center rounded-full text-[#5D4E3B] hover:text-[#2A2117] dark:text-[#A1A1AA] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer"
             aria-label="Mở cài đặt phòng viết"
           >
             <Settings className="w-[18px] h-[18px]" />
           </button>
         </div>
       </div>
+      {extraBottom}
     </header>
   );
 
@@ -2535,7 +2536,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
   ).length;
 
   return (
-    <div className="min-h-screen nf-canvas-bg selection:bg-[#C89B54]/30">
+    <div className="min-h-screen nf-canvas-bg sepia:selection:bg-[#C89B54]/30 dark:selection:bg-[#3B82F6]/30">
       {/* VIEW 1: BẢN THẢO (Full-Screen Editorial Canvas) */}
       {activeSheet === 'write' && (
         <>
@@ -2699,34 +2700,36 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       {/* VIEW 3: TÀI LIỆU DỰ ÁN (Full-Screen unified with scrollable sub-tabs) */}
       {activeSheet === 'vault' && (
         <div className="min-h-screen flex flex-col">
-          {renderScreenHeader('vault')}
-          <div className="sticky top-[57px] z-20 border-b sepia:border-[#DFD2B6]/80 dark:border-[#222733]/80 oled:border-[#2A2A2A] sepia:bg-[#F4ECD8]/95 dark:bg-[#141414]/95 oled:bg-black/95 backdrop-blur-md">
-            <div className="max-w-3xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap">
-              {(
-                [
-                  { id: 'arc', label: 'Chặng & Chương' },
-                  { id: 'active', label: '01. Đang dùng' },
-                  { id: 'laws', label: 'Luật' },
-                  { id: 'rpg', label: 'Chỉ số' },
-                  { id: 'archive', label: '02. Kho lưu' },
-                  { id: 'vault', label: 'Sao lưu' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setVaultSubTab(tab.id)}
-                  className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
-                    vaultSubTab === tab.id
-                      ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8C5E1A] dark:text-[#60A5FA] shadow-xs'
-                      : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#212121] oled:border-[#1F232D] oled:bg-[#141414] text-[#6F5F4B] dark:text-[#A1A1AA]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          {renderScreenHeader(
+            'vault',
+            <div className="border-t sepia:border-[#E2D6BC]/60 dark:border-[#242424] oled:border-[#262626]/80">
+              <div className="max-w-3xl mx-auto px-3.5 sm:px-6 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap">
+                {(
+                  [
+                    { id: 'arc', label: 'Chặng & Chương' },
+                    { id: 'active', label: '01. Đang dùng' },
+                    { id: 'laws', label: 'Luật' },
+                    { id: 'rpg', label: 'Chỉ số' },
+                    { id: 'archive', label: '02. Kho lưu' },
+                    { id: 'vault', label: 'Sao lưu' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setVaultSubTab(tab.id)}
+                    className={`min-h-[38px] px-4 rounded-full text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      vaultSubTab === tab.id
+                        ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white'
+                        : 'bg-transparent sepia:text-[#6F5F4B] dark:text-[#A1A1AA] hover:dark:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>,
+          )}
           <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-10">
             <Suspense fallback={<SheetSuspenseFallback />}>
               {vaultSubTab === 'arc' ? (
@@ -2808,6 +2811,10 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 onLockChapter={handleLockChapter}
                 onSaveRuleDoc={handleSaveRuleDoc}
                 onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
+                onOpenSkillsHub={() => {
+                  setActiveSheet('skills');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
               />
             </Suspense>
           </main>
