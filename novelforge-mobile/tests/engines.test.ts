@@ -35,6 +35,11 @@ import {
   getCodexProgressions,
   resolveEntryStateAtChapter,
 } from '../src/engines/codexGraph';
+import {
+  diffCodexImportItems,
+  extractCodexWithAI,
+  resolveCheapIngestionSlot,
+} from '../src/engines/hybridIngestion';
 import { formatVnd, invokeAIProxy } from '../src/engines/aiClient';
 import {
   classifyDriveFileName,
@@ -4020,6 +4025,243 @@ describe('codexGraph', () => {
     assert.equal(progs[0]?.note, 'Đang ở tháp thử luyện, bị thương nhẹ');
   });
 });
+
+describe('Hybrid Codex Ingestion', () => {
+  const baseCodex: Array<import('../src/types/database').CodexEntry> = [
+    {
+      id: 'cx-ryan',
+      project_id: 'proj-1',
+      code: 'CHAR_RYAN',
+      category: 'character',
+      name: 'Ryan Vance',
+      aliases: ['Ryan', 'Học trò trẻ'],
+      status: 'active',
+      one_line_index: 'Nhân vật chính, pháp sư trẻ',
+      public_layer: 'Ngoại hình bình thường',
+      secret_layer: 'Sở hữu AI Lilith',
+      voice_speech: 'Ngắn gọn, thực dụng',
+      current_state: 'Đang ở học viện tầng 1',
+      metadata: { linked_codes: ['LOC_ACADEMY'] },
+      updated_at: '2026-12-29T00:00:00.000Z',
+    },
+    {
+      id: 'cx-loc',
+      project_id: 'proj-1',
+      code: 'LOC_ACADEMY',
+      category: 'location',
+      name: 'Học Viện Tinh Không',
+      aliases: ['Học viện'],
+      status: 'active',
+      one_line_index: 'Học viện pháp sư lớn nhất vùng',
+      public_layer: 'Kiến trúc đá trắng',
+      secret_layer: '',
+      voice_speech: '',
+      current_state: 'Đang mở kỳ khảo hạch mùa thu',
+      metadata: {},
+      updated_at: '2026-12-29T00:00:00.000Z',
+    },
+  ];
+
+  it('diffCodexImportItems classifies create, update (with alias/code dedupe), and unchanged', () => {
+    const report = diffCodexImportItems(
+      [
+        // Matches CHAR_RYAN via alias "Học trò trẻ" despite drifted code
+        {
+          code: 'CHAR_RYAN_ALT',
+          name: 'Học trò trẻ',
+          category: 'character',
+          status: 'active',
+          current_state: 'Đang ở tầng 40, bị thương nhẹ',
+          aliases: ['Cung thủ bóng đêm'],
+          metadata: { linked_codes: ['ITEM_BOW'] },
+        },
+        // Unchanged entry matching LOC_ACADEMY by code
+        {
+          code: 'LOC_ACADEMY',
+          name: 'Học Viện Tinh Không',
+          category: 'location',
+          status: 'active',
+          one_line_index: 'Học viện pháp sư lớn nhất vùng',
+          public_layer: 'Kiến trúc đá trắng',
+          current_state: 'Đang mở kỳ khảo hạch mùa thu',
+        },
+        // Brand new entry
+        {
+          code: 'ITEM_BOW',
+          name: 'Cung Tinh Thiết',
+          category: 'item',
+          status: 'active',
+          one_line_index: 'Vũ khí tầm xa của Ryan',
+          current_state: 'Đang cất trong nhẫn không gian',
+        },
+      ],
+      baseCodex,
+    );
+
+    assert.equal(report.createCount, 1);
+    assert.equal(report.updateCount, 1);
+    assert.equal(report.unchangedCount, 1);
+
+    const updated = report.items.find((i) => i.status === 'update');
+    assert.ok(updated);
+    assert.equal(updated.item.code, 'CHAR_RYAN');
+    assert.equal(updated.matchedBy, 'name_alias');
+    assert.equal(updated.resolvedFromCode, 'CHAR_RYAN_ALT');
+    assert.ok(updated.changedFields.includes('Trạng thái'));
+    assert.ok(updated.changedFields.includes('Biệt danh'));
+    assert.ok(updated.changedFields.includes('Liên kết'));
+
+    const created = report.items.find((i) => i.status === 'create');
+    assert.ok(created);
+    assert.equal(created.item.code, 'ITEM_BOW');
+    assert.deepEqual(created.changedFields, ['Tạo mới']);
+
+    const unchanged = report.items.find((i) => i.status === 'unchanged');
+    assert.ok(unchanged);
+    assert.equal(unchanged.item.code, 'LOC_ACADEMY');
+    assert.equal(unchanged.changedFields.length, 0);
+  });
+
+  it('resolveCheapIngestionSlot returns deepseek-chat (off) or gemini-3.5-flash-lite (minimal)', () => {
+    const deepseekGlobal = {
+      routingMode: 'global',
+      aiProvider: 'deepseek',
+      stepModelMatrix: {},
+    } as unknown as import('../src/types/database').StudioSettings;
+    assert.deepEqual(resolveCheapIngestionSlot(deepseekGlobal), {
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      thinkingLevel: 'off',
+    });
+
+    const geminiGlobal = {
+      routingMode: 'global',
+      aiProvider: 'gemini',
+      stepModelMatrix: {},
+    } as unknown as import('../src/types/database').StudioSettings;
+    assert.deepEqual(resolveCheapIngestionSlot(geminiGlobal), {
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      thinkingLevel: 'minimal',
+    });
+
+    const perStageDeepSeek = {
+      routingMode: 'per_stage',
+      aiProvider: 'gemini',
+      stepModelMatrix: {
+        step7_lockin: { provider: 'deepseek', model: 'deepseek-reasoner', thinking: 'on' },
+      },
+    } as unknown as import('../src/types/database').StudioSettings;
+    assert.deepEqual(resolveCheapIngestionSlot(perStageDeepSeek), {
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      thinkingLevel: 'off',
+    });
+  });
+
+  it('extractCodexWithAI sends closed-set codes, parses linked_codes & guardrails, and returns diff', async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedBody: Record<string, unknown> | null = null;
+
+    globalThis.fetch = (async (_url, init) => {
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      const fakeResponseJson = {
+        items: [
+          {
+            code: 'CHAR_RYAN_NEW',
+            name: 'Ryan Vance',
+            category: 'character',
+            status: 'active',
+            aliases: ['Ryan'],
+            one_line_index: 'Pháp sư vừa đột phá',
+            public_layer: 'Áo choàng xám',
+            secret_layer: 'Giữ mảnh cổ ngọc',
+            voice_speech: 'Điềm tĩnh',
+            current_state: 'Đang bước vào tầng 40 tháp thử luyện',
+            linked_codes: ['ITEM_JADE_SHARD'],
+          },
+          {
+            code: 'item_jade_shard',
+            name: 'Mảnh Cổ Ngọc',
+            category: 'item',
+            status: 'active',
+            aliases: ['Cổ ngọc'],
+            one_line_index: 'Cổ vật phát sáng nhẹ',
+            current_state: 'Đang nằm trong túi áo Ryan',
+            linked_codes: ['CHAR_RYAN'],
+          },
+        ],
+        guardrails: [
+          {
+            secret_code: 'SEC_JADE_ORIGIN',
+            fact_summary: 'Mảnh cổ ngọc liên kết trực tiếp với lõi tháp tầng 40',
+            hard_guardrail: true,
+            known_by: ['CHAR_RYAN'],
+            unknown_to: ['CHAR_MIA'],
+          },
+        ],
+      };
+
+      return new Response(
+        JSON.stringify({
+          text: '```json\n' + JSON.stringify(fakeResponseJson) + '\n```',
+          telemetry: {
+            provider: 'deepseek',
+            model: 'deepseek-chat',
+            thinkingLevel: 'off',
+            inputTokens: 420,
+            outputTokens: 210,
+            cachedTokens: 0,
+            estimatedCostUsd: 0.000315,
+            latencyMs: 650,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const settings = {
+        routingMode: 'global',
+        aiProvider: 'deepseek',
+        stepModelMatrix: {},
+      } as unknown as import('../src/types/database').StudioSettings;
+
+      const result = await extractCodexWithAI({
+        rawText: 'Ryan Vance giữ chặt Mảnh Cổ Ngọc trong túi áo khi bước qua cổng đá tiến vào tầng 40 của Học Viện Tinh Không.',
+        sourceKind: 'past_chapters',
+        existingCodex: baseCodex,
+        settings,
+      });
+
+      assert.ok(capturedBody);
+      const body = capturedBody as Record<string, unknown>;
+      assert.equal(body.stepKey, 'hybrid_codex_ingest');
+      assert.equal(body.model, 'deepseek-chat');
+      assert.equal(body.explicitCacheEnabled, false);
+      const layer3 = String(body.layer3DynamicPayload ?? '');
+      assert.ok(layer3.includes('CHAR_RYAN: Ryan Vance'));
+      assert.ok(layer3.includes('LOC_ACADEMY: Học Viện Tinh Không'));
+
+      assert.equal(result.truncated, false);
+      assert.equal(result.diff.updateCount, 1);
+      assert.equal(result.diff.createCount, 1);
+      assert.equal(result.diff.unchangedCount, 0);
+
+      const jadeItem = result.parsedProfile.items.find((i) => i.code === 'ITEM_JADE_SHARD');
+      assert.ok(jadeItem);
+      assert.deepEqual(jadeItem.metadata?.linked_codes, ['CHAR_RYAN']);
+      assert.equal(jadeItem.metadata?.source, 'ai_ingest');
+
+      assert.equal(result.parsedProfile.guardrails.length, 1);
+      assert.equal(result.parsedProfile.guardrails[0].secret_code, 'SEC_JADE_ORIGIN');
+      assert.equal(result.parsedProfile.guardrails[0].hard_guardrail, true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 
 
 

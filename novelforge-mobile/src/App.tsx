@@ -2820,6 +2820,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                   onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
                   onImportCodex01Items={handleImportCodex01Items}
                   doc00bContent={ruleDocs.find((d) => d.doc_key === '00b')?.content_md ?? ''}
+                  settings={settings}
                   onImportLawCodexItems={handleImportLawCodexItems}
                 />
               )}

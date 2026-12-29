@@ -32,6 +32,7 @@ import type {
   CodexTrackingMode,
   KnowledgeMatrixEntry,
   RpgStateRecord,
+  StudioSettings,
 } from '../../types/database';
 import { getCodexScanConfig } from '../../engines/codexScanner';
 import {
@@ -54,6 +55,7 @@ import {
 } from '../../engines/ruleDocParser';
 import { createUuid } from '../../utils/uuid';
 import { HorizontalChipBar } from '../ui/MobilePrimitives';
+import { CodexImportDiffModal } from '../ui/CodexImportDiffModal';
 
 interface ExpandedCodexExtrasProps {
   entry: CodexEntry;
@@ -324,6 +326,7 @@ interface CodexSheetProps {
   externalSubTab?: 'active' | 'laws' | 'rpg' | 'archive' | 'vault';
   hideInternalTabBar?: boolean;
   doc00bContent?: string;
+  settings?: StudioSettings;
   onSaveCodexEntry: (entry: CodexEntry) => Promise<void>;
   onDeleteCodexEntry?: (entryId: string) => Promise<void>;
   onSaveKnowledgeEntry: (entry: KnowledgeMatrixEntry) => Promise<void>;
@@ -371,6 +374,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   externalSubTab,
   hideInternalTabBar = false,
   doc00bContent,
+  settings,
   onSaveCodexEntry,
   onDeleteCodexEntry,
   onSaveKnowledgeEntry,
@@ -427,11 +431,13 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   const [newUnknownTo, setNewUnknownTo] = useState('');
   const [driveBackupBusy, setDriveBackupBusy] = useState(false);
   const [driveBackupMsg, setDriveBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [pendingImport, setPendingImport] = useState<{
-    fileName: string;
-    parsed: ParsedHotProfile01;
-  } | null>(null);
-  const [importingFile, setImportingFile] = useState(false);
+  const [importModalState, setImportModalState] = useState<{
+    open: boolean;
+    mode: 'file_01' | 'ai_freeform';
+    fileName?: string;
+    rawText?: string;
+    parsedProfile?: ParsedHotProfile01 | null;
+  }>({ open: false, mode: 'file_01' });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Local editable RPG state draft synced from prop
@@ -483,20 +489,24 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     if (!file) return;
     const text = await file.text();
     const parsed = parseHotProfile01Markdown(text);
-    setPendingImport({ fileName: file.name, parsed });
+    setImportModalState({
+      open: true,
+      mode: 'file_01',
+      fileName: file.name,
+      rawText: text,
+      parsedProfile: parsed,
+    });
   };
 
-  const handleConfirmLocalImport = async () => {
-    if (!pendingImport || !onImportCodex01Items || importingFile) return;
-    setImportingFile(true);
-    try {
-      await onImportCodex01Items(pendingImport.parsed.items, pendingImport.fileName, pendingImport.parsed, {
-        createBackup: true,
-      });
-      setPendingImport(null);
-    } finally {
-      setImportingFile(false);
-    }
+  const handleConfirmDiffModalImport = async (
+    items: ParsedCodex01Item[],
+    sourceName: string,
+    parsedProfile: ParsedHotProfile01,
+  ) => {
+    if (!onImportCodex01Items) return;
+    await onImportCodex01Items(items, sourceName, parsedProfile, {
+      createBackup: true,
+    });
   };
 
   const activeEntries = useMemo(() => {
@@ -928,10 +938,10 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             ))}
           </HorizontalChipBar>
 
-          {/* Local 01. Import + New Entry Actions */}
-          <div className="flex items-center gap-2">
+          {/* Local 01. Import + AI Freeform + New Entry Actions */}
+          <div className="space-y-2 sm:space-y-0 sm:flex sm:items-center sm:gap-2">
             {onImportCodex01Items && (
-              <>
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-1 sm:items-center sm:gap-2">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -942,19 +952,34 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20 nf-tap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20 whitespace-nowrap nf-tap cursor-pointer sm:flex-1"
                 >
-                  <FileUp className="w-4 h-4" />
+                  <FileUp className="w-4 h-4 shrink-0" />
                   <span>Nhập tệp 01.</span>
                 </button>
-              </>
+                {settings && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setImportModalState({
+                        open: true,
+                        mode: 'ai_freeform',
+                      })
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-full border sepia:border-[#C89B54]/55 sepia:bg-[#C89B54]/12 sepia:text-[#7A5114] dark:border-[#3B82F6]/50 dark:bg-[#3B82F6]/12 dark:text-[#93C5FD] text-xs font-semibold hover:opacity-90 whitespace-nowrap nf-tap cursor-pointer sm:flex-1"
+                  >
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>AI Nhập tự do</span>
+                  </button>
+                )}
+              </div>
             )}
             <button
               type="button"
               onClick={handleCreateCodex}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold nf-tap cursor-pointer"
+              className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4 shrink-0" />
               <span>Thêm hồ sơ</span>
             </button>
           </div>
@@ -981,69 +1006,6 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               </button>
             )}
           </div>
-
-          {/* Local 01. File Import Preview */}
-          {pendingImport && (
-            <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/8 p-3.5 space-y-2.5 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-semibold text-emerald-800 dark:text-emerald-300 truncate">
-                    Xem trước tách tệp: {pendingImport.fileName}
-                  </div>
-                  <div className="font-mono text-[11px] text-emerald-700/90 dark:text-emerald-300/90 mt-0.5">
-                    {pendingImport.parsed.items.filter((i) => i.category === 'character' && i.status === 'active').length} nhân vật hoạt động ·{' '}
-                    {pendingImport.parsed.items.filter((i) => i.category === 'character' && i.status === 'dormant').length} tạm khuất ·{' '}
-                    {pendingImport.parsed.items.filter((i) => i.category === 'location').length} địa điểm ·{' '}
-                    {pendingImport.parsed.items.filter((i) => i.category === 'foreshadowing').length} phục bút
-                    {pendingImport.parsed.relationships.length > 0 ? ` · ${pendingImport.parsed.relationships.length} quan hệ` : ''}
-                    {pendingImport.parsed.guardrails.length > 0 ? ` · ${pendingImport.parsed.guardrails.length} rào chắn` : ''}
-                    {pendingImport.parsed.rpgProfile ? ' · Chỉ số RPG' : ''}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPendingImport(null)}
-                  className="p-1 text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
-                  aria-label="Hủy xem trước nhập tệp"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              {pendingImport.parsed.items.length > 0 ? (
-                <div className="max-h-32 overflow-y-auto rounded-xl sepia:bg-[#FAF5E8]/85 dark:bg-[#1A1A1A] border border-emerald-500/20 p-2 space-y-1 font-mono text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
-                  {pendingImport.parsed.items.slice(0, 12).map((it) => (
-                    <div key={it.code} className="truncate">
-                      [{it.code}] {it.name} ({it.status === 'dormant' ? 'Tạm khuất' : it.category}) — {it.current_state}
-                    </div>
-                  ))}
-                  {pendingImport.parsed.items.length > 12 && (
-                    <div className="text-neutral-400">
-                      ...và {pendingImport.parsed.items.length - 12} mục khác
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                  Không tìm thấy mục nào khớp cấu trúc 01. Hồ Sơ Nóng trong tệp này.
-                </p>
-              )}
-              <button
-                type="button"
-                disabled={
-                  importingFile ||
-                  (pendingImport.parsed.items.length === 0 &&
-                    pendingImport.parsed.guardrails.length === 0 &&
-                    !pendingImport.parsed.rpgProfile)
-                }
-                onClick={handleConfirmLocalImport}
-                className="w-full min-h-[38px] rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-500 disabled:opacity-45 cursor-pointer"
-              >
-                {importingFile
-                  ? 'Đang sao lưu & nạp hồ sơ...'
-                  : `Sao lưu & Nạp ${pendingImport.parsed.items.length} hồ sơ vào truyện`}
-              </button>
-            </div>
-          )}
 
           {/* Inline Editor Form */}
           {editingEntry && (
@@ -2389,6 +2351,20 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             ))}
           </div>
         </div>
+      )}
+
+      {onImportCodex01Items && settings && (
+        <CodexImportDiffModal
+          open={importModalState.open}
+          mode={importModalState.mode}
+          initialFileName={importModalState.fileName}
+          initialRawText={importModalState.rawText}
+          initialParsedProfile={importModalState.parsedProfile}
+          codexEntries={codexEntries}
+          settings={settings}
+          onClose={() => setImportModalState((prev) => ({ ...prev, open: false }))}
+          onConfirmImport={handleConfirmDiffModalImport}
+        />
       )}
     </div>
   );
