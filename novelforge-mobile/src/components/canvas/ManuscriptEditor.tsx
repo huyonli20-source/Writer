@@ -49,6 +49,8 @@ interface ManuscriptEditorProps {
   onOpenReviewSheet: () => void;
   onOpenCodexRpg: () => void;
   onRenameChapter?: (chapterId: string, newTitle: string) => void | Promise<void>;
+  onExtractDeltaFromDraft?: () => void | Promise<void>;
+  isExtractingDelta?: boolean;
 }
 
 const TONE_LABELS: Record<string, string> = {
@@ -97,6 +99,8 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   onOpenReviewSheet,
   onOpenCodexRpg,
   onRenameChapter,
+  onExtractDeltaFromDraft,
+  isExtractingDelta = false,
 }) => {
   const [canvasMode, setCanvasMode] = useState<'lint' | 'write'>('lint');
   const [isTextareaFocused, setIsTextareaFocused] = useState(false);
@@ -642,6 +646,27 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                       )}
                       <span>{copiedPublish ? 'Đã chép sạch' : 'Chép đăng'}</span>
                     </button>
+
+                    {onExtractDeltaFromDraft && (
+                      <>
+                        <div className="h-px sepia:bg-[#E7DCC3] dark:bg-[#2E2E2E] oled:bg-[#242424] my-1" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!chapter.human_final_draft.trim() || isExtractingDelta}
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            void onExtractDeltaFromDraft();
+                          }}
+                          className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium sepia:text-[#8C5E1A] dark:text-[#60A5FA] hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-45 nf-tap cursor-pointer"
+                        >
+                          <Sparkles className="w-4 h-4 shrink-0" />
+                          <span className="whitespace-nowrap">
+                            {isExtractingDelta ? 'Đang bóc tách...' : 'Bóc tách vào Codex'}
+                          </span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

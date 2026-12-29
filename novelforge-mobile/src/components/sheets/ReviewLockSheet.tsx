@@ -25,6 +25,7 @@ import { computeBridgeExcerpt, computeRetentionRate, countWords } from '../../en
 import { ALL_RULE_DOC_OPTIONS } from '../../storage/pipelineMeta';
 import { createUuid } from '../../utils/uuid';
 import { CollapsibleSection } from '../ui/MobilePrimitives';
+import { LockinDeltaReviewPanel } from '../ui/LockinDeltaReviewPanel';
 import type {
   ArcOutlineRecord,
   ChapterDeltaItem,
@@ -74,6 +75,7 @@ interface ReviewLockSheetProps {
 
 export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   chapter,
+  codexEntries = [],
   settings,
   ruleDocs,
   lintReport,
@@ -746,24 +748,33 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             </p>
           </CollapsibleSection>
 
-          {/* Trạm dừng 2 Xem trước biến động */}
+          {/* Trạm dừng 2 Bảng Duyệt Biến Động Từng Dòng */}
           {lockinDelta && (
-            <div className="rounded-2xl border sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 p-4 space-y-2 text-xs">
-              <div className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5]">
-                Trạm dừng 2 · Xem trước biến động sẵn sàng xác nhận lưu
-              </div>
-              <div className="text-xs font-medium text-[#8E5E1E] dark:text-[#60A5FA]">
-                Hồ sơ: {lockinDelta.codex_updates.length} · Nhận thức:{' '}
-                {lockinDelta.knowledge_updates.length} · Phục bút:{' '}
-                {lockinDelta.foreshadowing_updates.length} · Đánh dấu Chặng 03:{' '}
-                {lockinDelta.arc_03_marks.length}
-              </div>
-              {lockinDelta.milestone_alerts.length > 0 && (
-                <div className="text-amber-800 dark:text-amber-200">
-                  Cảnh báo cột mốc: {lockinDelta.milestone_alerts.join(' · ')}
-                </div>
-              )}
-            </div>
+            <LockinDeltaReviewPanel
+              chapterNum={chapter.chapter_num}
+              delta={lockinDelta}
+              codexEntries={codexEntries}
+              committing={locking}
+              onCommit={async (filteredDelta) => {
+                setLocking(true);
+                try {
+                  const hasMeta = Boolean(
+                    filteredDelta.summary_short?.trim() || filteredDelta.no_repeat_checklist?.trim(),
+                  );
+                  await onCommitLockinDelta({
+                    ...filteredDelta,
+                    summary_short: hasMeta
+                      ? chapter.summary_short || filteredDelta.summary_short
+                      : filteredDelta.summary_short,
+                    no_repeat_checklist: hasMeta
+                      ? chapter.no_repeat_checklist || filteredDelta.no_repeat_checklist
+                      : filteredDelta.no_repeat_checklist,
+                  });
+                } finally {
+                  setLocking(false);
+                }
+              }}
+            />
           )}
 
           {/* Biến động chờ duyệt -> Hồ sơ truyện & Lịch sử */}
@@ -857,31 +868,31 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             </div>
           )}
 
-          {/* Static Khóa sổ chương CTA (never floats over textarea when scrolling) */}
-          <div className="mt-4 p-2.5 rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414]">
-            <button
-              type="button"
-              disabled={locking}
-              onClick={handleLock}
-              className="w-full min-h-[52px] px-4 py-2 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white flex flex-col items-center justify-center gap-0.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-50 nf-tap cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2 text-sm font-semibold">
-                <Lock className="w-4 h-4 shrink-0" />
-                <span>
-                  {locking
-                    ? 'Đang khóa sổ...'
-                    : `Khóa sổ Ch.${chapter.chapter_num}`}
+          {/* Static Khóa sổ chương CTA (only shown when no LockinDeltaReviewPanel is active) */}
+          {!lockinDelta && (
+            <div className="mt-4 p-2.5 rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414]">
+              <button
+                type="button"
+                disabled={locking}
+                onClick={handleLock}
+                className="w-full min-h-[52px] px-4 py-2 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white flex flex-col items-center justify-center gap-0.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-50 nf-tap cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2 text-sm font-semibold">
+                  <Lock className="w-4 h-4 shrink-0" />
+                  <span>
+                    {locking
+                      ? 'Đang khóa sổ...'
+                      : `Khóa sổ Ch.${chapter.chapter_num}`}
+                  </span>
                 </span>
-              </span>
-              {!locking && (
-                <span className="text-[11px] font-medium opacity-80 font-mono tabular-nums">
-                  {lockinDelta
-                    ? `Lưu 4 bước · ${liveRetention}% giữ văn AI`
-                    : `${liveRetention}% giữ văn AI`}
-                </span>
-              )}
-            </button>
-          </div>
+                {!locking && (
+                  <span className="text-[11px] font-medium opacity-80 font-mono tabular-nums">
+                    {`${liveRetention}% giữ văn AI`}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

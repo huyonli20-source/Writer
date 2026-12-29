@@ -37,6 +37,29 @@ export type CodexCategory =
 
 export type CodexStatus = 'active' | 'dormant' | 'archived';
 
+export type CodexTrackingMode = 'tracked' | 'always' | 'manual';
+
+export interface CodexScanConfig {
+  tracking_mode?: CodexTrackingMode;
+  case_sensitive?: boolean;
+  exclude_terms?: string[];
+  linked_codes?: string[];
+  priority?: number;
+}
+
+export interface CodexProgressionItem {
+  id: string;
+  chapter_num: number;
+  note: string;
+  field?: 'current_state' | 'public_layer' | 'secret_layer';
+  created_at: string;
+}
+
+export interface CodexRelationLink {
+  target_code: string;
+  label?: string;
+}
+
 export type ArcEra = 'Kỷ Nguyên I' | 'Kỷ Nguyên II' | 'Kỷ Nguyên III';
 export type ArcMapMode = 'SAME_MAP' | 'CHANGE_MAP';
 export type ArcStatus = 'active' | 'upcoming' | 'completed';

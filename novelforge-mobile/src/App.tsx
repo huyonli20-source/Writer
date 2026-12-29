@@ -2590,6 +2590,13 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 setReviewInitialTab('errors');
                 setActiveSheet('review');
               }}
+              onExtractDeltaFromDraft={async () => {
+                if (!activeChapter.human_final_draft.trim() || isPipelineRunning) return;
+                await handleRunSingleStep('step7_lockin');
+                setReviewInitialTab('lockin');
+                setActiveSheet('review');
+              }}
+              isExtractingDelta={isPipelineRunning}
               onOpenCodexRpg={() => {
                 setVaultSubTab('rpg');
                 setActiveSheet('vault');
@@ -2681,6 +2688,42 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
               upsertRun(updatedRun);
               showToast(`Đã chọn cụm nhịp: ${clusterId}`);
             }}
+            onUpdatePinnedCodex={async (pinnedCodes: string[], excludedCodes: string[]) => {
+              if (!adapterRef.current || !project) return;
+              const baseRun: PipelineRunRecord = activeRun ?? {
+                id: createUuid(),
+                project_id: project.id,
+                chapter_num: activeChapter.chapter_num,
+                mode: settings.pipelineMode,
+                status: 'paused_checkpoint',
+                current_step: 'step1_outline',
+                checkpoint_data: {
+                  step_outputs: {},
+                  step_statuses: {
+                    step1_outline: 'pending',
+                    step2_outline_audit: 'pending',
+                    step3_draft: 'pending',
+                    step4_logic_audit: 'pending',
+                    step5_style_audit: 'pending',
+                    step6_patch: 'pending',
+                    step7_lockin: 'pending',
+                  },
+                },
+                step_logs: [],
+                updated_at: new Date().toISOString(),
+              };
+              const updatedRun: PipelineRunRecord = {
+                ...baseRun,
+                checkpoint_data: {
+                  ...baseRun.checkpoint_data,
+                  pinned_codex_codes: pinnedCodes,
+                  excluded_codex_codes: excludedCodes,
+                },
+                updated_at: new Date().toISOString(),
+              };
+              await adapterRef.current.savePipelineRun(updatedRun);
+              upsertRun(updatedRun);
+            }}
             onUpdateSettings={handleSaveSettings}
             onRunOrResume={handleRunOrResume}
             onRunSingleStep={handleRunSingleStep}
@@ -2757,6 +2800,11 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                   knowledgeMatrix={knowledgeMatrix}
                   rpgState={activeRpgState}
                   codexHistory={codexHistory}
+                  chapters={chapters}
+                  onJumpToChapter={(chapterId) => {
+                    setActiveChapterId(chapterId);
+                    setActiveSheet('write');
+                  }}
                   backupSnapshots={backupSnapshots}
                   externalSubTab={vaultSubTab}
                   hideInternalTabBar

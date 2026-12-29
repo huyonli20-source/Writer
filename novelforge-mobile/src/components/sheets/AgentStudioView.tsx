@@ -21,6 +21,7 @@ import {
   Lock,
   MessageSquare,
   PenLine,
+  Pin,
   Plus,
   RotateCcw,
   Search,
@@ -40,6 +41,7 @@ import { getStepSlot, summarizeRunTelemetry } from '../../engines/pipelineEngine
 import { PIPELINE_STEPS_META } from '../../storage/pipelineMeta';
 import { createUuid } from '../../utils/uuid';
 import { QuickBanModal, type QuickBanEntry } from '../ui/QuickBanModal';
+import { LockinDeltaReviewPanel } from '../ui/LockinDeltaReviewPanel';
 import type {
   AIProvider,
   ArcOutlineRecord,
@@ -100,6 +102,7 @@ interface AgentStudioViewProps {
   onToggleCheckpoint1: () => void;
   onToggleFastOutline?: () => void;
   onSelectCluster?: (clusterId: string) => void | Promise<void>;
+  onUpdatePinnedCodex?: (pinnedCodes: string[], excludedCodes: string[]) => void | Promise<void>;
   onUpdateSettings: (next: StudioSettings) => Promise<void>;
   onRunOrResume: (userNote?: string) => Promise<void>;
   onRunSingleStep: (stepKey: PipelineStepKey, sceneNo?: number, userNote?: string) => Promise<void>;
@@ -179,6 +182,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onToggleCheckpoint1,
   onToggleFastOutline,
   onSelectCluster,
+  onUpdatePinnedCodex,
   onUpdateSettings,
   onRunOrResume,
   onRunSingleStep,
@@ -222,6 +226,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const [pasteDraft, setPasteDraft] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [showLoadedEntities, setShowLoadedEntities] = useState(false);
+  const [showPinPicker, setShowPinPicker] = useState(false);
+  const [pinSearchQuery, setPinSearchQuery] = useState('');
   const [showStrippedSecrets, setShowStrippedSecrets] = useState(false);
   const [promptSearchQuery, setPromptSearchQuery] = useState('');
   const [promptOnlyMatchingLines, setPromptOnlyMatchingLines] = useState(true);
@@ -285,6 +291,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
         aliasDetectedCodes: activeRun?.checkpoint_data.alias_detected_codes ?? [],
         sceneDrafts: activeRun?.checkpoint_data.scene_drafts ?? {},
         selectedCodexCodes: activeRun?.checkpoint_data.selected_codex_codes,
+        pinnedCodexCodes: activeRun?.checkpoint_data.pinned_codex_codes,
+        excludedCodexCodes: activeRun?.checkpoint_data.excluded_codex_codes,
         mode: activeMode,
         sceneNo: selectedSceneNo,
         targetClusterId: activeRun?.checkpoint_data.selected_cluster_id,
@@ -1818,23 +1826,23 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       </div>
                     )}
 
-                    {/* Step 7 LockinDelta Preview */}
+                    {/* Step 7 LockinDelta Granular Review */}
                     {isStep7 && lockinDelta && (
-                      <div className="rounded-xl border sepia:border-[#C89B54]/50 dark:border-[#3B82F6]/50 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 p-3 space-y-1.5 text-xs">
-                        <div className="font-semibold text-[#8C5E1A] dark:text-[#60A5FA] flex items-center gap-1.5">
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Xem trước biến động trước khi Khóa sổ</span>
-                        </div>
-                        <div className="text-[#5D4E3B] dark:text-[#D4D4D8] leading-relaxed">
-                          <strong>Tóm tắt:</strong> {lockinDelta.summary_short}
-                        </div>
-                        <div className="text-[11px] font-medium text-[#8C5E1A] dark:text-[#60A5FA]">
-                          Hồ sơ: {lockinDelta.codex_updates.length} · Nhận thức:{' '}
-                          {lockinDelta.knowledge_updates.length} · Phục bút:{' '}
-                          {lockinDelta.foreshadowing_updates.length} · Chặng 03:{' '}
-                          {lockinDelta.arc_03_marks.length}
-                        </div>
-                      </div>
+                      <LockinDeltaReviewPanel
+                        chapterNum={chapter.chapter_num}
+                        delta={lockinDelta}
+                        codexEntries={codexEntries}
+                        rpgState={rpgState}
+                        committing={committingDelta}
+                        onCommit={async (filteredDelta) => {
+                          setCommittingDelta(true);
+                          try {
+                            await onCommitLockinDelta(filteredDelta);
+                          } finally {
+                            setCommittingDelta(false);
+                          }
+                        }}
+                      />
                     )}
                   </div>
 
@@ -1911,25 +1919,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         </button>
                       )}
 
-                      {/* Khóa sổ */}
-                      {isStep7 && lockinDelta && (
-                        <button
-                          type="button"
-                          disabled={committingDelta}
-                          onClick={async () => {
-                            setCommittingDelta(true);
-                            try {
-                              await onCommitLockinDelta(lockinDelta);
-                            } finally {
-                              setCommittingDelta(false);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] nf-tap cursor-pointer disabled:opacity-50"
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>{committingDelta ? 'Đang khóa sổ...' : 'Khóa sổ'}</span>
-                        </button>
-                      )}
+                      {/* Khóa sổ (chỉ hiện ở cuối Step 6 để kích hoạt Step 7) */}
                       {isStep6 && st === 'completed' && (
                         <button
                           type="button"
@@ -2089,6 +2079,20 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                     >
                       <Eye className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                       <span>Xem lệnh AI</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowLoadedEntities(true);
+                        setShowPromptModal(true);
+                        setShowPlusMenu(false);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
+                    >
+                      <Pin className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                      <span className="truncate">
+                        Chọn thẻ nạp cho AI ({compiledPreview.scannerTrace?.items.length ?? compiledPreview.fogOfWarReport.entityBlocks.length} thẻ)
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -2297,44 +2301,239 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Hồ sơ & Luật đã nạp (mặc định thu gọn) */}
-                  <div className="space-y-1.5">
-                    {fow.entityBlocks.length > 0 ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setShowLoadedEntities((v) => !v)}
-                          className="w-full text-left flex items-center justify-between gap-2 rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#242B3A] dark:bg-[#141822] oled:border-[#202430] oled:bg-[#0C0E13] px-2.5 py-1.5 text-[11px] font-medium text-[#2A2117] dark:text-[#E5E0D5] cursor-pointer"
-                          aria-expanded={showLoadedEntities}
-                        >
-                          <span className="truncate">
-                            Hồ sơ &amp; Luật đã nạp ({fow.entityBlocks.length})
-                          </span>
-                          {showLoadedEntities ? (
-                            <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA]" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA]" />
+                  {/* Hồ sơ & Luật đã nạp (hỗ trợ ghim / bỏ nạp trực tiếp) */}
+                  {(() => {
+                    const trace = compiledPreview.scannerTrace;
+                    const traceItems = trace?.items ?? [];
+                    const pinnedCodes = activeRun?.checkpoint_data.pinned_codex_codes ?? [];
+                    const excludedCodes = activeRun?.checkpoint_data.excluded_codex_codes ?? [];
+                    const pinnedUpper = new Set(pinnedCodes.map((c) => c.trim().toUpperCase()));
+                    const excludedUpper = new Set(excludedCodes.map((c) => c.trim().toUpperCase()));
+                    const loadedItems = trace
+                      ? traceItems.map((it) => ({
+                          code: it.code,
+                          name: it.name,
+                          reasonLabel:
+                            it.reason === 'pinned'
+                              ? 'Ghim tay'
+                              : it.reason === 'always'
+                                ? 'Luôn nạp'
+                                : it.reason === 'outline'
+                                  ? 'Dàn ý'
+                                  : it.reason === 'linked'
+                                    ? `Liên kết ← ${it.linkedFrom ?? ''}`
+                                    : it.matchedTerm
+                                      ? `Khớp: "${it.matchedTerm}"`
+                                      : 'Khớp từ',
+                          reason: it.reason,
+                        }))
+                      : fow.entityBlocks.map((blk) => ({
+                          code: blk.entityCode,
+                          name: blk.entityName || blk.entityCode,
+                          reasonLabel: pinnedUpper.has(blk.entityCode.trim().toUpperCase())
+                            ? 'Ghim tay'
+                            : 'Đang nạp',
+                          reason: pinnedUpper.has(blk.entityCode.trim().toUpperCase())
+                            ? ('pinned' as const)
+                            : ('outline' as const),
+                        }));
+                    const loadedUpperSet = new Set(loadedItems.map((i) => i.code.trim().toUpperCase()));
+                    const droppedCount = trace?.droppedByBudget.length ?? 0;
+
+                    const handleRemoveCode = (code: string) => {
+                      if (!onUpdatePinnedCodex) return;
+                      const upper = code.trim().toUpperCase();
+                      const nextPinned = pinnedCodes.filter((c) => c.trim().toUpperCase() !== upper);
+                      const nextExcluded = pinnedUpper.has(upper)
+                        ? excludedCodes
+                        : Array.from(new Set([...excludedCodes, upper]));
+                      void onUpdatePinnedCodex(nextPinned, nextExcluded);
+                    };
+
+                    const handlePinCode = (code: string) => {
+                      if (!onUpdatePinnedCodex) return;
+                      const upper = code.trim().toUpperCase();
+                      const nextPinned = pinnedUpper.has(upper)
+                        ? pinnedCodes
+                        : [...pinnedCodes, upper];
+                      const nextExcluded = excludedCodes.filter((c) => c.trim().toUpperCase() !== upper);
+                      void onUpdatePinnedCodex(nextPinned, nextExcluded);
+                      setPinSearchQuery('');
+                    };
+
+                    const handleRestoreExcluded = () => {
+                      if (!onUpdatePinnedCodex) return;
+                      void onUpdatePinnedCodex(pinnedCodes, []);
+                    };
+
+                    const pinCandidates = codexEntries
+                      .filter(
+                        (c) =>
+                          c.status !== 'archived' &&
+                          c.category !== 'relationship' &&
+                          c.code.trim().toUpperCase() !== 'REL_MATRIX' &&
+                          !loadedUpperSet.has(c.code.trim().toUpperCase()) &&
+                          (!pinSearchQuery.trim() ||
+                            c.name.toLowerCase().includes(pinSearchQuery.trim().toLowerCase()) ||
+                            c.code.toLowerCase().includes(pinSearchQuery.trim().toLowerCase())),
+                      )
+                      .slice(0, 10);
+
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowLoadedEntities((v) => !v)}
+                            className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#242B3A] dark:bg-[#141822] oled:border-[#202430] oled:bg-[#0C0E13] px-2.5 py-2 text-[11px] font-medium text-[#2A2117] dark:text-[#E5E0D5] nf-tap cursor-pointer"
+                            aria-expanded={showLoadedEntities}
+                          >
+                            <span className="truncate whitespace-nowrap">
+                              Hồ sơ &amp; Luật đã nạp ({loadedItems.length})
+                            </span>
+                            {showLoadedEntities ? (
+                              <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA]" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA]" />
+                            )}
+                          </button>
+                          {onUpdatePinnedCodex && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowLoadedEntities(true);
+                                setShowPinPicker((v) => !v);
+                              }}
+                              className="shrink-0 inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl border sepia:border-[#C89B54]/45 sepia:bg-[#C89B54]/12 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:bg-[#3B82F6]/15 dark:text-[#60A5FA] text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+                            >
+                              <Pin className="w-3 h-3" />
+                              <span>+ Ghim thẻ</span>
+                            </button>
                           )}
-                        </button>
+                        </div>
+
                         {showLoadedEntities && (
-                          <div className="flex flex-wrap gap-1 rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8]/80 dark:border-[#1F2533] dark:bg-[#11151E] oled:border-[#1C202B] oled:bg-[#090B10] p-2 max-h-40 overflow-y-auto">
-                            {fow.entityBlocks.map((blk, idx) => (
-                              <span
-                                key={`${blk.entityCode}-${idx}`}
-                                className="inline-flex items-center px-2 py-0.5 rounded-lg border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#242B3A] dark:bg-[#141822] oled:border-[#202430] oled:bg-[#0C0E13] text-[10.5px] text-[#2A2117] dark:text-[#E5E0D5]"
-                              >
-                                {blk.entityName || blk.entityCode}
-                              </span>
-                            ))}
+                          <div className="space-y-2 rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8]/80 dark:border-[#1F2533] dark:bg-[#11151E] oled:border-[#1C202B] oled:bg-[#090B10] p-2">
+                            {trace && (
+                              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] px-0.5">
+                                <span>Ngân sách Codex/Luật</span>
+                                <span>
+                                  ~{trace.totalEstimatedTokens}/{trace.budgetTokens} token
+                                </span>
+                              </div>
+                            )}
+                            {showPinPicker && onUpdatePinnedCodex && (
+                              <div className="space-y-1.5 pb-2 border-b sepia:border-[#E2D6BA] dark:border-[#242B3A] oled:border-[#202430]">
+                                <input
+                                  value={pinSearchQuery}
+                                  onChange={(e) => setPinSearchQuery(e.target.value)}
+                                  placeholder="Tìm tên hoặc mã Codex/Luật để ghim..."
+                                  className="w-full min-h-[36px] rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2F2F2F] oled:bg-[#121212] px-2.5 text-[11.5px] text-[#2A2117] dark:text-[#F3F3F3]"
+                                />
+                                {pinCandidates.length > 0 ? (
+                                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                                    {pinCandidates.map((c) => (
+                                      <button
+                                        key={c.id}
+                                        type="button"
+                                        onClick={() => handlePinCode(c.code)}
+                                        className="inline-flex items-center gap-1 min-h-[30px] px-2 rounded-lg border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1E1E1E] oled:border-[#2F2F2F] oled:bg-[#141414] text-[10.5px] text-[#2A2117] dark:text-[#E5E5E5] nf-tap cursor-pointer"
+                                      >
+                                        <Plus className="w-3 h-3 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
+                                        <span className="truncate max-w-[130px]">{c.name}</span>
+                                        <span className="font-mono text-[9.5px] opacity-65">
+                                          {c.code}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div className="text-[10.5px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                                    Không còn thẻ phù hợp để ghim.
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {loadedItems.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto">
+                                {loadedItems.map((it) => (
+                                  <span
+                                    key={it.code}
+                                    className={`inline-flex items-center gap-1 pl-2 ${
+                                      onUpdatePinnedCodex ? 'pr-1' : 'pr-2'
+                                    } py-1 rounded-lg border text-[10.5px] ${
+                                      it.reason === 'pinned'
+                                        ? 'sepia:border-[#C89B54]/50 sepia:bg-[#C89B54]/14 sepia:text-[#6B450E] dark:border-[#3B82F6]/50 dark:bg-[#3B82F6]/18 dark:text-[#93C5FD]'
+                                        : it.reason === 'always'
+                                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                                          : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#242B3A] dark:bg-[#141822] oled:border-[#202430] oled:bg-[#0C0E13] text-[#2A2117] dark:text-[#E5E0D5]'
+                                    }`}
+                                  >
+                                    <span className="font-medium truncate max-w-[140px]">
+                                      {it.name}
+                                    </span>
+                                    <span className="text-[9.5px] opacity-75 whitespace-nowrap">
+                                      · {it.reasonLabel}
+                                    </span>
+                                    {onUpdatePinnedCodex && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveCode(it.code)}
+                                        className="w-5 h-5 rounded-md inline-flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer shrink-0"
+                                        aria-label={`Bỏ nạp ${it.name}`}
+                                        title={`Bỏ nạp ${it.name}`}
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] py-1">
+                                Chưa có thẻ nào được nạp cho bước này.
+                              </div>
+                            )}
+
+                            {(droppedCount > 0 || excludedUpper.size > 0) && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t sepia:border-[#E2D6BA] dark:border-[#242B3A] oled:border-[#202430] text-[10.5px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                                <div className="space-y-0.5 min-w-0">
+                                  {droppedCount > 0 && (
+                                    <div>
+                                      Đã cắt {droppedCount} thẻ vượt ngân sách token:{' '}
+                                      <span className="font-mono">
+                                        {trace!.droppedByBudget.slice(0, 4).join(', ')}
+                                        {droppedCount > 4 ? '…' : ''}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {excludedUpper.size > 0 && (
+                                    <div>
+                                      Đang bỏ nạp {excludedUpper.size} thẻ:{' '}
+                                      <span className="font-mono">
+                                        {Array.from(excludedUpper).slice(0, 4).join(', ')}
+                                        {excludedUpper.size > 4 ? '…' : ''}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                                {excludedUpper.size > 0 && onUpdatePinnedCodex && (
+                                  <button
+                                    type="button"
+                                    onClick={handleRestoreExcluded}
+                                    className="shrink-0 px-2 py-1 rounded-lg border sepia:border-[#C89B54]/45 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:text-[#60A5FA] font-medium whitespace-nowrap nf-tap cursor-pointer"
+                                  >
+                                    Khôi phục
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </div>
                         )}
-                      </>
-                    ) : (
-                      <div className="flex items-center justify-between rounded-xl border sepia:border-[#E2D6BA] dark:border-[#1F2533] px-2.5 py-1.5 text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
-                        <span>Hồ sơ &amp; Luật đã nạp (0)</span>
                       </div>
-                    )}
-                  </div>
+                    );
+                  })()}
 
                 {/* Bí mật đã che & Tường lửa */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">

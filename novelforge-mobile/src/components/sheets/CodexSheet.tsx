@@ -1,17 +1,21 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArchiveRestore,
+  BookOpen,
   ChevronDown,
+  Clock,
   CloudUpload,
   EyeOff,
   FileUp,
   History,
+  Link2,
   Loader2,
   Plus,
   RotateCcw,
   Save,
   Search,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Users,
@@ -19,12 +23,23 @@ import {
 } from 'lucide-react';
 import type {
   BackupSnapshotRecord,
+  ChapterRecord,
   CodexCategory,
   CodexEntry,
   CodexHistoryRecord,
+  CodexProgressionItem,
+  CodexRelationLink,
+  CodexTrackingMode,
   KnowledgeMatrixEntry,
   RpgStateRecord,
 } from '../../types/database';
+import { getCodexScanConfig } from '../../engines/codexScanner';
+import {
+  computeCodexMentions,
+  getBidirectionalLinks,
+  getCodexProgressions,
+  getCodexRelations,
+} from '../../engines/codexGraph';
 import {
   parseHotProfile01Markdown,
   type ParsedCodex01Item,
@@ -40,6 +55,261 @@ import {
 import { createUuid } from '../../utils/uuid';
 import { HorizontalChipBar } from '../ui/MobilePrimitives';
 
+interface ExpandedCodexExtrasProps {
+  entry: CodexEntry;
+  allEntries: CodexEntry[];
+  chapters: ChapterRecord[];
+  currentChapterNum: number;
+  onSaveEntry: (next: CodexEntry) => Promise<void>;
+  onJumpToEntry: (target: CodexEntry) => void;
+  onJumpToChapter?: (chapterId: string) => void;
+}
+
+const ExpandedCodexExtras: React.FC<ExpandedCodexExtrasProps> = ({
+  entry,
+  allEntries,
+  chapters,
+  currentChapterNum,
+  onSaveEntry,
+  onJumpToEntry,
+  onJumpToChapter,
+}) => {
+  const [addingProg, setAddingProg] = useState(false);
+  const [progChapter, setProgChapter] = useState(String(currentChapterNum));
+  const [progNote, setProgNote] = useState('');
+
+  const links = useMemo(
+    () => getBidirectionalLinks(entry, allEntries),
+    [entry, allEntries],
+  );
+  const progressions = useMemo(() => getCodexProgressions(entry), [entry]);
+  const mentions = useMemo(
+    () => computeCodexMentions(entry, chapters, currentChapterNum),
+    [entry, chapters, currentChapterNum],
+  );
+
+  const handleSaveProgression = async () => {
+    const note = progNote.trim();
+    if (!note) return;
+    const chNum = Math.max(1, Math.round(Number(progChapter) || currentChapterNum));
+    const newItem: CodexProgressionItem = {
+      id: createUuid(),
+      chapter_num: chNum,
+      note,
+      field: 'current_state',
+      created_at: new Date().toISOString(),
+    };
+    const nextProgressions = [...progressions, newItem].sort((a, b) =>
+      a.chapter_num !== b.chapter_num
+        ? a.chapter_num - b.chapter_num
+        : a.created_at.localeCompare(b.created_at),
+    );
+    await onSaveEntry({
+      ...entry,
+      metadata: {
+        ...(entry.metadata ?? {}),
+        progressions: nextProgressions,
+      },
+      updated_at: new Date().toISOString(),
+    });
+    setProgNote('');
+    setAddingProg(false);
+  };
+
+  const handleRemoveProgression = async (progId: string) => {
+    const nextProgressions = progressions.filter((p) => p.id !== progId);
+    await onSaveEntry({
+      ...entry,
+      metadata: {
+        ...(entry.metadata ?? {}),
+        progressions: nextProgressions,
+      },
+      updated_at: new Date().toISOString(),
+    });
+  };
+
+  return (
+    <div className="pt-2 space-y-2.5 text-xs">
+      {/* 1. Liên kết 2 chiều */}
+      {(links.outgoing.length > 0 || links.incoming.length > 0) && (
+        <div className="rounded-xl border sepia:border-[#E2D6BC]/80 sepia:bg-[#F4ECD8]/55 dark:border-[#2A2A2A] dark:bg-[#141414] oled:border-[#262626] oled:bg-[#0D0D0D] p-2.5 space-y-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#5D4E3B] dark:text-[#C4C4C4]">
+            <Link2 className="w-3.5 h-3.5 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
+            <span>Liên kết 2 chiều</span>
+          </div>
+          {links.outgoing.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-[10px] text-[#6F5F4B] dark:text-[#9E9E9E]">
+                Liên kết tới (↗)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {links.outgoing.map(({ entry: target, label }) => (
+                  <button
+                    key={`out-${target.id}`}
+                    type="button"
+                    onClick={() => onJumpToEntry(target)}
+                    className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg border sepia:border-[#C89B54]/40 sepia:bg-[#FAF5E8] sepia:text-[#7A5114] dark:border-[#3B82F6]/40 dark:bg-[#1E2430] dark:text-[#93C5FD] text-[10.5px] font-medium nf-tap cursor-pointer"
+                  >
+                    <span className="truncate max-w-[140px]">{target.name}</span>
+                    {label && <span className="opacity-75 whitespace-nowrap">· {label}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {links.incoming.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-[10px] text-[#6F5F4B] dark:text-[#9E9E9E]">
+                Được liên kết từ (↙)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {links.incoming.map(({ entry: source, label }) => (
+                  <button
+                    key={`in-${source.id}`}
+                    type="button"
+                    onClick={() => onJumpToEntry(source)}
+                    className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#2A2117] dark:border-[#303030] dark:bg-[#1E1E1E] dark:text-[#E5E5E5] text-[10.5px] font-medium nf-tap cursor-pointer"
+                  >
+                    <span className="truncate max-w-[140px]">{source.name}</span>
+                    {label && <span className="opacity-70 whitespace-nowrap">· {label}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 2. Mốc Tiến Trình theo chương */}
+      <div className="rounded-xl border sepia:border-[#E2D6BC]/80 sepia:bg-[#F4ECD8]/55 dark:border-[#2A2A2A] dark:bg-[#141414] oled:border-[#262626] oled:bg-[#0D0D0D] p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#5D4E3B] dark:text-[#C4C4C4]">
+            <Clock className="w-3.5 h-3.5 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
+            <span>Tiến trình theo chương ({progressions.length})</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setProgChapter(String(currentChapterNum));
+              setAddingProg((v) => !v);
+            }}
+            className="min-h-[28px] px-2 rounded-lg border sepia:border-[#C89B54]/45 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:text-[#60A5FA] text-[10.5px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+          >
+            + Thêm mốc
+          </button>
+        </div>
+
+        {addingProg && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <input
+              type="number"
+              min={1}
+              value={progChapter}
+              onChange={(e) => setProgChapter(e.target.value)}
+              aria-label="Số chương"
+              className="w-16 min-h-[34px] rounded-lg border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1A1A1A] px-2 text-[11px] font-mono tabular-nums text-center"
+            />
+            <input
+              value={progNote}
+              onChange={(e) => setProgNote(e.target.value)}
+              placeholder="Trạng thái / sự kiện tại chương này..."
+              className="flex-1 min-w-[140px] min-h-[34px] rounded-lg border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1A1A1A] px-2.5 text-[11px]"
+            />
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void handleSaveProgression()}
+                className="min-h-[34px] px-2.5 rounded-lg sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-[11px] font-semibold nf-tap cursor-pointer"
+              >
+                Lưu
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingProg(false);
+                  setProgNote('');
+                }}
+                className="min-h-[34px] px-2 rounded-lg text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] cursor-pointer"
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        )}
+
+        {progressions.length > 0 ? (
+          <div className="space-y-1.5">
+            {progressions.map((prog) => (
+              <div
+                key={prog.id}
+                className="flex items-start gap-2 rounded-lg sepia:bg-[#FAF5E8] dark:bg-[#1B1B1B] oled:bg-[#141414] px-2 py-1.5 border sepia:border-[#EAE0C8] dark:border-[#262626]"
+              >
+                <span className="shrink-0 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded sepia:bg-[#C89B54]/16 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD] tabular-nums">
+                  Ch.{prog.chapter_num}
+                </span>
+                <span className="flex-1 min-w-0 text-[11px] text-[#2A2117] dark:text-[#E5E5E5] leading-snug">
+                  {prog.note}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveProgression(prog.id)}
+                  className="w-5 h-5 rounded inline-flex items-center justify-center text-[#8E7D67] hover:text-red-500 cursor-pointer shrink-0"
+                  aria-label={`Xóa mốc Ch.${prog.chapter_num}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : !addingProg ? (
+          <p className="text-[10.5px] text-[#6F5F4B] dark:text-[#9E9E9E]">
+            Chưa có mốc tiến trình nào.
+          </p>
+        ) : null}
+      </div>
+
+      {/* 3. Xuất hiện trong truyện (Mentions — 0 token) */}
+      <div className="rounded-xl border sepia:border-[#E2D6BC]/80 sepia:bg-[#F4ECD8]/55 dark:border-[#2A2A2A] dark:bg-[#141414] oled:border-[#262626] oled:bg-[#0D0D0D] p-2.5 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <BookOpen className="w-3.5 h-3.5 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
+          {mentions.totalChapters === 0 ? (
+            <span className="text-[#6F5F4B] dark:text-[#9E9E9E]">
+              Chưa xuất hiện trong chương nào
+            </span>
+          ) : (
+            <>
+              <span className="text-[#2A2117] dark:text-[#E5E5E5] font-medium">
+                Xuất hiện ở {mentions.totalChapters} chương · Gần nhất: Ch.{mentions.lastChapterNum}
+              </span>
+              {mentions.chaptersSinceLast !== null && mentions.chaptersSinceLast >= 10 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold border border-amber-500/45 bg-amber-500/12 text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                  Vắng {mentions.chaptersSinceLast} chương
+                </span>
+              )}
+            </>
+          )}
+        </div>
+        {mentions.chapterList.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {mentions.chapterList.slice(0, 8).map((ch) => (
+              <button
+                key={ch.chapterId}
+                type="button"
+                onClick={() => onJumpToChapter?.(ch.chapterId)}
+                disabled={!onJumpToChapter}
+                title={ch.title || `Chương ${ch.chapterNum}`}
+                className="shrink-0 min-h-[28px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#5D4E3B] dark:border-[#303030] dark:bg-[#1D1D1D] dark:text-[#D4D4D8] font-mono tabular-nums text-[10.5px] font-medium whitespace-nowrap nf-tap cursor-pointer disabled:opacity-60"
+              >
+                Ch.{ch.chapterNum}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 interface CodexSheetProps {
   projectId: string;
   currentChapterNum: number;
@@ -47,6 +317,8 @@ interface CodexSheetProps {
   knowledgeMatrix: KnowledgeMatrixEntry[];
   rpgState: RpgStateRecord | null;
   codexHistory: CodexHistoryRecord[];
+  chapters?: ChapterRecord[];
+  onJumpToChapter?: (chapterId: string) => void;
   backupSnapshots: BackupSnapshotRecord[];
   initialSubTab?: 'active' | 'laws' | 'rpg' | 'archive' | 'vault';
   externalSubTab?: 'active' | 'laws' | 'rpg' | 'archive' | 'vault';
@@ -92,6 +364,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   knowledgeMatrix,
   rpgState,
   codexHistory,
+  chapters = [],
+  onJumpToChapter,
   backupSnapshots,
   initialSubTab = 'active',
   externalSubTab,
@@ -136,6 +410,14 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   const lawFileInputRef = useRef<HTMLInputElement | null>(null);
   const [editingEntry, setEditingEntry] = useState<CodexEntry | null>(null);
   const [editingAliasesText, setEditingAliasesText] = useState('');
+  const [showScanSettings, setShowScanSettings] = useState(false);
+  const [editingTrackingMode, setEditingTrackingMode] = useState<CodexTrackingMode>('tracked');
+  const [editingCaseSensitive, setEditingCaseSensitive] = useState(false);
+  const [editingExcludeTermsText, setEditingExcludeTermsText] = useState('');
+  const [editingLinkedCodes, setEditingLinkedCodes] = useState<string[]>([]);
+  const [editingRelationLabels, setEditingRelationLabels] = useState<Record<string, string>>({});
+  const [editingPriority, setEditingPriority] = useState('50');
+  const [linkedSearchQuery, setLinkedSearchQuery] = useState('');
   const [codexFormError, setCodexFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showAddKnowledge, setShowAddKnowledge] = useState(false);
@@ -284,9 +566,61 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     }
   };
 
+  const resetScanFormState = (entry?: CodexEntry) => {
+    const cfg = entry
+      ? getCodexScanConfig(entry)
+      : {
+          tracking_mode: 'tracked' as CodexTrackingMode,
+          case_sensitive: false,
+          exclude_terms: [] as string[],
+          linked_codes: [] as string[],
+          priority: 50,
+        };
+    const rels = entry ? getCodexRelations(entry) : [];
+    const mergedCodes = Array.from(
+      new Set([...cfg.linked_codes, ...rels.map((r) => r.target_code)]),
+    );
+    const labelMap: Record<string, string> = {};
+    for (const r of rels) {
+      if (r.label) labelMap[r.target_code] = r.label;
+    }
+    setEditingTrackingMode(cfg.tracking_mode);
+    setEditingCaseSensitive(cfg.case_sensitive);
+    setEditingExcludeTermsText(cfg.exclude_terms.join(', '));
+    setEditingLinkedCodes(mergedCodes);
+    setEditingRelationLabels(labelMap);
+    setEditingPriority(String(cfg.priority));
+    setLinkedSearchQuery('');
+    setShowScanSettings(false);
+  };
+
+  const handleJumpToEntry = (target: CodexEntry) => {
+    if (target.status === 'archived') {
+      setSubTab('archive');
+    } else if (target.category === 'mechanic_law' || /^LAW_/i.test(target.code.trim())) {
+      setSubTab('laws');
+    } else {
+      setSubTab('active');
+    }
+    setCategoryFilter('all');
+    setSearchQuery('');
+    setExpandedCodexIds((prev) => {
+      const next = new Set(prev);
+      next.add(target.id);
+      return next;
+    });
+    window.setTimeout(() => {
+      const el = document.querySelector(`[data-codex-id="${target.id}"]`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+  };
+
   const handleCreateLawEntry = () => {
     setCodexFormError(null);
     setEditingAliasesText('');
+    resetScanFormState();
     setEditingEntry({
       id: createUuid(),
       project_id: projectId,
@@ -309,11 +643,13 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     setCodexFormError(null);
     setEditingEntry(entry);
     setEditingAliasesText((entry.aliases ?? []).join(', '));
+    resetScanFormState(entry);
   };
 
   const handleCreateCodex = () => {
     setCodexFormError(null);
     setEditingAliasesText('');
+    resetScanFormState();
     setEditingEntry({
       id: createUuid(),
       project_id: projectId,
@@ -358,7 +694,41 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           .filter(Boolean),
       ),
     );
-    let nextMetadata = editingEntry.metadata;
+    const parsedExcludeTerms = Array.from(
+      new Set(
+        editingExcludeTermsText
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+      ),
+    );
+    const selfUpper = cleanCode.toUpperCase();
+    const parsedLinkedCodes = Array.from(
+      new Set(
+        editingLinkedCodes
+          .map((c) => c.trim().toUpperCase())
+          .filter((c) => c.length > 0 && c !== selfUpper),
+      ),
+    );
+    const numericPriority = Number(editingPriority);
+    const clampedPriority = Number.isFinite(numericPriority)
+      ? Math.max(1, Math.min(100, Math.round(numericPriority)))
+      : 50;
+
+    const parsedRelations: CodexRelationLink[] = parsedLinkedCodes.map((targetCode) => {
+      const lbl = (editingRelationLabels[targetCode] ?? '').trim();
+      return lbl ? { target_code: targetCode, label: lbl } : { target_code: targetCode };
+    });
+
+    let nextMetadata: Record<string, unknown> = {
+      ...(editingEntry.metadata ?? {}),
+      tracking_mode: editingTrackingMode,
+      case_sensitive: editingCaseSensitive,
+      exclude_terms: parsedExcludeTerms,
+      linked_codes: parsedLinkedCodes,
+      relations: parsedRelations,
+      priority: clampedPriority,
+    };
     if (editingEntry.category === 'relationship' || cleanCode.toUpperCase() === 'REL_MATRIX') {
       const parsedRows = editingEntry.public_layer
         .split(/\r?\n/)
@@ -373,7 +743,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           };
         });
       nextMetadata = {
-        ...editingEntry.metadata,
+        ...nextMetadata,
         type: 'relationship_matrix',
         relationships: parsedRows,
       };
@@ -686,40 +1056,42 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   {codexFormError}
                 </div>
               )}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="space-y-2 sm:space-y-0 sm:grid sm:grid-cols-3 sm:gap-2">
                 <input
                   value={editingEntry.code}
                   onChange={(e) => setEditingEntry({ ...editingEntry, code: e.target.value })}
                   placeholder="Mã (vd: CHAR_MC)"
-                  className="min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono"
+                  className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono"
                 />
-                <select
-                  value={editingEntry.category}
-                  onChange={(e) =>
-                    setEditingEntry({ ...editingEntry, category: e.target.value as CodexCategory })
-                  }
-                  className="min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-xs"
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={editingEntry.status}
-                  onChange={(e) =>
-                    setEditingEntry({
-                      ...editingEntry,
-                      status: e.target.value as CodexEntry['status'],
-                    })
-                  }
-                  className="min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-xs"
-                >
-                  <option value="active">Đang dùng (01.)</option>
-                  <option value="dormant">Tạm khuất</option>
-                  <option value="archived">Lưu trữ (02.)</option>
-                </select>
+                <div className="grid grid-cols-2 gap-2 sm:contents">
+                  <select
+                    value={editingEntry.category}
+                    onChange={(e) =>
+                      setEditingEntry({ ...editingEntry, category: e.target.value as CodexCategory })
+                    }
+                    className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-xs"
+                  >
+                    {CATEGORIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={editingEntry.status}
+                    onChange={(e) =>
+                      setEditingEntry({
+                        ...editingEntry,
+                        status: e.target.value as CodexEntry['status'],
+                      })
+                    }
+                    className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-xs"
+                  >
+                    <option value="active">Đang dùng (01.)</option>
+                    <option value="dormant">Tạm khuất</option>
+                    <option value="archived">Lưu trữ (02.)</option>
+                  </select>
+                </div>
               </div>
               <input
                 value={editingEntry.name}
@@ -770,6 +1142,216 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 placeholder="Khẩu khí / xưng hô / phản ứng đặc trưng"
                 className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
               />
+
+              {/* Cài đặt quét & Liên kết (thu gọn mặc định) */}
+              <div className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] oled:border-[#2F2F2F] sepia:bg-[#F4ECD8]/60 dark:bg-[#141414] oled:bg-[#0B0B0B] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowScanSettings((v) => !v)}
+                  className="w-full min-h-[42px] px-3 flex items-center justify-between gap-2 text-left text-xs font-medium text-[#2A2117] dark:text-[#F3F3F3] nf-tap cursor-pointer"
+                  aria-expanded={showScanSettings}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0 truncate">
+                    <SlidersHorizontal className="w-3.5 h-3.5 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                    <span className="truncate">Cài đặt quét &amp; Liên kết</span>
+                    {(editingTrackingMode !== 'tracked' || editingCaseSensitive || editingLinkedCodes.length > 0 || editingExcludeTermsText.trim()) && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full sepia:bg-[#C89B54]/15 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/20 dark:text-[#60A5FA] shrink-0">
+                        Đã chỉnh
+                      </span>
+                    )}
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 transition-transform ${
+                      showScanSettings ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {showScanSettings && (
+                  <div className="px-3 pb-3 pt-2 border-t sepia:border-[#E2D6BC]/80 dark:border-[#262626] oled:border-[#242424] space-y-3 text-xs">
+                    {/* 1. Chế độ tự nạp */}
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-[#5D4E3B] dark:text-[#B4B4B4]">
+                        Chế độ tự nạp
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {([
+                          { value: 'tracked', label: 'Tự quét' },
+                          { value: 'always', label: 'Luôn nạp' },
+                          { value: 'manual', label: 'Thủ công' },
+                        ] as Array<{ value: CodexTrackingMode; label: string }>).map((opt) => {
+                          const active = editingTrackingMode === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setEditingTrackingMode(opt.value)}
+                              className={`min-h-[40px] px-2 rounded-xl text-[11.5px] font-medium whitespace-nowrap transition-colors nf-tap cursor-pointer border ${
+                                active
+                                  ? 'sepia:bg-[#C89B54] sepia:text-[#141414] sepia:border-[#C89B54] dark:bg-[#3B82F6] dark:text-white dark:border-[#3B82F6]'
+                                  : 'sepia:bg-[#FAF5E8] sepia:text-[#5D4E3B] sepia:border-[#DFD2B6] dark:bg-[#1E1E1E] dark:text-[#D4D4D8] dark:border-[#2E2E2E] oled:bg-[#141414] oled:border-[#2F2F2F]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 2. Phân biệt chữ Hoa / thường */}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={editingCaseSensitive}
+                      onClick={() => setEditingCaseSensitive((v) => !v)}
+                      className="w-full min-h-[42px] px-2.5 py-2 rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2F2F2F] oled:bg-[#121212] flex items-center justify-between gap-3 text-left nf-tap cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11.5px] font-medium text-[#2A2117] dark:text-[#F3F3F3]">
+                          Phân biệt chữ Hoa / thường
+                        </div>
+                        <div className="text-[10.5px] text-[#6F5F4B] dark:text-[#A1A1AA] leading-snug">
+                          Hữu ích cho tên trùng từ thông thường như &ldquo;Mây&rdquo;, &ldquo;Bắc&rdquo;
+                        </div>
+                      </div>
+                      <span
+                        className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                          editingCaseSensitive
+                            ? 'sepia:bg-[#C89B54] dark:bg-[#3B82F6] justify-end'
+                            : 'sepia:bg-[#D5C6A5] dark:bg-[#3F3F46] justify-start'
+                        }`}
+                      >
+                        <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+                      </span>
+                    </button>
+
+                    {/* 3. Từ loại trừ */}
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[#5D4E3B] dark:text-[#B4B4B4]">
+                        Từ loại trừ (cách nhau dấu phẩy)
+                      </label>
+                      <input
+                        value={editingExcludeTermsText}
+                        onChange={(e) => setEditingExcludeTermsText(e.target.value)}
+                        placeholder="VD: phương Bắc, gió bắc"
+                        className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
+                      />
+                    </div>
+
+                    {/* 4. Liên kết kéo theo (1 tầng) */}
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-[#5D4E3B] dark:text-[#B4B4B4]">
+                        Liên kết kéo theo (1 tầng)
+                      </div>
+                      {editingLinkedCodes.length > 0 && (
+                        <div className="space-y-1.5">
+                          {editingLinkedCodes.map((code) => (
+                            <div
+                              key={code}
+                              className="flex items-center gap-1.5 rounded-xl border sepia:border-[#C89B54]/30 sepia:bg-[#C89B54]/10 dark:border-[#3B82F6]/30 dark:bg-[#3B82F6]/12 px-2 py-1"
+                            >
+                              <span className="font-mono text-[10.5px] font-semibold sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0 max-w-[120px] truncate">
+                                {code}
+                              </span>
+                              <input
+                                value={editingRelationLabels[code] ?? ''}
+                                onChange={(e) =>
+                                  setEditingRelationLabels((prev) => ({
+                                    ...prev,
+                                    [code]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Nhãn (vd: Thành viên, Chứa luật)"
+                                className="flex-1 min-w-0 min-h-[30px] rounded-lg border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#171717] oled:bg-black px-2 text-[11px]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingLinkedCodes((prev) => prev.filter((c) => c !== code));
+                                  setEditingRelationLabels((prev) => {
+                                    const next = { ...prev };
+                                    delete next[code];
+                                    return next;
+                                  });
+                                }}
+                                className="w-6 h-6 rounded-full inline-flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer shrink-0"
+                                aria-label={`Gỡ liên kết ${code}`}
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <input
+                        value={linkedSearchQuery}
+                        onChange={(e) => setLinkedSearchQuery(e.target.value)}
+                        placeholder="Tìm mã hoặc tên thẻ để liên kết 1 chạm..."
+                        className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
+                      />
+                      {(() => {
+                        const q = linkedSearchQuery.trim().toLowerCase();
+                        const selfUpper = editingEntry.code.trim().toUpperCase();
+                        const candidates = codexEntries
+                          .filter(
+                            (c) =>
+                              c.id !== editingEntry.id &&
+                              c.status !== 'archived' &&
+                              c.category !== 'relationship' &&
+                              c.code.trim().toUpperCase() !== 'REL_MATRIX' &&
+                              c.code.trim().toUpperCase() !== selfUpper &&
+                              !editingLinkedCodes.includes(c.code.trim().toUpperCase()) &&
+                              (!q ||
+                                c.name.toLowerCase().includes(q) ||
+                                c.code.toLowerCase().includes(q)),
+                          )
+                          .slice(0, 6);
+                        if (candidates.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {candidates.map((c) => {
+                              const upper = c.code.trim().toUpperCase();
+                              return (
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingLinkedCodes((prev) =>
+                                      prev.includes(upper) ? prev : [...prev, upper],
+                                    );
+                                    setLinkedSearchQuery('');
+                                  }}
+                                  className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1E1E1E] oled:border-[#2F2F2F] oled:bg-[#141414] text-[11px] text-[#2A2117] dark:text-[#E5E5E5] nf-tap cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
+                                  <span className="truncate max-w-[140px]">{c.name}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {/* 5. Độ ưu tiên (1-100) */}
+                    <div className="flex items-center justify-between gap-3">
+                      <label className="text-[11px] font-medium text-[#5D4E3B] dark:text-[#B4B4B4]">
+                        Độ ưu tiên (1–100)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={editingPriority}
+                        onChange={(e) => setEditingPriority(e.target.value)}
+                        className="w-20 min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-xs font-mono tabular-nums text-center"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -802,7 +1384,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               {activeEntries.map((entry) => {
                 const isExpanded = expandedCodexIds.has(entry.id);
                 return (
-                  <div key={entry.id}>
+                  <div key={entry.id} data-codex-id={entry.id}>
                     <button
                       type="button"
                       onClick={() => toggleCodexExpand(entry.id)}
@@ -817,9 +1399,33 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                             {categoryLabelMap[entry.category] ?? entry.category}
                           </span>
                         </div>
-                        <span className="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full sepia:bg-[#C89B54]/14 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/18 dark:text-[#60A5FA] inline-block max-w-full truncate">
-                          {entry.code}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full sepia:bg-[#C89B54]/14 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/18 dark:text-[#60A5FA] inline-block max-w-full truncate">
+                            {entry.code}
+                          </span>
+                          {(() => {
+                            const cfg = getCodexScanConfig(entry);
+                            return (
+                              <>
+                                {cfg.tracking_mode === 'always' && (
+                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                                    Luôn nạp
+                                  </span>
+                                )}
+                                {cfg.tracking_mode === 'manual' && (
+                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full border sepia:border-[#D5C6A5] sepia:bg-[#EAE0C8]/70 dark:border-[#3A3A3A] dark:bg-[#262626] text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap">
+                                    Thủ công
+                                  </span>
+                                )}
+                                {cfg.linked_codes.length > 0 && (
+                                  <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-full sepia:bg-[#C89B54]/12 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/12 dark:text-[#93C5FD] whitespace-nowrap">
+                                    ↗ {cfg.linked_codes.length} liên kết
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
                         {entry.one_line_index && (
                           <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] line-clamp-2">
                             {entry.one_line_index}
@@ -861,6 +1467,15 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                             </span>
                           </p>
                         )}
+                        <ExpandedCodexExtras
+                          entry={entry}
+                          allEntries={codexEntries}
+                          chapters={chapters}
+                          currentChapterNum={currentChapterNum}
+                          onSaveEntry={onSaveCodexEntry}
+                          onJumpToEntry={handleJumpToEntry}
+                          onJumpToChapter={onJumpToChapter}
+                        />
                         <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
                           <button
                             type="button"
@@ -1244,7 +1859,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               {lawEntries.map((entry) => {
                 const isExpanded = expandedCodexIds.has(entry.id);
                 return (
-                  <div key={entry.id}>
+                  <div key={entry.id} data-codex-id={entry.id}>
                     <button
                       type="button"
                       onClick={() => toggleCodexExpand(entry.id)}
@@ -1299,6 +1914,15 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                             )}
                           </div>
                         )}
+                        <ExpandedCodexExtras
+                          entry={entry}
+                          allEntries={codexEntries}
+                          chapters={chapters}
+                          currentChapterNum={currentChapterNum}
+                          onSaveEntry={onSaveCodexEntry}
+                          onJumpToEntry={handleJumpToEntry}
+                          onJumpToChapter={onJumpToChapter}
+                        />
                         <div className="pt-1 flex justify-end">
                           <button
                             type="button"

@@ -18,6 +18,23 @@ import {
   sha256Hex8,
   splitArcStaticAndProgress,
 } from '../src/engines/contextCompiler';
+import {
+  getCodexScanConfig,
+  matchTermWithBoundaries,
+  scanCodexContext,
+} from '../src/engines/codexScanner';
+import {
+  createDefaultLockinSelection,
+  filterLockinDeltaBySelection,
+  verifyAndNormalizeLockinDelta,
+  verifyQuoteInDraft,
+} from '../src/engines/extractionVerifier';
+import {
+  computeCodexMentions,
+  getBidirectionalLinks,
+  getCodexProgressions,
+  resolveEntryStateAtChapter,
+} from '../src/engines/codexGraph';
 import { formatVnd, invokeAIProxy } from '../src/engines/aiClient';
 import {
   classifyDriveFileName,
@@ -3420,5 +3437,591 @@ describe('SSE Streaming (ai-proxy.ts & aiClient.ts)', () => {
     }
   });
 });
+
+describe('codexScanner', () => {
+  const makeEntry = (overrides: Partial<import('../src/types/database').CodexEntry>): import('../src/types/database').CodexEntry => ({
+    id: overrides.id ?? overrides.code ?? 'id-1',
+    project_id: 'proj-1',
+    code: overrides.code ?? 'CHAR_TEST',
+    category: overrides.category ?? 'character',
+    name: overrides.name ?? 'Test',
+    aliases: overrides.aliases ?? [],
+    status: overrides.status ?? 'active',
+    one_line_index: overrides.one_line_index ?? 'Mô tả ngắn',
+    public_layer: overrides.public_layer ?? 'Thông tin công khai',
+    secret_layer: overrides.secret_layer ?? '',
+    voice_speech: overrides.voice_speech ?? '',
+    current_state: overrides.current_state ?? 'Đang hoạt động',
+    metadata: overrides.metadata ?? {},
+    updated_at: '2026-12-29T00:00:00.000Z',
+  });
+
+  it('enforces Vietnamese Unicode word boundaries', () => {
+    assert.equal(
+      matchTermWithBoundaries('Cả nhóm giữ an toàn bên bàn ăn.', 'An', { caseSensitive: true }),
+      false,
+    );
+    assert.equal(
+      matchTermWithBoundaries('An bước vào phòng và ngồi xuống.', 'An', { caseSensitive: true }),
+      true,
+    );
+    assert.equal(
+      matchTermWithBoundaries('Căn phòng an toàn tuyệt đối.', 'An', { caseSensitive: false }),
+      true,
+    );
+    assert.equal(
+      matchTermWithBoundaries('Cả nhóm đang ngồi ăn sáng.', 'An', { caseSensitive: false }),
+      false,
+    );
+    assert.equal(
+      matchTermWithBoundaries('Người bạn ấy đứng yên.', 'An', { caseSensitive: false }),
+      false,
+    );
+  });
+
+  it('respects case_sensitive flag', () => {
+    const may = makeEntry({
+      code: 'CHAR_MAY',
+      name: 'Mây',
+      metadata: { case_sensitive: true },
+    });
+    const noHit = scanCodexContext({
+      text: 'Trên trời có đám mây đen kéo tới.',
+      codexEntries: [may],
+    });
+    assert.equal(noHit.matchedEntities.length, 0);
+
+    const hit = scanCodexContext({
+      text: 'Mây nhìn xuống quảng trường lặng lẽ.',
+      codexEntries: [may],
+    });
+    assert.deepEqual(
+      hit.matchedEntities.map((e) => e.code),
+      ['CHAR_MAY'],
+    );
+    assert.equal(hit.trace.items[0]?.reason, 'direct');
+  });
+
+  it('ignores hits inside exclude_terms ranges while keeping valid hits outside', () => {
+    const bac = makeEntry({
+      code: 'CHAR_BAC',
+      name: 'Bắc',
+      metadata: { case_sensitive: true, exclude_terms: ['phương Bắc'] },
+    });
+    const excludedOnly = scanCodexContext({
+      text: 'Đoàn xe đi về hướng phương Bắc giữa màn sương.',
+      codexEntries: [bac],
+    });
+    assert.equal(excludedOnly.matchedEntities.length, 0);
+
+    const validToo = scanCodexContext({
+      text: 'Hướng về phương Bắc, Bắc rút kiếm ra khỏi vỏ.',
+      codexEntries: [bac],
+    });
+    assert.deepEqual(
+      validToo.matchedEntities.map((e) => e.code),
+      ['CHAR_BAC'],
+    );
+  });
+
+  it('pulls linked_codes strictly 1 hop without recursing to hop 2', () => {
+    const hop2 = makeEntry({
+      code: 'ITEM_VIOLET_RING',
+      name: 'Nhẫn Tím',
+      metadata: { tracking_mode: 'manual' },
+    });
+    const vivian = makeEntry({
+      code: 'CHAR_VIVIAN_VIOLET',
+      name: 'Vivian Violet',
+      metadata: { tracking_mode: 'manual', linked_codes: ['ITEM_VIOLET_RING'] },
+    });
+    const guild = makeEntry({
+      code: 'FAC_VIOLET',
+      name: 'Thương hội Violet',
+      category: 'faction',
+      metadata: { linked_codes: ['CHAR_VIVIAN_VIOLET'] },
+    });
+
+    const result = scanCodexContext({
+      text: 'Sứ giả từ Thương hội Violet đã đến cổng thành.',
+      codexEntries: [guild, vivian, hop2],
+    });
+    assert.deepEqual(
+      result.matchedEntities.map((e) => e.code),
+      ['FAC_VIOLET', 'CHAR_VIVIAN_VIOLET'],
+    );
+    const linkedItem = result.trace.items.find((i) => i.code === 'CHAR_VIVIAN_VIOLET');
+    assert.equal(linkedItem?.reason, 'linked');
+    assert.equal(linkedItem?.linkedFrom, 'FAC_VIOLET');
+    assert.equal(
+      result.matchedEntities.some((e) => e.code === 'ITEM_VIOLET_RING'),
+      false,
+    );
+  });
+
+  it('handles tracking_mode always/manual plus pinnedCodes and excludedCodes', () => {
+    const alwaysCard = makeEntry({
+      code: 'LAW_CORE',
+      name: 'Luật Cốt Lõi',
+      category: 'mechanic_law',
+      metadata: { tracking_mode: 'always' },
+    });
+    const manualCard = makeEntry({
+      code: 'CHAR_SECRET',
+      name: 'Hắc Y Nhân',
+      metadata: { tracking_mode: 'manual' },
+    });
+
+    // Manual never auto-matches; always is always loaded
+    const res1 = scanCodexContext({
+      text: 'Hắc Y Nhân lướt qua mái nhà.',
+      codexEntries: [alwaysCard, manualCard],
+    });
+    assert.deepEqual(res1.matchedLaws.map((l) => l.code), ['LAW_CORE']);
+    assert.equal(res1.matchedEntities.length, 0);
+
+    // Pinned forces manual in; excluded blocks always out
+    const res2 = scanCodexContext({
+      text: 'Không nhắc tên ai cả.',
+      codexEntries: [alwaysCard, manualCard],
+      pinnedCodes: ['CHAR_SECRET'],
+      excludedCodes: ['LAW_CORE'],
+    });
+    assert.deepEqual(res2.matchedEntities.map((e) => e.code), ['CHAR_SECRET']);
+    assert.equal(res2.matchedLaws.length, 0);
+    assert.equal(res2.trace.items[0]?.reason, 'pinned');
+    assert.deepEqual(res2.trace.excludedCodes, ['LAW_CORE']);
+  });
+
+  it('enforces maxTokenBudget in pinned > outline > always > direct > linked order', () => {
+    const bigPublic = 'A'.repeat(320); // ~100 tokens
+    const pinned = makeEntry({
+      code: 'E_PIN',
+      name: 'P',
+      public_layer: bigPublic,
+      metadata: { priority: 1 },
+    });
+    const outline = makeEntry({
+      code: 'E_OUT',
+      name: 'O',
+      public_layer: bigPublic,
+      metadata: { priority: 1 },
+    });
+    const always = makeEntry({
+      code: 'E_ALW',
+      name: 'W',
+      public_layer: bigPublic,
+      metadata: { tracking_mode: 'always', priority: 90 },
+    });
+    const direct = makeEntry({
+      code: 'E_DIR',
+      name: 'Trần Minh',
+      public_layer: bigPublic,
+      metadata: { priority: 99, linked_codes: ['E_LNK'] },
+    });
+    const linked = makeEntry({
+      code: 'E_LNK',
+      name: 'Liên Kết',
+      public_layer: bigPublic,
+      metadata: { tracking_mode: 'manual', priority: 100 },
+    });
+
+    // Budget fits ~350 tokens -> keeps pinned + outline + always (3 cards), drops direct + linked
+    const res = scanCodexContext({
+      text: 'Trần Minh xuất hiện.',
+      codexEntries: [pinned, outline, always, direct, linked],
+      baseSelectedCodes: ['E_OUT'],
+      pinnedCodes: ['E_PIN'],
+      maxTokenBudget: 350,
+    });
+
+    assert.deepEqual(
+      res.trace.items.map((i) => i.code),
+      ['E_PIN', 'E_OUT', 'E_ALW'],
+    );
+    assert.deepEqual(res.trace.droppedByBudget, ['E_DIR', 'E_LNK']);
+    assert.equal(getCodexScanConfig(linked).priority, 100);
+  });
+});
+
+describe('extractionVerifier', () => {
+  const makeEntry = (
+    overrides: Partial<import('../src/types/database').CodexEntry>,
+  ): import('../src/types/database').CodexEntry => ({
+    id: overrides.id ?? overrides.code ?? 'id-1',
+    project_id: 'proj-1',
+    code: overrides.code ?? 'CHAR_TEST',
+    category: overrides.category ?? 'character',
+    name: overrides.name ?? 'Test',
+    aliases: overrides.aliases ?? [],
+    status: overrides.status ?? 'active',
+    one_line_index: overrides.one_line_index ?? 'Mô tả',
+    public_layer: overrides.public_layer ?? '',
+    secret_layer: overrides.secret_layer ?? '',
+    voice_speech: overrides.voice_speech ?? '',
+    current_state: overrides.current_state ?? 'Trạng thái cũ',
+    metadata: overrides.metadata ?? {},
+    updated_at: '2026-12-29T00:00:00.000Z',
+  });
+
+  it('verifyQuoteInDraft normalizes curly quotes, dashes, whitespace, and rejects fake/short quotes', () => {
+    const draft = 'Hắn khẽ nói:\n  “Ta sẽ không lùi bước — dù chỉ một tấc.”\nRồi rút kiếm.';
+    assert.equal(verifyQuoteInDraft(draft, '"Ta sẽ không lùi bước - dù chỉ một tấc."'), true);
+    assert.equal(verifyQuoteInDraft(draft, 'Hắn khẽ nói: "Ta sẽ không lùi bước'), true);
+    assert.equal(verifyQuoteInDraft(draft, 'Rút kiếm'), true);
+    assert.equal(verifyQuoteInDraft(draft, 'ngắn'), false);
+    assert.equal(verifyQuoteInDraft(draft, 'Câu này AI hoàn toàn tự bịa ra.'), false);
+  });
+
+  it('verifyAndNormalizeLockinDelta resolves duplicate create entries back to existing Codex codes', () => {
+    const vivian = makeEntry({
+      code: 'CHAR_VIVIAN_VIOLET',
+      name: 'Vivian Violet',
+      aliases: ['Tiểu thư Violet'],
+    });
+    const mia = makeEntry({
+      code: 'CHAR_MIA',
+      name: 'Mia',
+      aliases: ['Mèo Con'],
+    });
+    const draft = 'Vivian Violet mỉm cười nhận chiếc nhẫn bạc. Mia gật đầu lặng lẽ đứng bên cạnh.';
+
+    const normalized = verifyAndNormalizeLockinDelta(
+      {
+        summary_short: 'Gặp gỡ tại sảnh.',
+        no_repeat_checklist: 'Không lặp cảnh nhận nhẫn.',
+        bridge_excerpt: 'Đoạn nối nguyên bản.',
+        rpg_delta: {},
+        codex_updates: [
+          {
+            code: 'CHAR_VIVIAN',
+            action: 'create',
+            current_state: 'Đã nhận nhẫn bạc',
+            evidence_quote: 'Vivian Violet mỉm cười nhận chiếc nhẫn bạc',
+          },
+          {
+            code: 'CHAR_MIA_NEW',
+            name: 'Mia',
+            action: 'create',
+            current_state: 'Đứng cạnh Vivian',
+            evidence_quote: 'Mia gật đầu lặng lẽ đứng bên cạnh',
+          },
+          {
+            code: 'CHAR_VIVIAN_VIOLET',
+            action: 'update',
+            current_state: 'Cầm nhẫn bạc và mỉm cười',
+            evidence_quote: 'Vivian Violet mỉm cười nhận chiếc nhẫn bạc',
+          },
+        ],
+        knowledge_updates: [
+          {
+            secret_code: 'sec_ring',
+            learned_by_entity: 'CHAR_VIVIAN',
+            since_chapter: 10,
+            evidence_quote: 'Câu bịa không có trong chương',
+          },
+        ],
+        foreshadowing_updates: [],
+        arc_03_marks: [],
+        milestone_alerts: ['Cần xem lại 00a.'],
+      },
+      draft,
+      [vivian, mia],
+      [
+        {
+          id: 'km-1',
+          project_id: 'proj-1',
+          secret_code: 'SEC_RING',
+          fact_summary: 'Nguồn gốc chiếc nhẫn',
+          known_by: [],
+          unknown_to: [],
+          hard_guardrail: false,
+          updated_at: '2026-12-29T00:00:00.000Z',
+        },
+      ],
+    );
+
+    assert.equal(normalized.codex_updates.length, 2);
+    assert.equal(normalized.codex_updates[0]?.code, 'CHAR_VIVIAN_VIOLET');
+    assert.equal(normalized.codex_updates[0]?.action, 'update');
+    assert.equal(normalized.codex_updates[0]?.resolved_from_code, 'CHAR_VIVIAN');
+    assert.equal(normalized.codex_updates[0]?.verified_in_draft, true);
+    assert.equal(normalized.codex_updates[0]?.current_state, 'Cầm nhẫn bạc và mỉm cười');
+
+    assert.equal(normalized.codex_updates[1]?.code, 'CHAR_MIA');
+    assert.equal(normalized.codex_updates[1]?.action, 'update');
+    assert.equal(normalized.codex_updates[1]?.resolved_from_code, 'CHAR_MIA_NEW');
+    assert.equal(normalized.codex_updates[1]?.verified_in_draft, true);
+
+    assert.equal(normalized.knowledge_updates[0]?.secret_code, 'SEC_RING');
+    assert.equal(normalized.knowledge_updates[0]?.learned_by_entity, 'CHAR_VIVIAN_VIOLET');
+    assert.equal(normalized.knowledge_updates[0]?.verified_in_draft, false);
+  });
+
+  it('createDefaultLockinSelection excludes unverified items and filterLockinDeltaBySelection keeps bridge_excerpt', () => {
+    const delta: import('../src/types/pipeline').LockinDelta = {
+      summary_short: 'Tóm tắt ngắn',
+      no_repeat_checklist: 'Cấm lặp',
+      bridge_excerpt: 'Đoạn nối 200 từ bắt buộc giữ.',
+      rpg_delta: { stat_changes: { str: 2 } },
+      codex_updates: [
+        {
+          code: 'CHAR_A',
+          action: 'update',
+          current_state: 'Đã xác minh',
+          evidence_quote: 'Hắn bước tới trước',
+          verified_in_draft: true,
+        },
+        {
+          code: 'CHAR_B',
+          action: 'update',
+          current_state: 'Chưa xác minh',
+          evidence_quote: 'AI tự suy diễn câu này',
+          verified_in_draft: false,
+        },
+      ],
+      knowledge_updates: [
+        {
+          secret_code: 'SEC_1',
+          learned_by_entity: 'CHAR_A',
+          since_chapter: 5,
+          evidence_quote: 'Không khớp bản thảo',
+          verified_in_draft: false,
+        },
+      ],
+      foreshadowing_updates: [],
+      arc_03_marks: [{ cluster_id: 'Ch.5', new_status: '[ĐÃ XONG]' }],
+      milestone_alerts: ['Alert 1'],
+    };
+
+    const selection = createDefaultLockinSelection(delta);
+    assert.equal(selection.includeMeta, true);
+    assert.equal(selection.includeRpg, true);
+    assert.deepEqual(selection.codexIndices, [0]);
+    assert.deepEqual(selection.knowledgeIndices, []);
+    assert.deepEqual(selection.arcMarkIndices, [0]);
+
+    const filtered = filterLockinDeltaBySelection(delta, {
+      ...selection,
+      includeMeta: false,
+      includeRpg: false,
+    });
+    assert.equal(filtered.summary_short, '');
+    assert.equal(filtered.no_repeat_checklist, '');
+    assert.deepEqual(filtered.rpg_delta, {});
+    assert.deepEqual(
+      filtered.codex_updates.map((c) => c.code),
+      ['CHAR_A'],
+    );
+    assert.equal(filtered.knowledge_updates.length, 0);
+    assert.equal(filtered.bridge_excerpt, 'Đoạn nối 200 từ bắt buộc giữ.');
+    assert.deepEqual(filtered.milestone_alerts, ['Alert 1']);
+  });
+});
+
+describe('codexGraph', () => {
+  const makeEntry = (
+    overrides: Partial<import('../src/types/database').CodexEntry>,
+  ): import('../src/types/database').CodexEntry => ({
+    id: overrides.id ?? overrides.code ?? 'id-1',
+    project_id: 'proj-1',
+    code: overrides.code ?? 'CHAR_TEST',
+    category: overrides.category ?? 'character',
+    name: overrides.name ?? 'Test',
+    aliases: overrides.aliases ?? [],
+    status: overrides.status ?? 'active',
+    one_line_index: overrides.one_line_index ?? 'Mô tả',
+    public_layer: overrides.public_layer ?? 'Công khai gốc',
+    secret_layer: overrides.secret_layer ?? 'Bí mật gốc',
+    voice_speech: overrides.voice_speech ?? '',
+    current_state: overrides.current_state ?? 'Trạng thái gốc',
+    metadata: overrides.metadata ?? {},
+    updated_at: '2026-12-29T00:00:00.000Z',
+  });
+
+  const makeChapter = (
+    chapterNum: number,
+    draft: string,
+  ): import('../src/types/database').ChapterRecord => ({
+    id: `ch-${chapterNum}`,
+    project_id: 'proj-1',
+    arc_code: '03.',
+    chapter_num: chapterNum,
+    title: `Chương ${chapterNum}`,
+    status: 'drafting',
+    outline_json: {
+      pov_code: 'CHAR_MC',
+      tone: 'tone_1',
+      premise: '',
+      cliffhanger_goal: '',
+      scene_cards: [],
+    },
+    scenes_json: [],
+    ai_clean_draft: draft,
+    human_final_draft: draft,
+    summary_short: '',
+    no_repeat_checklist: '',
+    bridge_excerpt: '',
+    delta_log: [],
+    word_count: draft.split(/\s+/).filter(Boolean).length,
+    locked_at: null,
+  });
+
+  it('resolveEntryStateAtChapter returns correct milestone without leaking future chapters', () => {
+    const entry = makeEntry({
+      code: 'CHAR_RYAN',
+      name: 'Ryan',
+      current_state: 'Trạng thái ban đầu',
+      metadata: {
+        progressions: [
+          {
+            id: 'p2',
+            chapter_num: 140,
+            note: 'Bị thương vai trái',
+            field: 'current_state',
+            created_at: '2026-12-29T02:00:00.000Z',
+          },
+          {
+            id: 'p1',
+            chapter_num: 135,
+            note: 'Ở cảng Bắc',
+            field: 'current_state',
+            created_at: '2026-12-29T01:00:00.000Z',
+          },
+        ],
+      },
+    });
+
+    assert.equal(resolveEntryStateAtChapter(entry, 138).current_state, 'Ở cảng Bắc');
+    assert.equal(resolveEntryStateAtChapter(entry, 142).current_state, 'Bị thương vai trái');
+    assert.equal(resolveEntryStateAtChapter(entry, 130).current_state, 'Trạng thái ban đầu');
+  });
+
+  it('getBidirectionalLinks returns outgoing links and automatic labeled incoming backlinks', () => {
+    const cardA = makeEntry({
+      id: 'a',
+      code: 'CHAR_VIVIAN',
+      name: 'Vivian',
+      metadata: {
+        linked_codes: ['FAC_VIOLET'],
+        relations: [{ target_code: 'FAC_VIOLET', label: 'Chủ hội' }],
+      },
+    });
+    const cardB = makeEntry({
+      id: 'b',
+      code: 'FAC_VIOLET',
+      name: 'Thương hội Violet',
+      category: 'faction',
+    });
+
+    const linksA = getBidirectionalLinks(cardA, [cardA, cardB]);
+    assert.equal(linksA.outgoing.length, 1);
+    assert.equal(linksA.outgoing[0]?.entry.code, 'FAC_VIOLET');
+    assert.equal(linksA.outgoing[0]?.label, 'Chủ hội');
+    assert.equal(linksA.incoming.length, 0);
+
+    const linksB = getBidirectionalLinks(cardB, [cardA, cardB]);
+    assert.equal(linksB.outgoing.length, 0);
+    assert.equal(linksB.incoming.length, 1);
+    assert.equal(linksB.incoming[0]?.entry.code, 'CHAR_VIVIAN');
+    assert.equal(linksB.incoming[0]?.label, 'Chủ hội');
+  });
+
+  it('computeCodexMentions counts exact Vietnamese word-boundary mentions and chaptersSinceLast', () => {
+    const an = makeEntry({
+      code: 'CHAR_AN',
+      name: 'An',
+      metadata: { case_sensitive: true },
+    });
+    const chapters = [
+      makeChapter(10, 'Đoàn xe đi trong an toàn tuyệt đối.'),
+      makeChapter(12, 'An mở cửa bước vào quán trà.'),
+      makeChapter(15, 'Một buổi chiều yên ả tại trấn nhỏ.'),
+      makeChapter(20, 'An rút kiếm trước cổng thành.'),
+    ];
+
+    const report = computeCodexMentions(an, chapters, 32);
+    assert.equal(report.totalChapters, 2);
+    assert.equal(report.lastChapterNum, 20);
+    assert.equal(report.chaptersSinceLast, 12);
+    assert.deepEqual(
+      report.chapterList.map((c) => c.chapterNum),
+      [20, 12],
+    );
+  });
+
+  it('commitAtomicLockinDelta automatically records a progression milestone for the locked chapter', async () => {
+    const savedCodex: import('../src/types/database').CodexEntry[] = [];
+    const entry = makeEntry({
+      id: 'c1',
+      code: 'CHAR_RYAN',
+      name: 'Ryan',
+      current_state: 'Đang ở ký túc xá',
+      metadata: {},
+    });
+    const chapter = makeChapter(137, 'Ryan tiến vào tháp thử luyện và bị thương nhẹ.');
+    const fakeAdapter = {
+      saveBackupSnapshot: async () => undefined,
+      saveChapter: async () => undefined,
+      saveCodexEntry: async (e: import('../src/types/database').CodexEntry) => {
+        savedCodex.push(e);
+      },
+      saveCodexHistory: async () => undefined,
+      saveKnowledgeEntry: async () => undefined,
+      saveRpgState: async () => undefined,
+      saveArcOutline: async () => undefined,
+      saveHumanEditDiff: async () => undefined,
+      savePipelineRun: async () => undefined,
+    } as unknown as import('../src/storage/StorageAdapter').StorageAdapter;
+
+    await commitAtomicLockinDelta(
+      {
+        summary_short: 'Ryan vào tháp.',
+        no_repeat_checklist: '',
+        bridge_excerpt: '',
+        rpg_delta: {},
+        codex_updates: [
+          {
+            code: 'CHAR_RYAN',
+            action: 'update',
+            current_state: 'Đang ở tháp thử luyện, bị thương nhẹ',
+          },
+        ],
+        knowledge_updates: [],
+        foreshadowing_updates: [],
+        arc_03_marks: [],
+        milestone_alerts: [],
+      },
+      {
+        adapter: fakeAdapter,
+        project: {
+          id: 'proj-1',
+          title: 'Test',
+          current_chapter: 137,
+          current_inworld_date: 'Ngày 1',
+          settings: {},
+          created_at: '2026-12-29T00:00:00.000Z',
+        },
+        chapter,
+        codexEntries: [entry],
+        knowledgeMatrix: [],
+        rpgState: null,
+        activeArc: null,
+        settings: {} as import('../src/types/database').StudioSettings,
+        ruleDocs: [],
+        allChapters: [chapter],
+      },
+    );
+
+    assert.equal(savedCodex.length, 1);
+    const progs = getCodexProgressions(savedCodex[0]);
+    assert.equal(progs.length, 1);
+    assert.equal(progs[0]?.chapter_num, 137);
+    assert.equal(progs[0]?.note, 'Đang ở tháp thử luyện, bị thương nhẹ');
+  });
+});
+
+
+
 
 

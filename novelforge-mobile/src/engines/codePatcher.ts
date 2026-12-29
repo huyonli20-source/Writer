@@ -8,6 +8,7 @@ import type {
   OutlineSpec,
   StyleErrorCard,
 } from '../types/pipeline';
+import { getCodexScanConfig, matchTermWithBoundaries } from './codexScanner';
 
 function preserveInitialCase(source: string, replacement: string): string {
   if (!source || !replacement) return replacement;
@@ -104,23 +105,29 @@ export function scanAliasesInOutline(
   const detectedMissed: string[] = [];
 
   for (const entry of codexEntries) {
-    if (entry.status === 'archived' || entry.category === 'relationship' || alreadySelected.has(entry.code)) {
+    if (
+      entry.status === 'archived' ||
+      entry.category === 'relationship' ||
+      entry.code.trim().toUpperCase() === 'REL_MATRIX' ||
+      alreadySelected.has(entry.code)
+    ) {
+      continue;
+    }
+    const config = getCodexScanConfig(entry);
+    if (config.tracking_mode === 'manual') {
       continue;
     }
     const terms = [entry.name, ...(entry.aliases ?? [])]
       .map((t) => (typeof t === 'string' ? t.trim() : ''))
       .filter((t) => t.length >= 2);
-    for (const term of terms) {
-      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      try {
-        const rx = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu');
-        if (rx.test(corpus)) {
-          detectedMissed.push(entry.code);
-          break;
-        }
-      } catch {
-        // Ignore malformed alias
-      }
+    const matched = terms.some((term) =>
+      matchTermWithBoundaries(corpus, term, {
+        caseSensitive: config.case_sensitive,
+        excludeTerms: config.exclude_terms,
+      }),
+    );
+    if (matched) {
+      detectedMissed.push(entry.code);
     }
   }
 

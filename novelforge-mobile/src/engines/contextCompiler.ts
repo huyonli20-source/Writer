@@ -10,6 +10,7 @@ import type {
   ToneKey,
 } from '../types/database';
 import type {
+  CodexScanTrace,
   CompiledPromptLayers,
   FogOfWarEntityResult,
   FogOfWarReport,
@@ -19,6 +20,8 @@ import type {
   PipelineStepKey,
 } from '../types/pipeline';
 import { runTier1Lint } from './tier1Linter';
+import { isLawEntry, scanCodexContext } from './codexScanner';
+import { resolveEntryStateAtChapter } from './codexGraph';
 import {
   extractRelevant00bBranches,
   extractSemantic00dMarkdown,
@@ -41,6 +44,8 @@ export interface CompileContextInput {
   aliasDetectedCodes?: string[];
   sceneDrafts?: Record<number, string>;
   selectedCodexCodes?: string[];
+  pinnedCodexCodes?: string[];
+  excludedCodexCodes?: string[];
   mode?: PipelineRunMode;
   sceneNo?: number;
   prePatchedHardCount?: number;
@@ -834,22 +839,6 @@ function extractCompactToneHeader(toneMd: string): string {
   return kept.join('\n').trim();
 }
 
-function scanCodexAliasesInText(text: string, codexEntries: CodexEntry[]): string[] {
-  if (!text.trim()) return [];
-  const lower = text.toLowerCase();
-  const hits = new Set<string>();
-  for (const c of codexEntries) {
-    if (c.status === 'archived' || c.category === 'relationship' || c.code === 'REL_MATRIX') continue;
-    const names = [c.name, ...(c.aliases ?? [])]
-      .map((n) => n.trim().toLowerCase())
-      .filter((n) => n.length >= 2);
-    if (names.some((n) => lower.includes(n))) {
-      hits.add(c.code);
-    }
-  }
-  return Array.from(hits);
-}
-
 export function compileThreeLayerContext(input: CompileContextInput): CompiledPromptLayers {
   const {
     ruleDocs,
@@ -866,6 +855,8 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     aliasDetectedCodes = [],
     sceneDrafts = {},
     selectedCodexCodes,
+    pinnedCodexCodes = [],
+    excludedCodexCodes = [],
     mode = 'scene_by_scene',
     sceneNo = 1,
     prePatchedHardCount = 0,
@@ -893,7 +884,22 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     if (!key) continue;
     hotCodexByCode.set(key, c);
   }
-  const hotCodex = Array.from(hotCodexByCode.values());
+  const hotCodex = Array.from(hotCodexByCode.values()).map((entry) => {
+    const resolved = resolveEntryStateAtChapter(entry, chapter.chapter_num);
+    if (
+      resolved.current_state === entry.current_state &&
+      resolved.public_layer === entry.public_layer &&
+      resolved.secret_layer === entry.secret_layer
+    ) {
+      return entry;
+    }
+    return {
+      ...entry,
+      current_state: resolved.current_state,
+      public_layer: resolved.public_layer,
+      secret_layer: resolved.secret_layer,
+    };
+  });
   const relationshipLines = codexEntries
     .filter(
       (c) => c.status !== 'archived' && (c.category === 'relationship' || c.code === 'REL_MATRIX'),
@@ -943,8 +949,8 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   const prevChapter1 = prevChapters[0] ?? null;
   const lastTwoChapters = prevChapters.slice(0, 2).reverse();
 
-  // Resolve present entities for current scene / chapter
-  const presentEntities = (() => {
+  // Resolve base present entities for current scene / chapter
+  const basePresentEntities = (() => {
     if (stepKey === 'step3_draft' && mode === 'scene_by_scene') {
       const sceneCodex = activeOutlineScene?.codex_codes ?? [];
       const sceneLaws = activeOutlineScene?.law_codes ?? [];
@@ -965,6 +971,45 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     }
     return hotCodex.filter((c) => c.status === 'active').map((c) => c.code);
   })();
+
+  let scannerTrace: CodexScanTrace | undefined;
+  let step3MatchedLaws: CodexEntry[] = [];
+  let presentEntities = basePresentEntities;
+
+  if (stepKey === 'step3_draft') {
+    const step3ScanText =
+      mode === 'scene_by_scene' && activeOutlineScene
+        ? [
+            ...(activeOutlineScene.beats ?? []).map((b) => b.text),
+            activeOutlineScene.scene_end_hook ?? '',
+          ].join('\n')
+        : mode === 'scene_by_scene' && fallbackSceneCard
+          ? `${fallbackSceneCard.title}\n${fallbackSceneCard.beat}`
+          : outlineSpec?.scenes?.length
+            ? outlineSpec.scenes
+                .map((s) => `${(s.beats ?? []).map((b) => b.text).join('\n')}\n${s.scene_end_hook ?? ''}`)
+                .join('\n')
+            : (chapter.outline_json?.scene_cards ?? [])
+                .map((s) => `${s.title}\n${s.beat}`)
+                .join('\n');
+
+    const step3Scan = scanCodexContext({
+      text: step3ScanText,
+      codexEntries: hotCodex,
+      baseSelectedCodes: basePresentEntities,
+      pinnedCodes: pinnedCodexCodes,
+      excludedCodes: excludedCodexCodes,
+      includeLaws: true,
+    });
+    scannerTrace = step3Scan.trace;
+    step3MatchedLaws = step3Scan.matchedLaws;
+    presentEntities = Array.from(
+      new Set([
+        ...step3Scan.matchedEntities.map((c) => c.code),
+        ...step3Scan.matchedLaws.map((c) => c.code),
+      ]),
+    );
+  }
 
   const fogOfWarReport = runFogOfWarPreProcessor({
     povCode,
@@ -1000,41 +1045,6 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       sharedParts.push(`--- WRITTEN CHAPTER TEXT ---\n${chapterDraftForShared}`);
     }
     return sharedParts.join('\n\n');
-  };
-
-  const escapeRegExp = (raw: string): string => raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-  const scanMatchedLaws = (haystackText: string): CodexEntry[] => {
-    if (!haystackText.trim()) return [];
-    const lower = haystackText.toLowerCase();
-    const upper = haystackText.toUpperCase();
-
-    return hotCodex.filter((c) => {
-      if (c.category !== 'mechanic_law' && !/^LAW_/i.test(c.code)) return false;
-
-      const codeUpper = c.code.trim().toUpperCase();
-      if (codeUpper) {
-        const codeRx = new RegExp(`(?<![A-Z0-9_])${escapeRegExp(codeUpper)}(?![A-Z0-9_])`);
-        if (codeRx.test(upper)) return true;
-      }
-
-      const mainName = c.name.trim().toLowerCase();
-      if (mainName.length >= 4 && lower.includes(mainName)) {
-        return true;
-      }
-
-      const matchedAliases = new Set<string>();
-      for (const rawAlias of c.aliases ?? []) {
-        const alias = rawAlias.trim().toLowerCase();
-        if (alias.length < 4 || alias === mainName || matchedAliases.has(alias)) continue;
-        if (lower.includes(alias)) {
-          matchedAliases.add(alias);
-          if (matchedAliases.size >= 2) return true;
-        }
-      }
-
-      return false;
-    });
   };
 
   // =========================================================================
@@ -1104,15 +1114,20 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
           : (activeArc?.parsed_sections.sec3_beat_clusters ?? []).slice(0, 2)),
       ].join('\n');
 
-      const matchedCodes = new Set(scanCodexAliasesInText(chapterContextForScan, hotCodex));
-      const matchedEntityCards = hotCodex.filter(
-        (c) => c.category !== 'mechanic_law' && matchedCodes.has(c.code),
-      );
-      const matchedLawCards = scanMatchedLaws(chapterContextForScan);
+      const step1Scan = scanCodexContext({
+        text: chapterContextForScan,
+        codexEntries: hotCodex,
+        pinnedCodes: pinnedCodexCodes,
+        excludedCodes: excludedCodexCodes,
+        includeLaws: true,
+      });
+      scannerTrace = step1Scan.trace;
+      const matchedEntityCards = step1Scan.matchedEntities;
+      const matchedLawCards = step1Scan.matchedLaws;
       const matchedLawCodes = new Set(matchedLawCards.map((l) => l.code));
       const unmatchedLawCards = hotCodex.filter(
         (c) =>
-          (c.category === 'mechanic_law' || /^LAW_/i.test(c.code)) &&
+          isLawEntry(c) &&
           !matchedLawCodes.has(c.code),
       );
       const extracted00b =
@@ -1178,17 +1193,21 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       const outlineRawText = outlineSpec
         ? JSON.stringify(outlineSpec)
         : priorStepOutputs.step1_outline || JSON.stringify(chapter.outline_json);
-      const scannedFromOutline = scanCodexAliasesInText(outlineRawText, hotCodex);
-      const selectedSet = new Set([...presentEntities, ...scannedFromOutline, ...aliasDetectedCodes]);
-      const selectedCards = hotCodex.filter(
-        (c) => c.category !== 'mechanic_law' && selectedSet.has(c.code),
-      );
-      const lawCards = hotCodex.filter(
-        (c) =>
-          (c.category === 'mechanic_law' || /^W\d+|^LAW_/i.test(c.code)) &&
-          (selectedSet.has(c.code) ||
-            (outlineSpec?.scenes ?? []).some((s) => (s.law_codes ?? []).includes(c.code))),
-      );
+      const step2Scan = scanCodexContext({
+        text: outlineRawText,
+        codexEntries: hotCodex,
+        baseSelectedCodes: [
+          ...presentEntities,
+          ...aliasDetectedCodes,
+          ...(outlineSpec?.scenes ?? []).flatMap((s) => s.law_codes ?? []),
+        ],
+        pinnedCodes: pinnedCodexCodes,
+        excludedCodes: excludedCodexCodes,
+        includeLaws: true,
+      });
+      scannerTrace = step2Scan.trace;
+      const selectedCards = step2Scan.matchedEntities;
+      const lawCards = step2Scan.matchedLaws;
       const doc00b = findDoc(ruleDocs, '00b');
       const extracted00b =
         !hasImportedLawCards && doc00b
@@ -1227,17 +1246,20 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       // STEP 4: MERGED LOGIC + STYLE AUDIT (1 cheap deepseek-chat call!)
       // Code already pre-patched deterministic 00d->00c hard errors before sending draft here.
       const writtenChapter = chapterDraftForShared;
-      const draftScanCodes = new Set([
-        ...scanCodexAliasesInText(writtenChapter, hotCodex),
-        ...aliasDetectedCodes,
-        ...(outlineSpec?.scenes ?? []).flatMap((s) => [...(s.codex_codes ?? []), ...(s.law_codes ?? [])]),
-      ]);
-      const usedCards = hotCodex.filter(
-        (c) => c.category !== 'mechanic_law' && draftScanCodes.has(c.code),
-      );
-      const matchedLaws = scanMatchedLaws(
-        `${writtenChapter}\n${(outlineSpec?.chapter_laws ?? []).join('\n')}`,
-      );
+      const step4Scan = scanCodexContext({
+        text: `${writtenChapter}\n${(outlineSpec?.chapter_laws ?? []).join('\n')}`,
+        codexEntries: hotCodex,
+        baseSelectedCodes: [
+          ...aliasDetectedCodes,
+          ...(outlineSpec?.scenes ?? []).flatMap((s) => [...(s.codex_codes ?? []), ...(s.law_codes ?? [])]),
+        ],
+        pinnedCodes: pinnedCodexCodes,
+        excludedCodes: excludedCodexCodes,
+        includeLaws: true,
+      });
+      scannerTrace = step4Scan.trace;
+      const usedCards = step4Scan.matchedEntities;
+      const matchedLaws = step4Scan.matchedLaws;
       const tier1 = runTier1Lint(writtenChapter, ruleDocs, activeTone);
       const tier1Summary = [
         prePatchedHardCount > 0
@@ -1376,13 +1398,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       }
     }
 
-    const neoLuat = hotCodex.filter(
-      (c) =>
-        c.category === 'mechanic_law' &&
-        (presentEntities.includes(c.code) ||
-          (activeOutlineScene?.law_codes ?? []).includes(c.code) ||
-          (fallbackSceneCard?.codex_codes ?? []).includes(c.code)),
-    );
+    const neoLuat = step3MatchedLaws;
     const chapterLaws = (outlineSpec?.chapter_laws ?? []).filter((x) => x && x.trim().length > 0);
     if (neoLuat.length > 0 || chapterLaws.length > 0) {
       l3.push(
@@ -1524,16 +1540,26 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     layer2RoleOrTone = getDocText(ruleDocs, 'skill_lockin');
 
     const finalDraftText = chapterDraftForShared;
-    const scannedDraftCodes = new Set(scanCodexAliasesInText(finalDraftText, hotCodex));
+    const step7Scan = scanCodexContext({
+      text: finalDraftText,
+      codexEntries: hotCodex,
+      baseSelectedCodes: [
+        ...presentEntities,
+        ...(outlineSpec?.scenes ?? []).flatMap((s) => s.codex_codes ?? []),
+      ],
+      pinnedCodes: pinnedCodexCodes,
+      excludedCodes: excludedCodexCodes,
+      includeLaws: true,
+    });
+    scannerTrace = step7Scan.trace;
     const draftUpper = finalDraftText.toUpperCase();
     const touchedSet = new Set([
-      ...presentEntities,
-      ...scannedDraftCodes,
-      ...(outlineSpec?.scenes ?? []).flatMap((s) => s.codex_codes ?? []),
+      ...step7Scan.matchedEntities.map((c) => c.code),
+      ...step7Scan.matchedLaws.map((c) => c.code),
     ]);
 
-    const touchedCodex = hotCodex.filter(
-      (c) => c.category !== 'mechanic_law' && c.category !== 'foreshadowing' && touchedSet.has(c.code),
+    const touchedCodex = step7Scan.matchedEntities.filter(
+      (c) => c.category !== 'foreshadowing' && !/^F-\d+/i.test(c.code),
     );
     const touchedForeshadowing = hotCodex.filter(
       (c) =>
@@ -1587,9 +1613,27 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       );
     }
 
+    const closedSetEntries = codexEntries
+      .filter(
+        (c) =>
+          (c.status === 'active' || c.status === 'dormant') &&
+          c.category !== 'relationship' &&
+          c.code.trim().toUpperCase() !== 'REL_MATRIX',
+      )
+      .slice(0, 60)
+      .map((c) => `${c.code}: ${c.name}`);
+
+    if (closedSetEntries.length > 0) {
+      l3.push(
+        '\n--- DANH SÁCH MÃ HỢP LỆ (CLOSED-SET — BẮT BUỘC DÙNG ĐÚNG MÃ, CHỈ TẠO MỚI KHI CHƯA CÓ) ---',
+        closedSetEntries.join(' | '),
+      );
+    }
+
     l3.push(
       '\n--- OUTPUT CONTRACT (JSON 1 DÒNG LockinDelta — CHỈ trả trường có biến động, bỏ mảng rỗng, bridge_excerpt code tự cắt) ---',
-      '{"summary_short":"<=120 từ","no_repeat_checklist":"...","bridge_excerpt":"","rpg_delta":{"stat_changes":{},"skill_updates":[],"currency_delta":{},"inventory_add":[],"inventory_remove":[]},"codex_updates":[{"code":"CHAR_MC","action":"update","current_state":"..."}],"knowledge_updates":[],"foreshadowing_updates":[],"arc_03_marks":[],"milestone_alerts":[]}',
+      'Chỉ ghi biến động thật sự xảy ra trong bản thảo và trích đúng nguyên văn 1 vế từ bản thảo vào "evidence_quote" làm bằng chứng.',
+      '{"summary_short":"<=120 từ","no_repeat_checklist":"...","bridge_excerpt":"","rpg_delta":{"stat_changes":{},"skill_updates":[],"currency_delta":{},"inventory_add":[],"inventory_remove":[],"evidence_quotes":[]},"codex_updates":[{"code":"CHAR_MC","action":"update","current_state":"...","evidence_quote":"trích nguyên văn 1 vế từ bản thảo"}],"knowledge_updates":[{"secret_code":"SEC_X","learned_by_entity":"CHAR_MC","since_chapter":1,"note":"...","evidence_quote":"trích nguyên văn 1 vế từ bản thảo"}],"foreshadowing_updates":[{"code":"F-001","status":"progressed","note":"...","evidence_quote":"trích nguyên văn 1 vế từ bản thảo"}],"arc_03_marks":[],"milestone_alerts":[]}',
     );
 
     layer3SurgicalDynamicPayload = l3.join('\n');
@@ -1631,6 +1675,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     layer3SurgicalDynamicPayload,
     hardFirewallBlocked: groupInfo.firewall,
     fogOfWarReport,
+    ...(scannerTrace ? { scannerTrace } : {}),
     prefixCacheKey: hashPrefix(groupInfo.group, layer1FrozenCachePrefix),
     prefixHash,
     estimatedLayer1Tokens,

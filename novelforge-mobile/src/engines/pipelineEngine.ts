@@ -36,6 +36,8 @@ import {
   scanAliasesInOutline,
 } from './codePatcher';
 import { compileThreeLayerContext } from './contextCompiler';
+import { getCodexProgressions } from './codexGraph';
+import { verifyAndNormalizeLockinDelta } from './extractionVerifier';
 import { applyArc03StatusMarks } from './markdownArcParser';
 import {
   computeBridgeExcerpt,
@@ -398,7 +400,12 @@ function applyParsedArtifactsToCheckpoint(
         : [],
       milestone_alerts: Array.isArray(parsed?.milestone_alerts) ? parsed.milestone_alerts : [],
     };
-    cp.lockin_delta = normalizedDelta;
+    cp.lockin_delta = verifyAndNormalizeLockinDelta(
+      normalizedDelta,
+      humanText,
+      ctx.codexEntries,
+      ctx.knowledgeMatrix,
+    );
     // Mandatory Checkpoint 2 visual preview before Atomic Commit!
     pauseAtCheckpoint = 'checkpoint2_lockin';
   }
@@ -610,6 +617,8 @@ export async function executePipelineStep(
           outlineSpec,
           sceneDrafts,
           selectedCodexCodes: selectedCodes,
+          pinnedCodexCodes: runningRun.checkpoint_data.pinned_codex_codes,
+          excludedCodexCodes: runningRun.checkpoint_data.excluded_codex_codes,
           mode: 'scene_by_scene',
           sceneNo: sc.scene_no,
         });
@@ -781,6 +790,8 @@ export async function executePipelineStep(
       aliasDetectedCodes,
       sceneDrafts: runningRun.checkpoint_data.scene_drafts,
       selectedCodexCodes: selectedCodes,
+      pinnedCodexCodes: runningRun.checkpoint_data.pinned_codex_codes,
+      excludedCodexCodes: runningRun.checkpoint_data.excluded_codex_codes,
       mode: effectiveMode,
       sceneNo: ctx.sceneNo ?? runningRun.checkpoint_data.active_scene_no ?? 1,
       prePatchedHardCount,
@@ -1041,6 +1052,33 @@ export async function commitAtomicLockinDelta(
     const idx = nextCodex.findIndex((c) => c.code.trim().toUpperCase() === cuCodeUpper);
     if (idx >= 0) {
       const before = structuredClone(nextCodex[idx]);
+      const nextCurrentState = cu.current_state ?? before.current_state;
+      let nextMetadata: Record<string, unknown> = { ...(before.metadata ?? {}) };
+      if (cu.current_state && cu.current_state.trim() && cu.current_state !== before.current_state) {
+        const existingProgressions = getCodexProgressions(before);
+        const matchIdx = existingProgressions.findIndex(
+          (p) => p.chapter_num === chapter.chapter_num && (p.field ?? 'current_state') === 'current_state',
+        );
+        const updatedProgressions =
+          matchIdx >= 0
+            ? existingProgressions.map((p, i) =>
+                i === matchIdx ? { ...p, note: cu.current_state!.trim() } : p,
+              )
+            : [
+                ...existingProgressions,
+                {
+                  id: createUuid(),
+                  chapter_num: chapter.chapter_num,
+                  note: cu.current_state.trim(),
+                  field: 'current_state' as const,
+                  created_at: now,
+                },
+              ];
+        nextMetadata = {
+          ...nextMetadata,
+          progressions: updatedProgressions,
+        };
+      }
       const updated: CodexEntry = {
         ...before,
         status:
@@ -1049,8 +1087,9 @@ export async function commitAtomicLockinDelta(
             : cu.action === 'dormant'
               ? 'dormant'
               : 'active',
-        current_state: cu.current_state ?? before.current_state,
+        current_state: nextCurrentState,
         one_line_index: cu.one_line_index ?? before.one_line_index,
+        metadata: nextMetadata,
         updated_at: now,
       };
       nextCodex[idx] = updated;

@@ -123,6 +123,7 @@ export interface LockinDelta {
     currency_delta?: Partial<{ gold: number; silver: number; copper: number; contribution: number }>;
     inventory_add?: Array<{ name: string; qty: string; location: string }>;
     inventory_remove?: string[];
+    evidence_quotes?: string[];
   };
   codex_updates: Array<{
     code: string;
@@ -134,6 +135,9 @@ export interface LockinDelta {
     public_layer?: string;
     secret_layer?: string;
     voice_speech?: string;
+    evidence_quote?: string;
+    verified_in_draft?: boolean;
+    resolved_from_code?: string;
   }>;
   knowledge_updates: Array<{
     secret_code: string;
@@ -141,15 +145,20 @@ export interface LockinDelta {
     learned_by_entity: string;
     since_chapter: number;
     note?: string;
+    evidence_quote?: string;
+    verified_in_draft?: boolean;
   }>;
   foreshadowing_updates: Array<{
     code: string; // F-xxx
     status: 'open' | 'progressed' | 'closed';
     note: string;
+    evidence_quote?: string;
+    verified_in_draft?: boolean;
   }>;
   arc_03_marks: Array<{
     cluster_id: string;
     new_status: string; // e.g. "[ĐANG CHẠY - Xong Ch.138]" or "[ĐÃ XONG - Ch.137-138]"
+    evidence_quote?: string;
   }>;
   milestone_alerts: string[]; // Triggers if 00a. upgrade is needed
 }
@@ -201,6 +210,8 @@ export interface PipelineCheckpointData {
   step_statuses: Record<PipelineStepKey, 'pending' | 'running' | 'completed' | 'failed'>;
   step_errors?: Partial<Record<PipelineStepKey, string>>;
   selected_codex_codes?: string[];
+  pinned_codex_codes?: string[];
+  excluded_codex_codes?: string[];
   selected_cluster_id?: string;
   active_scene_no?: number;
   // Section 5 structured artifacts
@@ -227,6 +238,26 @@ export interface PipelineRunRecord {
   checkpoint_data: PipelineCheckpointData;
   step_logs: PipelineStepLog[];
   updated_at: string;
+}
+
+export type CodexScanMatchReason = 'pinned' | 'always' | 'direct' | 'linked' | 'outline';
+
+export interface CodexScanMatchItem {
+  code: string;
+  name: string;
+  category: string;
+  reason: CodexScanMatchReason;
+  matchedTerm?: string;
+  linkedFrom?: string;
+  estimatedTokens: number;
+}
+
+export interface CodexScanTrace {
+  items: CodexScanMatchItem[];
+  droppedByBudget: string[];
+  excludedCodes: string[];
+  totalEstimatedTokens: number;
+  budgetTokens: number;
 }
 
 export interface FogOfWarEntityResult {
@@ -260,6 +291,7 @@ export interface CompiledPromptLayers {
   layer3SurgicalDynamicPayload: string;
   hardFirewallBlocked: string[];
   fogOfWarReport: FogOfWarReport;
+  scannerTrace?: CodexScanTrace;
   prefixCacheKey: string;
   prefixHash: string;
   estimatedLayer1Tokens: number;
