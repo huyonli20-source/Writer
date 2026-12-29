@@ -26,7 +26,7 @@ import {
 import { computeBridgeExcerpt, computeRetentionRate, countWords } from '../../engines/tier1Linter';
 import { ALL_RULE_DOC_OPTIONS } from '../../storage/pipelineMeta';
 import { createUuid } from '../../utils/uuid';
-import { CollapsibleSection, SheetActionFooter } from '../ui/MobilePrimitives';
+import { CollapsibleSection } from '../ui/MobilePrimitives';
 import type {
   ArcOutlineRecord,
   ChapterDeltaItem,
@@ -313,7 +313,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   return (
     <div className="space-y-4">
       {/* Sticky 4 Sub-Tabs (Horizontal Scroll — never clips at 375px) */}
-      <div className="sticky top-[57px] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2.5 pb-2.5 border-b sepia:border-[#DFD2B6]/80 dark:border-[#222733]/80 oled:border-[#1D2029] sepia:bg-[#F4ECD8]/95 dark:bg-[#0E1014]/95 oled:bg-black/95 backdrop-blur-md">
+      <div className="sticky top-[57px] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2.5 pb-2.5 border-b sepia:border-[#DFD2B6]/80 dark:border-[#222733]/80 oled:border-[#2A2A2A] sepia:bg-[#F4ECD8]/95 dark:bg-[#141414]/95 oled:bg-black/95 backdrop-blur-md">
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap">
           {(
             [
@@ -329,8 +329,8 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               onClick={() => setSubTab(tab.id)}
               className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === tab.id
-                  ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467] shadow-xs'
-                  : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-[#6F5F4B] dark:text-[#8E95A2]'
+                  ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8C5E1A] dark:text-[#60A5FA] shadow-xs'
+                  : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#212121] oled:border-[#1F232D] oled:bg-[#141414] text-[#6F5F4B] dark:text-[#A1A1AA]'
               }`}
             >
               {tab.label}
@@ -343,14 +343,14 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
       {subTab === 'errors' && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] tabular-nums">
+            <div className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] tabular-nums">
               {lintReport.errorCount} lỗi đỏ · {lintReport.warningCount} cảnh báo · {pendingSoftCount} gợi ý mềm
             </div>
             {lintReport.matches.length > 0 && (
               <button
                 type="button"
                 onClick={onApplyAllDeterministicFixes}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold nf-tap cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
               >
                 <Wand2 className="w-4 h-4" />
                 <span>Áp dụng sửa tất cả (0đ)</span>
@@ -361,7 +361,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           {/* Per-Scene AI Cliché Frequency Counter (> 2x/scene) */}
           {lintReport.sceneClicheAlerts.length > 0 && (
             <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-1 text-xs">
-              <div className="font-semibold text-amber-800 dark:text-[#E2B467]">
+              <div className="font-semibold text-amber-800 dark:text-[#60A5FA]">
                 Cảnh báo lặp từ tủ AI (&gt;2 lần trong cùng một cảnh)
               </div>
               <div className="flex flex-wrap gap-2 pt-0.5 font-mono text-[11px] text-amber-900 dark:text-amber-100">
@@ -385,7 +385,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   key={sp.id}
                   className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 text-xs ${
                     sp.undone
-                      ? 'sepia:border-[#DFD2B6] dark:border-[#242936] opacity-50 line-through'
+                      ? 'sepia:border-[#DFD2B6] dark:border-[#2F2F2F] opacity-50 line-through'
                       : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-900 dark:text-emerald-100'
                   }`}
                 >
@@ -411,14 +411,14 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           {softCards.length > 0 && (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#231B12] dark:text-[#EAE6DD]">
+                <span className="text-xs font-semibold text-[#231B12] dark:text-[#F3F3F3]">
                   Gợi ý sửa mềm (Văn phong &amp; Logic nhẹ · 0 tốn phí)
                 </span>
                 {pendingSoftCount > 0 && (
                   <button
                     type="button"
                     onClick={onAcceptAllSoftFixes}
-                    className="min-h-[44px] px-3.5 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold nf-tap cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
                   >
                     Chấp nhận tất cả ({pendingSoftCount})
                   </button>
@@ -427,23 +427,23 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               {softCards.map((card) => (
                 <div
                   key={card.id}
-                  className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] p-4 space-y-2 text-xs"
+                  className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] p-4 space-y-2 text-xs"
                 >
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#E2B467]">
+                    <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#60A5FA]">
                       {card.badge} · {card.action === 'DELETE' ? 'Xóa bỏ' : 'Thay thế'}
                     </span>
-                    <span className="text-[#6F5F4B] dark:text-[#8E95A2]">
+                    <span className="text-[#6F5F4B] dark:text-[#A1A1AA]">
                       {softStatusLabel[card.status] ?? card.status}
                     </span>
                   </div>
-                  <div className="text-[#231B12] dark:text-[#F3F0E8] leading-relaxed">“{card.quote}”</div>
+                  <div className="text-[#231B12] dark:text-[#F5F5F5] leading-relaxed">“{card.quote}”</div>
                   {card.action === 'REPLACE' && (
                     <div className="text-emerald-700 dark:text-emerald-400 leading-relaxed">
                       → “{card.replacement}”
                     </div>
                   )}
-                  <p className="text-[#6F5F4B] dark:text-[#8E95A2]">{card.reason}</p>
+                  <p className="text-[#6F5F4B] dark:text-[#A1A1AA]">{card.reason}</p>
                   {card.status === 'pending' && (
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
@@ -457,7 +457,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                       <button
                         type="button"
                         onClick={() => onRespondSoftFix(card, 'rejected')}
-                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#2E3545] text-xs font-medium text-[#5D4E3B] dark:text-[#B4BAC5] nf-tap cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#2E3545] text-xs font-medium text-[#5D4E3B] dark:text-[#B4B4B4] nf-tap cursor-pointer"
                       >
                         <X className="w-4 h-4" />
                         <span>Bỏ qua</span>
@@ -480,20 +480,20 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               {lintReport.matches.map((m) => (
                 <div
                   key={m.id}
-                  className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] p-4 space-y-2"
+                  className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] p-4 space-y-2"
                 >
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#E2B467]">
+                    <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#60A5FA]">
                       {m.ruleCode} · {m.label}
                     </span>
-                    <span className="text-[#6F5F4B] dark:text-[#8E95A2]">
+                    <span className="text-[#6F5F4B] dark:text-[#A1A1AA]">
                       {severityViMap[m.severity] ?? m.severity}
                     </span>
                   </div>
-                  <div className="text-sm font-medium text-[#231B12] dark:text-[#F3F0E8]">
+                  <div className="text-sm font-medium text-[#231B12] dark:text-[#F5F5F5]">
                     “{m.matchedText}”
                   </div>
-                  <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2]">{m.note}</p>
+                  <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">{m.note}</p>
                   {m.suggestions.length > 0 && (
                     <div className="flex flex-wrap gap-2 pt-1">
                       {m.suggestions.map((sug, idx) => (
@@ -501,7 +501,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                           key={idx}
                           type="button"
                           onClick={() => onApplySingleFix(m, sug)}
-                          className="min-h-[44px] px-3.5 rounded-xl border border-[#C89B54]/45 bg-[#C89B54]/12 text-xs font-medium text-[#231B12] dark:text-[#EAE6DD] hover:bg-[#C89B54]/22 nf-tap cursor-pointer"
+                          className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-xs font-medium text-[#231B12] dark:text-[#F3F3F3] sepia:hover:bg-[#C89B54]/22 dark:hover:bg-[#3B82F6]/28 nf-tap cursor-pointer"
                         >
                           → {sug || '(Xóa bỏ cụm này)'}
                         </button>
@@ -549,16 +549,16 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             return (
               <div
                 key={issue.id}
-                className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-3.5 space-y-2 text-xs"
+                className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 space-y-2 text-xs"
               >
-                <div className="flex items-center gap-2 font-mono text-[11px] text-amber-700 dark:text-[#D4A359]">
+                <div className="flex items-center gap-2 font-mono text-[11px] text-amber-700 dark:text-[#60A5FA]">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     {issue.sourceRule} ↔ {issue.targetRule}
                   </span>
                 </div>
-                <p className="text-neutral-800 dark:text-[#EAE6DD]">{issue.summary}</p>
-                <p className="text-neutral-500 dark:text-[#8E95A2]">{issue.recommendation}</p>
+                <p className="text-neutral-800 dark:text-[#F3F3F3]">{issue.summary}</p>
+                <p className="text-neutral-500 dark:text-[#A1A1AA]">{issue.recommendation}</p>
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
                   <button
                     type="button"
@@ -568,7 +568,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                         issue.sourceRule,
                       ])
                     }
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-[#C89B54]/45 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-xs font-semibold hover:bg-[#C89B54]/20 nf-tap cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] text-xs font-semibold sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 nf-tap cursor-pointer"
                   >
                     <span>Sửa trong {issue.sourceRule} →</span>
                   </button>
@@ -580,7 +580,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                         issue.matchedText ?? '',
                       ])
                     }
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#171B25] text-[#2A2117] dark:text-[#D5D0C5] text-xs font-semibold hover:border-[#C89B54] nf-tap cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#242424] text-[#2A2117] dark:text-[#D4D4D8] text-xs font-semibold sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap cursor-pointer"
                   >
                     <span>Xem luật {issue.targetRule} →</span>
                   </button>
@@ -590,10 +590,10 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           })}
 
           {/* Embedded Kho luật & Tông Editor */}
-          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-4 space-y-3">
+          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8]">
-                <FileCode2 className="w-4 h-4 text-[#C89B54]" />
+              <div className="flex items-center gap-2 text-xs font-semibold text-neutral-900 dark:text-[#F5F5F5]">
+                <FileCode2 className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                 <span>Kho luật &amp; Tông (00a–00d · Tông 1–4 · Kỹ năng bước)</span>
               </div>
               {ruleSavedMsg && (
@@ -606,7 +606,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             <select
               value={selectedRuleKey}
               onChange={(e) => setSelectedRuleKey(e.target.value as RuleDocKey)}
-              className="w-full min-h-[42px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0D1016] text-xs text-neutral-900 dark:text-[#F3F0E8]"
+              className="w-full min-h-[42px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] text-xs text-neutral-900 dark:text-[#F5F5F5]"
             >
               {(
                 [
@@ -660,11 +660,11 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               value={ruleDraft}
               onChange={(e) => setRuleDraft(e.target.value)}
               spellCheck={false}
-              className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0D1016] p-3 font-mono text-xs leading-relaxed text-neutral-800 dark:text-[#E5E2D9] focus:outline-none focus:border-[#C89B54]"
+              className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-3 font-mono text-xs leading-relaxed text-neutral-800 dark:text-[#ECECEC] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
             />
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+              <span className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
                 Tự động kiểm tra xung đột từ cấm ngay khi bạn chỉnh sửa.
               </span>
               <button
@@ -690,7 +690,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   setRuleSavedMsg(`Đã lưu ${payload.title}`);
                   setTimeout(() => setRuleSavedMsg(null), 1800);
                 }}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#D4A359] cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>Lưu tài liệu luật</span>
@@ -704,14 +704,14 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
       {subTab === 'lockin' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+            <span className="text-xs text-neutral-500 dark:text-[#A1A1AA]">
               Tỷ lệ giữ văn AI hiện tại: <strong className="font-mono">{liveRetention}%</strong>
             </span>
             <button
               type="button"
               disabled={isPipelineRunning}
               onClick={onRunStep7ExtractDelta}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-[#C89B54]/60 text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] hover:bg-[#C89B54]/10 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] sepia:hover:bg-[#C89B54]/10 dark:hover:bg-[#3B82F6]/15 disabled:opacity-50 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>Trợ lý trích xuất biến động (Bước 7)</span>
@@ -719,9 +719,9 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           </div>
 
           {/* Summary & No-Repeat Checklist */}
-          <div className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] p-4 space-y-3">
+          <div className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] p-4 space-y-3">
             <label className="block space-y-1.5 text-xs">
-              <span className="font-semibold text-[#231B12] dark:text-[#D5D0C5]">
+              <span className="font-semibold text-[#231B12] dark:text-[#D4D4D8]">
                 Tóm tắt ngắn chương này (≤120 từ)
               </span>
               <textarea
@@ -733,11 +733,11 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   scheduleMetaSave({ summary_short: val });
                 }}
                 onBlur={flushPendingMetaSave}
-                className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#262B38] dark:bg-[#0F1218] oled:bg-black p-3 text-xs text-[#231B12] dark:text-[#F3F0E8] focus:outline-none focus:border-[#C89B54]"
+                className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#171717] oled:bg-black p-3 text-xs text-[#231B12] dark:text-[#F5F5F5] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
               />
             </label>
             <label className="block space-y-1.5 text-xs">
-              <span className="font-semibold text-[#231B12] dark:text-[#D5D0C5]">
+              <span className="font-semibold text-[#231B12] dark:text-[#D4D4D8]">
                 Danh sách chi tiết cấm lặp ở chương sau
               </span>
               <textarea
@@ -749,7 +749,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   scheduleMetaSave({ no_repeat_checklist: val });
                 }}
                 onBlur={flushPendingMetaSave}
-                className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#262B38] dark:bg-[#0F1218] oled:bg-black p-3 text-xs text-[#231B12] dark:text-[#F3F0E8] focus:outline-none focus:border-[#C89B54]"
+                className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#171717] oled:bg-black p-3 text-xs text-[#231B12] dark:text-[#F5F5F5] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
               />
             </label>
           </div>
@@ -767,11 +767,11 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
 
           {/* Trạm dừng 2 Xem trước biến động */}
           {lockinDelta && (
-            <div className="rounded-2xl border border-[#C89B54]/60 bg-[#C89B54]/10 p-4 space-y-2 text-xs">
-              <div className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+            <div className="rounded-2xl border sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 p-4 space-y-2 text-xs">
+              <div className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5]">
                 Trạm dừng 2 · Xem trước biến động sẵn sàng xác nhận lưu
               </div>
-              <div className="text-xs font-medium text-[#8E5E1E] dark:text-[#E2B467]">
+              <div className="text-xs font-medium text-[#8E5E1E] dark:text-[#60A5FA]">
                 Hồ sơ: {lockinDelta.codex_updates.length} · Nhận thức:{' '}
                 {lockinDelta.knowledge_updates.length} · Phục bút:{' '}
                 {lockinDelta.foreshadowing_updates.length} · Đánh dấu Chặng 03:{' '}
@@ -786,20 +786,20 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           )}
 
           {/* Biến động chờ duyệt -> Hồ sơ truyện & Lịch sử */}
-          <div className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] p-4 space-y-3">
-            <h4 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+          <div className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] p-4 space-y-3">
+            <h4 className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5]">
               Biến động chờ duyệt → Hồ sơ truyện &amp; Lịch sử
             </h4>
             {chapter.delta_log.length === 0 ? (
-              <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2]">Không có biến động nào đang chờ duyệt.</p>
+              <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">Không có biến động nào đang chờ duyệt.</p>
             ) : (
               chapter.delta_log.map((delta) => (
                 <div
                   key={delta.id}
-                  className="rounded-xl border sepia:border-[#EAE0C8] sepia:bg-[#F4ECD8]/70 dark:border-[#212633] dark:bg-[#0F1218] oled:bg-black p-3 flex items-start justify-between gap-3"
+                  className="rounded-xl border sepia:border-[#EAE0C8] sepia:bg-[#F4ECD8]/70 dark:border-[#212633] dark:bg-[#171717] oled:bg-black p-3 flex items-start justify-between gap-3"
                 >
                   <div className="space-y-0.5 text-xs min-w-0">
-                    <div className="font-mono text-xs font-semibold text-[#8E5E1E] dark:text-[#E2B467]">
+                    <div className="font-mono text-xs font-semibold text-[#8E5E1E] dark:text-[#60A5FA]">
                       {delta.entity_code} ·{' '}
                       {delta.change_type === 'archived'
                         ? 'Lưu trữ'
@@ -807,8 +807,8 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                           ? 'Tạo mới'
                           : 'Cập nhật'}
                     </div>
-                    <div className="text-[#231B12] dark:text-[#EAE6DD]">{delta.summary}</div>
-                    <div className="text-[#6F5F4B] dark:text-[#8E95A2]">{delta.after_state}</div>
+                    <div className="text-[#231B12] dark:text-[#F3F3F3]">{delta.summary}</div>
+                    <div className="text-[#6F5F4B] dark:text-[#A1A1AA]">{delta.after_state}</div>
                   </div>
                   <button
                     type="button"
@@ -817,7 +817,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                     className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold nf-tap shrink-0 cursor-pointer ${
                       delta.applied
                         ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                        : 'bg-[#C89B54]/18 text-[#8E5E1E] dark:text-[#E2B467] hover:bg-[#C89B54]/28'
+                        : 'sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8E5E1E] dark:text-[#60A5FA] sepia:hover:bg-[#C89B54]/28 dark:hover:bg-[#3B82F6]/30'
                     }`}
                   >
                     {delta.applied ? <Check className="w-4 h-4" /> : 'Áp dụng'}
@@ -849,7 +849,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   setDriveBackupBusy(false);
                 }
               }}
-              className="w-full min-h-[46px] rounded-2xl border border-[#C89B54]/45 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[#C89B54]/20 disabled:opacity-50 nf-tap cursor-pointer"
+              className="w-full min-h-[46px] rounded-2xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] text-xs font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 disabled:opacity-50 nf-tap cursor-pointer"
             >
               {driveBackupBusy ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -876,44 +876,51 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             </div>
           )}
 
-          {/* Thumb-Zone Sticky Khóa sổ chương CTA */}
-          <SheetActionFooter>
+          {/* Static Khóa sổ chương CTA (never floats over textarea when scrolling) */}
+          <div className="mt-4 p-2.5 rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414]">
             <button
               type="button"
               disabled={locking}
               onClick={handleLock}
-              className="w-full min-h-[48px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#d5a962] disabled:opacity-50 nf-tap cursor-pointer"
+              className="w-full min-h-[52px] px-4 py-2 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white flex flex-col items-center justify-center gap-0.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-50 nf-tap cursor-pointer"
             >
-              <Lock className="w-4 h-4 shrink-0" />
-              <span className="truncate">
-                {locking
-                  ? 'Đang xác nhận lưu & khóa sổ...'
-                  : lockinDelta
-                    ? `Khóa sổ Ch.${chapter.chapter_num} (Lưu 4 bước · ${liveRetention}%)`
-                    : `Khóa sổ Ch.${chapter.chapter_num} · Sao lưu & Nhật ký (${liveRetention}%)`}
+              <span className="inline-flex items-center gap-2 text-sm font-semibold">
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>
+                  {locking
+                    ? 'Đang khóa sổ...'
+                    : `Khóa sổ Ch.${chapter.chapter_num}`}
+                </span>
               </span>
+              {!locking && (
+                <span className="text-[11px] font-medium opacity-80 font-mono tabular-nums">
+                  {lockinDelta
+                    ? `Lưu 4 bước · ${liveRetention}% giữ văn AI`
+                    : `${liveRetention}% giữ văn AI`}
+                </span>
+              )}
             </button>
-          </SheetActionFooter>
+          </div>
         </div>
       )}
 
       {/* TAB 4: NHẬT KÝ SỬA TAY & TIẾN HÓA 5 CHƯƠNG */}
       {subTab === 'evolution' && (
         <div className="space-y-4">
-          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-4 space-y-3">
+          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <GitCompare className="w-4 h-4 text-[#C89B54]" />
+                <GitCompare className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                 <div>
-                  <div className="text-xs font-medium text-neutral-900 dark:text-[#F3F0E8]">
+                  <div className="text-xs font-medium text-neutral-900 dark:text-[#F5F5F5]">
                     Nhật ký sửa tay · Tiến hóa 5 chương
                   </div>
-                  <div className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                  <div className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
                     Ch.{chapter.chapter_num} hiện tại: giữ {liveRetention}% văn AI (chưa khóa sổ)
                   </div>
                 </div>
               </div>
-              <div className="font-mono tabular-nums text-lg font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+              <div className="font-mono tabular-nums text-lg font-semibold text-[#9A6B26] dark:text-[#60A5FA]">
                 {avgRetention}%
               </div>
             </div>
@@ -951,7 +958,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   suggestions,
                 });
               }}
-              className="w-full min-h-[42px] rounded-xl bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#E2B467] text-xs font-semibold hover:bg-[#C89B54]/25 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[42px] rounded-xl sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold sepia:hover:bg-[#C89B54]/25 dark:hover:bg-[#3B82F6]/30 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>Phân tích thói quen sửa tay ({recentFiveDiffs.length} chương gần nhất)</span>
@@ -959,16 +966,16 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           </div>
 
           {batchAnalysis && (
-            <div className="rounded-2xl border border-[#C89B54]/50 bg-[#C89B54]/8 p-4 space-y-2.5 text-xs">
+            <div className="rounded-2xl border sepia:border-[#C89B54]/50 dark:border-[#3B82F6]/50 bg-[#C89B54]/8 p-4 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                   Kết quả phân tích nhật ký sửa tay ({batchAnalysis.analyzedCount} chương)
                 </span>
-                <span className="font-mono tabular-nums text-[11px] text-[#9A6B26] dark:text-[#D4A359]">
+                <span className="font-mono tabular-nums text-[11px] text-[#9A6B26] dark:text-[#60A5FA]">
                   Chênh lệch {batchAnalysis.avgWordDelta >= 0 ? `+${batchAnalysis.avgWordDelta}` : batchAnalysis.avgWordDelta} từ/mẫu
                 </span>
               </div>
-              <p className="text-neutral-700 dark:text-[#D5D0C5]">{batchAnalysis.trendLabel}</p>
+              <p className="text-neutral-700 dark:text-[#D4D4D8]">{batchAnalysis.trendLabel}</p>
               <ul className="space-y-1 list-disc pl-4 text-neutral-600 dark:text-[#A6ADB9]">
                 {batchAnalysis.suggestions.map((sug, i) => (
                   <li key={i}>{sug}</li>
@@ -981,7 +988,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                     setSelectedRuleKey('00d');
                     setSubTab('deadlock');
                   }}
-                  className="min-h-[36px] px-3 rounded-xl border border-[#C89B54]/60 text-xs font-medium text-[#8E5E1E] dark:text-[#D4A359] hover:bg-[#C89B54]/15 cursor-pointer"
+                  className="min-h-[36px] px-3 rounded-xl border sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 text-xs font-medium text-[#8E5E1E] dark:text-[#60A5FA] sepia:hover:bg-[#C89B54]/15 dark:hover:bg-[#3B82F6]/18 cursor-pointer"
                 >
                   Sửa luật 00d &amp; Kiểm tra xung đột
                 </button>
@@ -991,7 +998,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                     setSelectedRuleKey('tone_2');
                     setSubTab('deadlock');
                   }}
-                  className="min-h-[36px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] text-xs font-medium text-neutral-700 dark:text-[#D5D0C5] cursor-pointer"
+                  className="min-h-[36px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-neutral-700 dark:text-[#D4D4D8] cursor-pointer"
                 >
                   Tinh chỉnh Tông 2
                 </button>
@@ -1001,13 +1008,13 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
 
           {/* 4 SKILL BẢO TRÌ & TIẾN HÓA AI (ĐỌC TRỰC TIẾP TỪ TÀI LIỆU LUẬT) */}
           {settings && (
-            <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-4 space-y-3 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 font-semibold text-neutral-900 dark:text-[#F3F0E8]">
-                  <Wand2 className="w-4 h-4 text-[#C89B54]" />
+            <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 font-semibold text-neutral-900 dark:text-[#F5F5F5]">
+                  <Wand2 className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
                   <span>Trợ lý Bảo trì &amp; Tiến hóa (4 Skill)</span>
                 </div>
-                <span className="text-[10px] font-mono text-neutral-400">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md sepia:bg-[#EAE0C8] dark:bg-[#262626] oled:bg-[#212121] text-[10px] font-mono text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap shrink-0">
                   {(() => {
                     const slot = resolveMaintenanceSlot(settings);
                     return `${slot.provider} · ${slot.model}`;
@@ -1027,8 +1034,8 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                       onClick={() => setSelectedMaintTask(task.key)}
                       className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
                         selectedMaintTask === task.key
-                          ? 'border-[#C89B54] bg-[#C89B54]/12 text-[#8E5E1E] dark:text-[#E2B467]'
-                          : 'sepia:border-[#DFD2B6] dark:border-[#242936] text-neutral-600 dark:text-[#A6ADB9]'
+                          ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-[#8E5E1E] dark:text-[#60A5FA]'
+                          : 'sepia:border-[#DFD2B6] dark:border-[#2F2F2F] text-neutral-600 dark:text-[#A6ADB9]'
                       }`}
                     >
                       <div className="font-semibold text-[11px] truncate">{task.shortLabel}</div>
@@ -1040,7 +1047,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                 })}
               </div>
 
-              <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2] leading-relaxed">
+              <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] leading-relaxed">
                 {MAINTENANCE_TASKS.find((t) => t.key === selectedMaintTask)?.description}
               </p>
 
@@ -1048,7 +1055,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                 value={maintNote}
                 onChange={(e) => setMaintNote(e.target.value)}
                 placeholder="Ghi chú trọng tâm (tùy chọn — vd: tập trung lỗi lặp từ cảnh đánh nhau)..."
-                className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs"
+                className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
               />
 
               <button
@@ -1084,7 +1091,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                     setMaintBusy(false);
                   }
                 }}
-                className="w-full min-h-[42px] rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold hover:bg-[#d5a962] disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[42px] rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 {maintBusy ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1105,12 +1112,12 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               )}
 
               {maintOutput && (
-                <div className="rounded-xl border border-[#C89B54]/40 sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] p-3 space-y-2">
+                <div className="rounded-xl border sepia:border-[#C89B54]/40 dark:border-[#3B82F6]/40 sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
+                    <span className="font-semibold text-neutral-900 dark:text-[#F5F5F5] truncate">
                       {maintOutput.taskTitle}
                     </span>
-                    <span className="font-mono text-[#9A6B26] dark:text-[#D4A359] shrink-0">
+                    <span className="font-mono text-[#9A6B26] dark:text-[#60A5FA] shrink-0">
                       {maintOutput.tokens} tok · ${maintOutput.costUsd.toFixed(4)}
                     </span>
                   </div>
@@ -1126,20 +1133,20 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             {recentFiveDiffs.map((diff) => (
               <details
                 key={diff.id}
-                className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-3.5 group"
+                className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 group"
               >
                 <summary className="list-none cursor-pointer space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                    <span className="font-mono font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                       Chương {diff.chapter_num}
                     </span>
-                    <span className="font-mono tabular-nums text-[#9A6B26] dark:text-[#D4A359]">
+                    <span className="font-mono tabular-nums text-[#9A6B26] dark:text-[#60A5FA]">
                       Giữ văn AI {diff.retention_rate}%
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#1B202C] overflow-hidden">
+                  <div className="h-1.5 rounded-full sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#262626] overflow-hidden">
                     <div
-                      className="h-full bg-[#C89B54]"
+                      className="h-full sepia:bg-[#C89B54] dark:bg-[#3B82F6]"
                       style={{ width: `${Math.min(100, Math.max(0, diff.retention_rate))}%` }}
                     />
                   </div>
@@ -1154,10 +1161,10 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                     </p>
                   </div>
                   <div className="space-y-1">
-                    <div className="text-[11px] font-medium text-[#9A6B26] dark:text-[#D4A359]">
+                    <div className="text-[11px] font-medium text-[#9A6B26] dark:text-[#60A5FA]">
                       Bản thảo tác giả chốt cuối
                     </div>
-                    <p className="text-neutral-800 dark:text-[#EAE6DD] leading-relaxed">
+                    <p className="text-neutral-800 dark:text-[#F3F3F3] leading-relaxed">
                       {diff.human_text}
                     </p>
                   </div>

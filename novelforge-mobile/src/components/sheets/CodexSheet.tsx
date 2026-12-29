@@ -497,7 +497,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     <div className="space-y-4">
       {/* Sticky 5 Sub-tabs (hidden when unified inside Hồ sơ & Chặng full-screen view) */}
       {!hideInternalTabBar && (
-        <div className="sticky top-[57px] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2.5 pb-2.5 border-b sepia:border-[#DFD2B6]/80 dark:border-[#222733]/80 oled:border-[#1D2029] sepia:bg-[#F4ECD8]/95 dark:bg-[#0E1014]/95 oled:bg-black/95 backdrop-blur-md">
+        <div className="sticky top-[57px] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2.5 pb-2.5 border-b sepia:border-[#DFD2B6]/80 dark:border-[#222733]/80 oled:border-[#2A2A2A] sepia:bg-[#F4ECD8]/95 dark:bg-[#141414]/95 oled:bg-black/95 backdrop-blur-md">
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap">
             {(
               [
@@ -514,8 +514,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 onClick={() => setSubTab(tab.id)}
                 className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
                   subTab === tab.id
-                    ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467] shadow-xs'
-                    : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-[#6F5F4B] dark:text-[#8E95A2]'
+                    ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8C5E1A] dark:text-[#60A5FA] shadow-xs'
+                    : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#212121] oled:border-[#1F232D] oled:bg-[#141414] text-[#6F5F4B] dark:text-[#A1A1AA]'
                 }`}
               >
                 {tab.label}
@@ -535,8 +535,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               onClick={() => setCategoryFilter('all')}
               className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
                 categoryFilter === 'all'
-                  ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8E5E1E] dark:text-[#E2B467]'
-                  : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#262B38] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] text-[#5D4E3B] dark:text-[#A6ADB9]'
+                  ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8E5E1E] dark:text-[#60A5FA]'
+                  : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] text-[#5D4E3B] dark:text-[#A6ADB9]'
               }`}
             >
               Tất cả ({codexEntries.filter((e) => e.status !== 'archived').length})
@@ -548,8 +548,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 onClick={() => setCategoryFilter(c.value)}
                 className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
                   categoryFilter === c.value
-                    ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8E5E1E] dark:text-[#E2B467]'
-                    : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#262B38] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] text-[#5D4E3B] dark:text-[#A6ADB9]'
+                    ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8E5E1E] dark:text-[#60A5FA]'
+                    : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] text-[#5D4E3B] dark:text-[#A6ADB9]'
                 }`}
               >
                 {c.label}
@@ -581,7 +581,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             <button
               type="button"
               onClick={handleCreateCodex}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-[#C89B54]/18 text-[#8E5E1E] dark:text-[#E2B467] text-xs font-semibold hover:bg-[#C89B54]/28 nf-tap cursor-pointer"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold sepia:hover:bg-[#C89B54]/28 dark:hover:bg-[#3B82F6]/30 nf-tap cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Thêm hồ sơ</span>
@@ -595,7 +595,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Tìm theo tên, mã (CHAR_...), alias hoặc tóm tắt..."
             aria-label="Tìm kiếm hồ sơ Codex"
-            className="w-full min-h-[42px] rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#262B38] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] px-3.5 text-xs focus:outline-none focus:border-[#C89B54]"
+            className="w-full min-h-[42px] rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] px-3.5 text-xs focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
           />
 
           {/* Local 01. File Import Preview */}
@@ -626,7 +626,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 </button>
               </div>
               {pendingImport.parsed.items.length > 0 ? (
-                <div className="max-h-32 overflow-y-auto rounded-xl sepia:bg-[#FAF5E8]/85 dark:bg-[#121620] border border-emerald-500/20 p-2 space-y-1 font-mono text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
+                <div className="max-h-32 overflow-y-auto rounded-xl sepia:bg-[#FAF5E8]/85 dark:bg-[#1A1A1A] border border-emerald-500/20 p-2 space-y-1 font-mono text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
                   {pendingImport.parsed.items.slice(0, 12).map((it) => (
                     <div key={it.code} className="truncate">
                       [{it.code}] {it.name} ({it.status === 'dormant' ? 'Tạm khuất' : it.category}) — {it.current_state}
@@ -665,7 +665,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           {editingEntry && (
             <form
               onSubmit={handleSaveEntryForm}
-              className="rounded-2xl border border-[#C89B54]/60 sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#141720] p-4 space-y-3"
+              className="rounded-2xl border sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#212121] p-4 space-y-3"
             >
               {codexFormError && (
                 <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
@@ -677,14 +677,14 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   value={editingEntry.code}
                   onChange={(e) => setEditingEntry({ ...editingEntry, code: e.target.value })}
                   placeholder="Mã (vd: CHAR_MC)"
-                  className="min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs font-mono"
+                  className="min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono"
                 />
                 <select
                   value={editingEntry.category}
                   onChange={(e) =>
                     setEditingEntry({ ...editingEntry, category: e.target.value as CodexCategory })
                   }
-                  className="min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-2.5 text-xs"
+                  className="min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-xs"
                 >
                   {CATEGORIES.map((c) => (
                     <option key={c.value} value={c.value}>
@@ -700,7 +700,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                       status: e.target.value as CodexEntry['status'],
                     })
                   }
-                  className="min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-2.5 text-xs"
+                  className="min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-xs"
                 >
                   <option value="active">Đang dùng (01.)</option>
                   <option value="dormant">Tạm khuất</option>
@@ -711,13 +711,13 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 value={editingEntry.name}
                 onChange={(e) => setEditingEntry({ ...editingEntry, name: e.target.value })}
                 placeholder="Tên nhân vật / địa điểm / phục bút"
-                className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs"
+                className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
               />
               <input
                 value={editingAliasesText}
                 onChange={(e) => setEditingAliasesText(e.target.value)}
                 placeholder="Biệt danh / Aliases (cách nhau dấu phẩy để quét tự động ở Bước 2)"
-                className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs"
+                className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
               />
               <input
                 value={editingEntry.one_line_index}
@@ -725,7 +725,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   setEditingEntry({ ...editingEntry, one_line_index: e.target.value })
                 }
                 placeholder="Tóm tắt 1 dòng (<15 từ gửi cho Bước 1 Lập dàn ý)"
-                className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs"
+                className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
               />
               <textarea
                 rows={2}
@@ -734,27 +734,27 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   setEditingEntry({ ...editingEntry, current_state: e.target.value })
                 }
                 placeholder="Trạng thái hiện tại (1–2 câu ở mốc chương đang viết)"
-                className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] p-2.5 text-xs"
+                className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-2.5 text-xs"
               />
               <textarea
                 rows={2}
                 value={editingEntry.public_layer}
                 onChange={(e) => setEditingEntry({ ...editingEntry, public_layer: e.target.value })}
                 placeholder="Vỏ bọc bên ngoài (thông tin công khai người khác nhìn thấy)"
-                className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] p-2.5 text-xs"
+                className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-2.5 text-xs"
               />
               <textarea
                 rows={2}
                 value={editingEntry.secret_layer}
                 onChange={(e) => setEditingEntry({ ...editingEntry, secret_layer: e.target.value })}
                 placeholder="Bí mật ẩn (chỉ mở cho góc nhìn đã biết theo Ma trận nhận thức)"
-                className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] p-2.5 text-xs"
+                className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-2.5 text-xs"
               />
               <input
                 value={editingEntry.voice_speech}
                 onChange={(e) => setEditingEntry({ ...editingEntry, voice_speech: e.target.value })}
                 placeholder="Khẩu khí / xưng hô / phản ứng đặc trưng"
-                className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs"
+                className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
               />
               <div className="flex justify-end gap-2">
                 <button
@@ -769,7 +769,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>Lưu hồ sơ</span>
@@ -781,7 +781,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           {/* Active Entries List */}
           <div className="space-y-2.5">
             {activeEntries.length === 0 && (
-              <p className="text-xs text-neutral-500 dark:text-[#8E95A2] text-center py-4">
+              <p className="text-xs text-neutral-500 dark:text-[#A1A1AA] text-center py-4">
                 Không tìm thấy hồ sơ Codex phù hợp.
               </p>
             )}
@@ -790,27 +790,27 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               return (
                 <div
                   key={entry.id}
-                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] overflow-hidden"
+                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] overflow-hidden"
                 >
                   <button
                     type="button"
                     onClick={() => toggleCodexExpand(entry.id)}
                     className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-neutral-50/70 dark:hover:bg-[#171B26] transition-colors cursor-pointer"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#C89B54]/14 text-[#9A6B26] dark:text-[#D4A359] shrink-0">
-                          {entry.code}
-                        </span>
-                        <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5] line-clamp-1 min-w-0 flex-1">
                           {entry.name}
                         </span>
-                        <span className="text-[10px] text-neutral-500 dark:text-[#8E95A2] shrink-0">
+                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded sepia:bg-[#EAE0C8] dark:bg-[#262626] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 whitespace-nowrap">
                           {categoryLabelMap[entry.category] ?? entry.category}
                         </span>
                       </div>
+                      <span className="font-mono text-[10.5px] font-semibold px-1.5 py-0.5 rounded sepia:bg-[#C89B54]/14 dark:bg-[#3B82F6]/18 text-[#9A6B26] dark:text-[#60A5FA] inline-block max-w-full truncate">
+                        {entry.code}
+                      </span>
                       {entry.one_line_index && (
-                        <p className="text-[11px] text-neutral-500 dark:text-[#9CA3AF] truncate mt-0.5">
+                        <p className="text-[11px] text-neutral-500 dark:text-[#9CA3AF] line-clamp-2">
                           {entry.one_line_index}
                         </p>
                       )}
@@ -826,24 +826,24 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                     <div className="px-3.5 pb-3.5 pt-2.5 border-t border-neutral-100 dark:border-[#1E222E] space-y-2">
                       {entry.public_layer && (
                         <p className="text-xs text-neutral-600 dark:text-[#A6ADB9] whitespace-pre-line">
-                          <span className="text-neutral-400 dark:text-[#7E8594]">Hồ sơ / Vỏ bọc: </span>
+                          <span className="text-neutral-400 dark:text-[#9E9E9E]">Hồ sơ / Vỏ bọc: </span>
                           {entry.public_layer}
                         </p>
                       )}
                       {entry.voice_speech && (
                         <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
-                          <span className="text-neutral-400 dark:text-[#7E8594]">Khẩu khí &amp; Xưng hô: </span>
+                          <span className="text-neutral-400 dark:text-[#9E9E9E]">Khẩu khí &amp; Xưng hô: </span>
                           {entry.voice_speech}
                         </p>
                       )}
                       {entry.current_state && (
                         <p className="text-xs text-neutral-600 dark:text-[#A6ADB9]">
-                          <span className="text-neutral-400 dark:text-[#7E8594]">Hiện tại: </span>
+                          <span className="text-neutral-400 dark:text-[#9E9E9E]">Hiện tại: </span>
                           {entry.current_state}
                         </p>
                       )}
                       {entry.secret_layer && (
-                        <p className="text-xs text-amber-800/90 dark:text-[#D4A359]/90 flex items-start gap-1.5">
+                        <p className="text-xs text-amber-800/90 dark:text-[#60A5FA]/90 flex items-start gap-1.5">
                           <EyeOff className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                           <span>
                             <strong className="font-medium">Bí mật ẩn:</strong> {entry.secret_layer}
@@ -854,7 +854,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                         <button
                           type="button"
                           onClick={() => openEditCodex(entry)}
-                          className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] text-xs font-medium text-[#2A2117] dark:text-[#B4BAC5] nf-tap cursor-pointer"
+                          className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#2A2117] dark:text-[#B4B4B4] nf-tap cursor-pointer"
                         >
                           Sửa
                         </button>
@@ -867,7 +867,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                               updated_at: new Date().toISOString(),
                             })
                           }
-                          className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] text-xs font-medium text-[#6F5F4B] dark:text-[#9DA3AE] hover:text-amber-600 nf-tap cursor-pointer"
+                          className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-amber-600 nf-tap cursor-pointer"
                         >
                           Lưu trữ
                         </button>
@@ -887,7 +887,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(entry.id)}
-                              className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] text-xs font-medium text-[#6F5F4B] dark:text-[#9DA3AE] hover:text-red-500 nf-tap cursor-pointer"
+                              className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 nf-tap cursor-pointer"
                             >
                               Xóa
                             </button>
@@ -902,15 +902,15 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
 
           {/* Bảng Quan Hệ Đang Hoạt Động (00b. Mục III) */}
           {relationshipEntry && relationshipRows.length > 0 && (
-            <section className="pt-3 border-t sepia:border-[#DFD2B6] dark:border-[#232836] space-y-2.5">
+            <section className="pt-3 border-t sepia:border-[#DFD2B6] dark:border-[#2E2E2E] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Users className="w-4 h-4 text-[#C89B54]" />
+                  <Users className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                   <div>
-                    <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                    <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                       Bảng Quan Hệ Đang Hoạt Động ({relationshipRows.length})
                     </h3>
-                    <p className="text-[11px] text-neutral-500 dark:text-[#8E95A2]">
+                    <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
                       Cặp không có tên mặc định CHƯA TỪNG GẶP · tự nạp vào Bước 1, 2, 3, 4
                     </p>
                   </div>
@@ -918,7 +918,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditingEntry(relationshipEntry)}
-                  className="text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] hover:underline cursor-pointer shrink-0"
+                  className="text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] hover:underline cursor-pointer shrink-0"
                 >
                   Sửa bảng
                 </button>
@@ -927,14 +927,14 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 {relationshipRows.map((row, idx) => (
                   <div
                     key={`${row.pair}_${idx}`}
-                    className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] px-3 py-2 text-xs space-y-0.5"
+                    className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-3 py-2 text-xs space-y-0.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                      <span className="font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                         {row.pair}
                       </span>
                       {row.level && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#C89B54]/12 text-[#9A6B26] dark:text-[#E2B467] text-[10px] font-medium">
+                        <span className="px-2 py-0.5 rounded-md sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-[#9A6B26] dark:text-[#60A5FA] text-[10px] font-medium">
                           {row.level}
                         </span>
                       )}
@@ -951,18 +951,18 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           )}
 
           {/* Ma trận nhận thức Section */}
-          <section className="pt-3 border-t sepia:border-[#DFD2B6] dark:border-[#232836] space-y-3">
+          <section className="pt-3 border-t sepia:border-[#DFD2B6] dark:border-[#2E2E2E] space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Shield className="w-4 h-4 text-[#C89B54]" />
-                <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                <Shield className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                   Ma trận nhận thức (Ai biết / Chưa biết)
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAddKnowledge((v) => !v)}
-                className="whitespace-nowrap shrink-0 text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] hover:underline cursor-pointer"
+                className="whitespace-nowrap shrink-0 text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] hover:underline cursor-pointer"
               >
                 {showAddKnowledge ? 'Đóng' : '+ Thêm bí mật'}
               </button>
@@ -971,31 +971,31 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             {showAddKnowledge && (
               <form
                 onSubmit={handleAddKnowledge}
-                className="rounded-2xl border border-[#C89B54]/50 sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#141720] p-3.5 space-y-2.5"
+                className="rounded-2xl border sepia:border-[#C89B54]/50 dark:border-[#3B82F6]/50 sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#212121] p-3.5 space-y-2.5"
               >
                 <input
                   value={newSecretCode}
                   onChange={(e) => setNewSecretCode(e.target.value)}
                   placeholder="Mã bí mật (vd: F-001 hoặc SEC_01)"
-                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs font-mono"
+                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono"
                 />
                 <textarea
                   rows={2}
                   value={newFactSummary}
                   onChange={(e) => setNewFactSummary(e.target.value)}
                   placeholder="Tóm tắt sự thật cần kiểm soát ranh giới Ai biết / Chưa biết"
-                  className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] p-2.5 text-xs"
+                  className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-2.5 text-xs"
                 />
                 <input
                   value={newUnknownTo}
                   onChange={(e) => setNewUnknownTo(e.target.value)}
                   placeholder="Nhân vật chưa biết (cách nhau dấu phẩy, vd: CHAR_A, CHAR_B)"
-                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs font-mono"
+                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono"
                 />
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    className="min-h-[38px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+                    className="min-h-[38px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
                   >
                     Lưu rào chắn
                   </button>
@@ -1007,50 +1007,34 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               {knowledgeMatrix.map((km) => (
                 <div
                   key={km.id}
-                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-3.5 space-y-1.5"
+                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 space-y-2"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 flex-1 font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#60A5FA] break-words">
                       {km.secret_code}
                     </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSaveKnowledgeEntry({
-                            ...km,
-                            hard_guardrail: !km.hard_guardrail,
-                            updated_at: new Date().toISOString(),
-                          })
-                        }
-                        className={`text-[11px] font-medium cursor-pointer ${
-                          km.hard_guardrail
-                            ? 'text-red-600 dark:text-red-400'
-                            : 'text-neutral-400 dark:text-[#7E8594]'
-                        }`}
-                      >
-                        {km.hard_guardrail ? 'KHÓA CỨNG BẬT' : 'Ghi chú nhắc nhẹ'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditKnowledge(km)}
-                        className="text-[11px] text-neutral-500 hover:text-[#9A6B26] dark:hover:text-[#D4A359] cursor-pointer"
-                      >
-                        Sửa
-                      </button>
-                      {onDeleteKnowledgeEntry && (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteKnowledgeEntry(km.id)}
-                          className="text-[11px] text-neutral-400 hover:text-red-500 cursor-pointer"
-                        >
-                          Xóa
-                        </button>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSaveKnowledgeEntry({
+                          ...km,
+                          hard_guardrail: !km.hard_guardrail,
+                          updated_at: new Date().toISOString(),
+                        })
+                      }
+                      className={`whitespace-nowrap shrink-0 min-h-[30px] px-2.5 rounded-lg border text-[11px] font-semibold nf-tap cursor-pointer ${
+                        km.hard_guardrail
+                          ? 'border-red-500/40 bg-red-500/12 text-red-700 dark:text-red-300'
+                          : 'sepia:border-[#DFD2B6] sepia:bg-[#EAE0C8]/70 dark:border-[#2B3242] dark:bg-[#262626] oled:border-[#2F2F2F] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#9CA3AF]'
+                      }`}
+                    >
+                      {km.hard_guardrail ? 'Khóa cứng' : 'Nhắc nhẹ'}
+                    </button>
                   </div>
-                  <p className="text-xs text-neutral-700 dark:text-[#D5D0C5]">{km.fact_summary}</p>
-                  <div className="text-[11px] text-neutral-500 dark:text-[#8E95A2] space-y-0.5 pt-1">
+                  <p className="text-xs text-neutral-700 dark:text-[#D4D4D8] leading-relaxed">
+                    {km.fact_summary}
+                  </p>
+                  <div className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] space-y-0.5">
                     <div>
                       Đã biết:{' '}
                       {km.known_by.length > 0
@@ -1059,9 +1043,27 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                             .join(', ')
                         : 'Chưa ai biết'}
                     </div>
-                    <div className="text-amber-700 dark:text-[#D4A359]">
+                    <div className="text-amber-700 dark:text-[#60A5FA]">
                       [CHƯA BIẾT / CẤM LỘ]: {km.unknown_to.join(', ') || '—'}
                     </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t sepia:border-[#E7DCC3] dark:border-[#1E222E] oled:border-[#181B22]">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditKnowledge(km)}
+                      className="min-h-[36px] px-3 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#2A2117] dark:text-[#B4B4B4] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] whitespace-nowrap nf-tap cursor-pointer"
+                    >
+                      Sửa
+                    </button>
+                    {onDeleteKnowledgeEntry && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteKnowledgeEntry(km.id)}
+                        className="min-h-[36px] px-3 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:border-red-500/40 whitespace-nowrap nf-tap cursor-pointer"
+                      >
+                        Xóa
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1076,7 +1078,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           <div className="rounded-2xl border border-[#C89B54]/30 bg-[#C89B54]/8 p-3.5 space-y-2.5">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-xs font-bold text-[#8E5E1E] dark:text-[#E2B467] flex items-center gap-1.5">
+                <h3 className="text-xs font-bold text-[#8E5E1E] dark:text-[#60A5FA] flex items-center gap-1.5">
                   <Shield className="w-3.5 h-3.5" />
                   Thẻ Luật & Thiết Lập ({lawEntries.length})
                 </h3>
@@ -1109,7 +1111,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   <button
                     type="button"
                     onClick={() => lawFileInputRef.current?.click()}
-                    className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#2C3344] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] text-neutral-700 dark:text-[#D1D5DB] text-xs font-semibold nf-tap cursor-pointer"
+                    className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#2C3344] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] text-neutral-700 dark:text-[#D1D5DB] text-xs font-semibold nf-tap cursor-pointer"
                   >
                     <FileUp className="w-3.5 h-3.5" />
                     <span>Nhập tệp 00b.</span>
@@ -1119,7 +1121,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               <button
                 type="button"
                 onClick={handleCreateLawEntry}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl bg-[#C89B54]/20 text-[#8E5E1E] dark:text-[#E2B467] text-xs font-semibold hover:bg-[#C89B54]/30 nf-tap cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl sepia:bg-[#C89B54]/20 dark:bg-[#3B82F6]/24 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold hover:bg-[#C89B54]/30 nf-tap cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Thêm luật</span>
@@ -1200,11 +1202,11 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             value={lawSearchQuery}
             onChange={(e) => setLawSearchQuery(e.target.value)}
             placeholder="Tìm mã LAW_*, tên luật, từ khóa..."
-            className="w-full min-h-[42px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] text-xs text-neutral-900 dark:text-[#F3F0E8] placeholder:text-neutral-400 focus:outline-none focus:border-[#C89B54]"
+            className="w-full min-h-[42px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] text-xs text-neutral-900 dark:text-[#F5F5F5] placeholder:text-neutral-400 focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
           />
 
           {lawEntries.length === 0 ? (
-            <div className="rounded-2xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#2B3140] p-6 text-center text-xs text-neutral-500 dark:text-[#8E95A2] space-y-1.5">
+            <div className="rounded-2xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#2B3140] p-6 text-center text-xs text-neutral-500 dark:text-[#A1A1AA] space-y-1.5">
               <p className="font-medium">Chưa có thẻ luật nào.</p>
               <p className="text-[11px]">
                 Bấm “Đồng bộ từ 00b.” để tự tách từng nhánh luật/thiết lập thành thẻ <code className="font-mono">LAW_*</code> có từ khóa kích hoạt.
@@ -1217,24 +1219,27 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 return (
                   <div
                     key={entry.id}
-                    className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#242936] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#141822] overflow-hidden"
+                    className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2F2F2F] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#141822] overflow-hidden"
                   >
                     <button
                       type="button"
                       onClick={() => toggleCodexExpand(entry.id)}
                       className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-neutral-50/70 dark:hover:bg-[#181D2B] transition-colors cursor-pointer"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#C89B54]/15 text-[#8E5E1E] dark:text-[#E2B467] shrink-0">
-                            {entry.code}
-                          </span>
-                          <span className="text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8] truncate">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5] line-clamp-1 min-w-0 flex-1">
                             {entry.name}
                           </span>
+                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded sepia:bg-[#EAE0C8] dark:bg-[#262626] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 whitespace-nowrap">
+                            Quy luật
+                          </span>
                         </div>
+                        <span className="font-mono text-[10.5px] font-bold px-1.5 py-0.5 rounded sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#8E5E1E] dark:text-[#60A5FA] inline-block max-w-full truncate">
+                          {entry.code}
+                        </span>
                         {entry.one_line_index && (
-                          <p className="text-[11px] text-neutral-500 dark:text-[#9CA3AF] truncate mt-0.5">
+                          <p className="text-[11px] text-neutral-500 dark:text-[#9CA3AF] line-clamp-2">
                             {entry.one_line_index}
                           </p>
                         )}
@@ -1258,7 +1263,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                             {(entry.aliases ?? []).slice(0, 8).map((a) => (
                               <span
                                 key={a}
-                                className="text-[10px] px-1.5 py-0.5 rounded-md sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#1C212E] text-neutral-600 dark:text-[#9CA3AF]"
+                                className="text-[10px] px-1.5 py-0.5 rounded-md sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#2A2A2A] text-neutral-600 dark:text-[#9CA3AF]"
                               >
                                 {a}
                               </span>
@@ -1274,7 +1279,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                           <button
                             type="button"
                             onClick={() => openEditCodex(entry)}
-                            className="min-h-[30px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#272D3B] text-[11px] text-neutral-600 dark:text-[#B4BAC5] cursor-pointer"
+                            className="min-h-[30px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#333333] text-[11px] text-neutral-600 dark:text-[#B4B4B4] cursor-pointer"
                           >
                             Sửa luật
                           </button>
@@ -1291,14 +1296,14 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
 
       {/* TAB 2: CHỈ SỐ & KHO ĐỒ */}
       {subTab === 'rpg' && !rpgDraft && (
-        <div className="rounded-2xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#2A3040] sepia:bg-[#FAF5E8]/70 dark:bg-[#12151D] p-6 text-center space-y-3">
-          <p className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+        <div className="rounded-2xl border border-dashed sepia:border-[#D5C6A5] dark:border-[#2A3040] sepia:bg-[#FAF5E8]/70 dark:bg-[#1A1A1A] p-6 text-center space-y-3">
+          <p className="text-xs text-neutral-500 dark:text-[#A1A1AA]">
             Chưa có bảng chỉ số RPG. Bạn có thể nhập tệp <strong>01. Hồ Sơ Nóng</strong> ở tab <strong>01. Dùng</strong> hoặc tạo bảng mới.
           </p>
           <button
             type="button"
             onClick={handleCreateDefaultRpg}
-            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Tạo bảng chỉ số</span>
@@ -1308,20 +1313,20 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
 
       {subTab === 'rpg' && rpgDraft && (
         <div className="space-y-4">
-          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-4 space-y-3">
+          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-[11px] font-mono text-[#9A6B26] dark:text-[#D4A359]">
+                <div className="text-[11px] font-mono text-[#9A6B26] dark:text-[#60A5FA]">
                   {rpgDraft.entity_code} · Mốc Chương {rpgDraft.chapter_num}
                 </div>
-                <h3 className="font-display text-base font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+                <h3 className="font-display text-base font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                   {rpgDraft.realm}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={handleSaveRpg}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>{rpgSavedToast ? 'Đã lưu' : 'Lưu chỉ số'}</span>
@@ -1330,20 +1335,20 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1 text-xs">
-                <span className="text-neutral-500 dark:text-[#8E95A2]">Chức nghiệp &amp; Cảnh giới</span>
+                <span className="text-neutral-500 dark:text-[#A1A1AA]">Chức nghiệp &amp; Cảnh giới</span>
                 <input
                   value={rpgDraft.realm}
                   onChange={(e) => setRpgDraft({ ...rpgDraft, realm: e.target.value })}
-                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs"
+                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="text-neutral-500 dark:text-[#8E95A2]">Tuổi</span>
+                <span className="text-neutral-500 dark:text-[#A1A1AA]">Tuổi</span>
                 <input
                   type="number"
                   value={rpgDraft.age}
                   onChange={(e) => setRpgDraft({ ...rpgDraft, age: Number(e.target.value) || 0 })}
-                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-3 text-xs font-mono tabular-nums"
+                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono tabular-nums"
                 />
               </label>
             </div>
@@ -1351,7 +1356,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             {/* 4 Core Stats + Code-Calculated Cap */}
             <div className="space-y-2 pt-2 border-t border-neutral-100 dark:border-[#1E222E]">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-neutral-700 dark:text-[#D5D0C5]">
+                <span className="font-medium text-neutral-700 dark:text-[#D4D4D8]">
                   4 Thuộc tính chính (Trần hiện tại: {rpgDraft.stat_caps.current_cap})
                 </span>
                 <div className="flex items-center gap-2 font-mono tabular-nums text-[11px] text-neutral-500">
@@ -1360,18 +1365,18 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                     type="number"
                     value={rpgDraft.stat_caps.cap_bonus_pct}
                     onChange={(e) => handleUpdateRpgCapBonus(Number(e.target.value) || 0)}
-                    className="w-16 min-h-[32px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] px-2 text-right"
+                    className="w-16 min-h-[32px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2 text-right"
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {(['str', 'con', 'agi', 'spi'] as const).map((statKey) => {
                   const val = rpgDraft.stats[statKey];
                   const dec = rpgDraft.stats.hidden_decimals?.[statKey] ?? 0;
                   return (
                     <label
                       key={statKey}
-                      className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#262B38] sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] p-2 text-center space-y-1"
+                      className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-2 text-center space-y-1"
                     >
                       <span className="block text-[10px] font-medium text-neutral-500">
                         {statLabelMap[statKey]}
@@ -1388,7 +1393,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                             },
                           })
                         }
-                        className="w-full text-center bg-transparent font-mono tabular-nums text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8] focus:outline-none"
+                        className="w-full text-center bg-transparent font-mono tabular-nums text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5] focus:outline-none"
                       />
                       <span className="block font-mono text-[10px] text-neutral-400">
                          lẻ +{Math.round(dec * 100)}%
@@ -1402,8 +1407,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             {/* Lilith Mốc 0..6 Stepper */}
             <div className="pt-2 border-t border-neutral-100 dark:border-[#1E222E] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#C89B54] shrink-0" />
-                <span className="text-xs font-medium text-neutral-800 dark:text-[#EAE6DD]">
+                <Sparkles className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                <span className="text-xs font-medium text-neutral-800 dark:text-[#F3F3F3]">
                   Mốc tiến hóa hệ thống (0–6)
                 </span>
               </div>
@@ -1415,8 +1420,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                     onClick={() => setRpgDraft({ ...rpgDraft, lilith_tier: tier })}
                     className={`w-8 h-8 rounded-lg font-mono text-xs font-semibold transition-colors cursor-pointer ${
                       rpgDraft.lilith_tier === tier
-                        ? 'bg-[#C89B54] text-[#0E1014]'
-                        : 'sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#191D26] text-neutral-500 dark:text-[#8E95A2]'
+                        ? 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white'
+                        : 'sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#262626] text-neutral-500 dark:text-[#A1A1AA]'
                     }`}
                   >
                     {tier}
@@ -1427,24 +1432,24 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           </div>
 
           {/* Skills */}
-          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-4 space-y-2.5">
-            <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-2.5">
+            <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
               Kỹ năng, Công pháp &amp; Sở trường
             </h4>
             <div className="space-y-2">
               {rpgDraft.skills.map((sk, idx) => (
                 <div key={idx} className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-neutral-800 dark:text-[#EAE6DD]">
+                    <span className="font-medium text-neutral-800 dark:text-[#F3F3F3]">
                       • {sk.name}
                     </span>
-                    <span className="font-mono tabular-nums text-[11px] text-[#9A6B26] dark:text-[#D4A359]">
+                    <span className="font-mono tabular-nums text-[11px] text-[#9A6B26] dark:text-[#60A5FA]">
                       {sk.max ? `cấp ${sk.level} [max]` : `cấp ${sk.level} (${sk.progress}/100)`}
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#1B202C] overflow-hidden">
+                  <div className="h-1.5 rounded-full sepia:bg-[#EAE0C8] oled:bg-[#111318] dark:bg-[#262626] overflow-hidden">
                     <div
-                      className="h-full bg-[#C89B54]"
+                      className="h-full sepia:bg-[#C89B54] dark:bg-[#3B82F6]"
                       style={{ width: `${Math.min(100, Math.max(0, sk.progress))}%` }}
                     />
                   </div>
@@ -1460,8 +1465,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           </div>
 
           {/* Currency & Inventory */}
-          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-4 space-y-3">
-            <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+          <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3">
+            <h4 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
               Tiền tệ &amp; Kho đồ hiện có
             </h4>
             <div className="grid grid-cols-4 gap-2 text-center">
@@ -1475,7 +1480,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               ).map((c) => (
                 <label
                   key={c.k}
-                  className="rounded-xl sepia:bg-[#F1E8D2] oled:bg-[#0D0F14] dark:bg-[#0F1218] border sepia:border-[#DFD2B6] dark:border-[#262B38] p-2 space-y-1"
+                  className="rounded-xl sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] border sepia:border-[#DFD2B6] dark:border-[#303030] p-2 space-y-1"
                 >
                   <span className="block text-[10px] text-neutral-500">{c.label}</span>
                   <input
@@ -1490,7 +1495,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                         },
                       })
                     }
-                    className="w-full text-center bg-transparent font-mono tabular-nums text-xs font-semibold text-neutral-900 dark:text-[#F3F0E8] focus:outline-none"
+                    className="w-full text-center bg-transparent font-mono tabular-nums text-xs font-semibold text-neutral-900 dark:text-[#F5F5F5] focus:outline-none"
                   />
                 </label>
               ))}
@@ -1501,8 +1506,8 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   key={idx}
                   className="flex items-center justify-between text-xs py-1.5 border-b last:border-b-0 border-neutral-100 dark:border-[#1E222E]"
                 >
-                  <span className="text-neutral-800 dark:text-[#EAE6DD]">{item.name}</span>
-                  <span className="text-[11px] text-neutral-500 dark:text-[#8E95A2] shrink-0 ml-2">
+                  <span className="text-neutral-800 dark:text-[#F3F3F3]">{item.name}</span>
+                  <span className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] shrink-0 ml-2">
                     {item.qty} ·{' '}
                     {item.location === 'dorm'
                       ? 'Tại tiểu viện'
@@ -1521,22 +1526,22 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
       {subTab === 'archive' && (
         <div className="space-y-5">
           <section className="space-y-2.5">
-            <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+            <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
               02. Hồ sơ đã lưu trữ ({archivedEntries.length})
             </h3>
             {archivedEntries.length === 0 ? (
-              <p className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+              <p className="text-xs text-neutral-500 dark:text-[#A1A1AA]">
                 Chưa có hồ sơ nào trong kho Lưu trữ (02.).
               </p>
             ) : (
               archivedEntries.map((entry) => (
                 <div
                   key={entry.id}
-                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-3.5 flex items-center justify-between gap-3"
+                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <div className="font-mono text-[11px] text-neutral-500">{entry.code}</div>
-                    <div className="text-sm font-medium text-neutral-900 dark:text-[#F3F0E8] truncate">
+                    <div className="text-sm font-medium text-neutral-900 dark:text-[#F5F5F5] truncate">
                       {entry.name}
                     </div>
                     <div className="text-xs text-neutral-500 truncate">{entry.one_line_index}</div>
@@ -1550,7 +1555,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                         updated_at: new Date().toISOString(),
                       })
                     }
-                    className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] text-xs font-medium text-[#9A6B26] dark:text-[#D4A359] cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] cursor-pointer shrink-0"
                   >
                     <ArchiveRestore className="w-3.5 h-3.5" />
                     <span>Đưa lại vào 01.</span>
@@ -1560,10 +1565,10 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             )}
           </section>
 
-          <section className="space-y-2.5 pt-3 border-t sepia:border-[#DFD2B6] dark:border-[#232836]">
+          <section className="space-y-2.5 pt-3 border-t sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
             <div className="flex items-center gap-2">
-              <History className="w-4 h-4 text-[#C89B54]" />
-              <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+              <History className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+              <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                 Lịch sử biến động Hồ sơ truyện ({codexHistory.length})
               </h3>
             </div>
@@ -1571,16 +1576,16 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               {codexHistory.map((h) => (
                 <div
                   key={h.id}
-                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#12151D] p-3 text-xs space-y-1"
+                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3 text-xs space-y-1"
                 >
                   <div className="flex items-center justify-between text-[11px] text-neutral-500">
-                    <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                    <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA]">
                       Ch.{h.chapter_num} · {h.entity_code}
                     </span>
                     <span>{changeTypeLabelMap[h.change_type] ?? h.change_type}</span>
                   </div>
                   {h.after_snapshot && (
-                    <div className="text-neutral-700 dark:text-[#D5D0C5]">
+                    <div className="text-neutral-700 dark:text-[#D4D4D8]">
                       {String(h.after_snapshot.current_state ?? JSON.stringify(h.after_snapshot))}
                     </div>
                   )}
@@ -1595,7 +1600,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
       {subTab === 'vault' && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+            <p className="text-xs text-neutral-500 dark:text-[#A1A1AA]">
               Tự động chụp bản sao lưu toàn bộ Hồ sơ truyện, Ma trận nhận thức, Chỉ số &amp; Kho đồ và Đại cương trước mọi thao tác ghi đè.
             </p>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -1621,7 +1626,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                       setDriveBackupBusy(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-[#C89B54]/45 bg-[#C89B54]/12 text-[#8C5E1A] dark:text-[#E2B467] text-xs font-semibold hover:bg-[#C89B54]/20 disabled:opacity-50 nf-tap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-[#8C5E1A] dark:text-[#60A5FA] text-xs font-semibold sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 disabled:opacity-50 nf-tap cursor-pointer"
                 >
                   {driveBackupBusy ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -1634,7 +1639,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
               <button
                 type="button"
                 onClick={onCreateManualBackup}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[#C89B54]/18 text-[#8E5E1E] dark:text-[#E2B467] text-xs font-semibold nf-tap shrink-0 cursor-pointer"
+                className="min-h-[44px] px-3.5 rounded-xl sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold nf-tap shrink-0 cursor-pointer"
               >
                 + Chụp bản lưu
               </button>
@@ -1655,7 +1660,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteId('__clear_old_backups__')}
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] text-xs font-semibold text-neutral-600 dark:text-[#9DA3AE] hover:border-red-500/50 hover:text-red-500 nf-tap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-semibold text-neutral-600 dark:text-[#A1A1AA] hover:border-red-500/50 hover:text-red-500 nf-tap shrink-0 cursor-pointer"
                     title="Xóa các bản sao lưu cũ, giữ lại 3 bản mới nhất"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1682,19 +1687,19 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             {backupSnapshots.map((snap) => (
               <div
                 key={snap.id}
-                className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#12151D] oled:border-[#1E222C] oled:bg-[#0B0C10] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="min-w-0 space-y-1">
-                  <div className="font-mono text-xs font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
+                  <div className="font-mono text-xs font-semibold text-[#231B12] dark:text-[#F5F5F5] truncate">
                     {snap.trigger_reason}
                   </div>
-                  <div className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] tabular-nums">
+                  <div className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] tabular-nums">
                     {snap.chapter_num ? `Ch.${snap.chapter_num} · ` : ''}
                     {snap.payload.codex_entries.length} hồ sơ ·{' '}
                     {snap.payload.knowledge_matrix.length} bí mật ·{' '}
                     {snap.payload.rpg_state.length} bảng chỉ số
                   </div>
-                  <div className="text-[11px] text-[#6F5F4B] dark:text-[#7E8594]">
+                  <div className="text-[11px] text-[#6F5F4B] dark:text-[#9E9E9E]">
                     {new Date(snap.created_at).toLocaleString('vi-VN')}
                   </div>
                 </div>
@@ -1702,7 +1707,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   <button
                     type="button"
                     onClick={() => onRestoreBackup(snap)}
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#272D3B] text-xs font-semibold text-[#8E5E1E] dark:text-[#E2B467] hover:border-[#C89B54] nf-tap cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#333333] text-xs font-semibold text-[#8E5E1E] dark:text-[#60A5FA] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap cursor-pointer shrink-0"
                   >
                     <RotateCcw className="w-4 h-4" />
                     <span>Khôi phục</span>
@@ -1724,7 +1729,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(snap.id)}
-                        className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#272D3B] text-xs font-semibold text-neutral-500 dark:text-[#8E95A2] hover:border-red-500/50 hover:text-red-500 nf-tap cursor-pointer shrink-0"
+                        className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-semibold text-neutral-500 dark:text-[#A1A1AA] hover:border-red-500/50 hover:text-red-500 nf-tap cursor-pointer shrink-0"
                         aria-label={`Xóa bản sao lưu ${snap.trigger_reason}`}
                       >
                         <Trash2 className="w-4 h-4" />

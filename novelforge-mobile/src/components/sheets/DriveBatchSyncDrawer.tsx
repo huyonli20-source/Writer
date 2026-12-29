@@ -54,7 +54,7 @@ function badgeForDoc(file: DriveFileItem): { label: string; className: string } 
   if (file.docType === 'rule_doc') {
     return {
       label: file.suggestedKey ? `LUẬT · ${file.suggestedKey}` : 'KHO LUẬT',
-      className: 'bg-[#C89B54]/15 text-[#8C5E1A] dark:text-[#E2B467] border-[#C89B54]/35',
+      className: 'sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#8C5E1A] dark:text-[#60A5FA] border-[#C89B54]/35',
     };
   }
   if (file.docType === 'arc_outline') {
@@ -71,7 +71,7 @@ function badgeForDoc(file: DriveFileItem): { label: string; className: string } 
   }
   return {
     label: 'KHÁC',
-    className: 'bg-neutral-500/10 text-neutral-500 dark:text-[#8E95A2] sepia:border-[#D5C6A5] dark:border-[#2A3040]',
+    className: 'bg-neutral-500/10 text-neutral-500 dark:text-[#A1A1AA] sepia:border-[#D5C6A5] dark:border-[#2A3040]',
   };
 }
 
@@ -199,16 +199,16 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-xl max-h-[min(90dvh,100%)] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#F7F0DE] dark:border-[#262C3A] dark:bg-[#11141B] oled:border-[#1E222C] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
+        className="w-full sm:max-w-xl max-h-[min(90dvh,100%)] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#F7F0DE] dark:border-[#303030] dark:bg-[#11141B] oled:border-[#2A2A2A] oled:bg-[#111111] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
       >
         {/* Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b sepia:border-[#DFD2B6] dark:border-[#1E222E] oled:border-[#1B1E26] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 font-display text-base font-semibold text-[#231B12] dark:text-[#F7F4EC]">
-              <CloudDownload className="w-4 h-4 text-[#C89B54] shrink-0" />
+            <div className="flex items-center gap-2 font-display text-base font-semibold text-[#231B12] dark:text-[#FFFFFF]">
+              <CloudDownload className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
               <span className="truncate">Đồng bộ hàng loạt từ Drive</span>
             </div>
-            <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] truncate mt-0.5">
+            <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] truncate mt-0.5">
               Tự nhận diện loại tài liệu và chụp bản sao lưu trước khi ghi đè
             </p>
           </div>
@@ -217,7 +217,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
               type="button"
               disabled={loading}
               onClick={loadFiles}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border sepia:border-[#D5C6A5] dark:border-[#262C3A] text-[#5D4E3B] dark:text-[#A6ADB9] nf-tap cursor-pointer"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border sepia:border-[#D5C6A5] dark:border-[#303030] text-[#5D4E3B] dark:text-[#A6ADB9] nf-tap cursor-pointer"
               aria-label="Làm mới"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -225,7 +225,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] min-w-[44px] -mr-1 flex items-center justify-center rounded-xl text-[#6F5F4B] hover:text-[#231B12] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] nf-tap cursor-pointer"
+              className="min-h-[44px] min-w-[44px] -mr-1 flex items-center justify-center rounded-xl text-[#6F5F4B] hover:text-[#231B12] dark:text-[#A1A1AA] dark:hover:text-[#F3F0E8] nf-tap cursor-pointer"
               aria-label="Đóng ngăn kéo"
             >
               <X className="w-5 h-5" />
@@ -243,8 +243,8 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
                 onClick={() => setFilter(opt.id)}
                 className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === opt.id
-                    ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
-                    : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#232836] dark:bg-[#141720] oled:bg-[#0B0C10] text-[#5D4E3B] dark:text-[#8E95A2]'
+                    ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8C5E1A] dark:text-[#60A5FA]'
+                    : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:bg-[#141414] text-[#5D4E3B] dark:text-[#A1A1AA]'
                 }`}
               >
                 {opt.label}
@@ -255,7 +255,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
             <button
               type="button"
               onClick={toggleSelectAllVisible}
-              className="min-h-[44px] px-2 text-xs font-semibold text-[#8E5E1E] dark:text-[#E2B467] hover:underline whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+              className="min-h-[44px] px-2 text-xs font-semibold text-[#8E5E1E] dark:text-[#60A5FA] hover:underline whitespace-nowrap shrink-0 nf-tap cursor-pointer"
             >
               {filteredFiles.every((f) => selectedIds.has(f.id)) ? 'Bỏ chọn' : 'Chọn tất cả'}
             </button>
@@ -289,7 +289,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
                 return (
                 <div
                   key={doc.fileId}
-                  className="rounded-xl sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#121620] border border-emerald-500/20 p-3 space-y-2"
+                  className="rounded-xl sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] border border-emerald-500/20 p-3 space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium truncate">{doc.name}</span>
@@ -333,12 +333,12 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
 
           {loading ? (
             <div className="py-10 flex items-center justify-center gap-2 text-neutral-500">
-              <Loader2 className="w-4 h-4 animate-spin text-[#C89B54]" />
+              <Loader2 className="w-4 h-4 animate-spin sepia:text-[#C89B54] dark:text-[#60A5FA]" />
               <span>Đang quét danh sách tệp trên Drive...</span>
             </div>
           ) : filteredFiles.length === 0 ? (
             !error && (
-              <div className="py-8 text-center text-neutral-500 dark:text-[#8E95A2]">
+              <div className="py-8 text-center text-neutral-500 dark:text-[#A1A1AA]">
                 Không có tệp phù hợp.
               </div>
             )
@@ -354,26 +354,26 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
                     onClick={() => toggleId(file.id)}
                     className={`w-full min-h-[50px] rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
                       checked
-                        ? 'border-[#C89B54] bg-[#C89B54]/10'
-                        : 'sepia:border-[#DFD2B6] dark:border-[#232836] sepia:bg-[#FAF5E8] oled:bg-[#0B0C10] dark:bg-[#141720] hover:border-[#C89B54]/60'
+                        ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] bg-[#C89B54]/10'
+                        : 'sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#212121] sepia:hover:border-[#C89B54]/60 dark:hover:border-[#3B82F6]/60'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {checked ? (
-                        <CheckSquare className="w-4 h-4 text-[#C89B54] shrink-0" />
+                        <CheckSquare className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
                       ) : (
                         <Square className="w-4 h-4 text-neutral-400 shrink-0" />
                       )}
                       {file.isGoogleDoc ? (
                         <FileText className="w-4 h-4 text-sky-500 shrink-0" />
                       ) : (
-                        <FileCode2 className="w-4 h-4 text-[#C89B54] shrink-0" />
+                        <FileCode2 className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
                       )}
                       <div className="min-w-0">
-                        <div className="font-medium text-neutral-900 dark:text-[#F3F0E8] truncate">
+                        <div className="font-medium text-neutral-900 dark:text-[#F5F5F5] truncate">
                           {file.name}
                         </div>
-                        <div className="text-[10px] font-mono text-neutral-500 dark:text-[#8E95A2]">
+                        <div className="text-[10px] font-mono text-neutral-500 dark:text-[#A1A1AA]">
                           {new Date(file.updatedAt).toLocaleString('vi-VN')}
                         </div>
                       </div>
@@ -392,14 +392,14 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
 
         {/* Footer CTA */}
         <div className="px-5 py-3.5 border-t sepia:border-[#DFD2B6] dark:border-[#1E222E] flex items-center justify-between gap-3">
-          <span className="text-[11px] font-mono text-neutral-500 dark:text-[#8E95A2]">
+          <span className="text-[11px] font-mono text-neutral-500 dark:text-[#A1A1AA]">
             Đã chọn {selectedIds.size}/20 tệp
           </span>
           <button
             type="button"
             disabled={selectedIds.size === 0 || syncing}
             onClick={handleBatchSync}
-            className="min-h-[42px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold flex items-center gap-2 hover:bg-[#d5a962] disabled:opacity-45 cursor-pointer"
+            className="min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold flex items-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-45 cursor-pointer"
           >
             {syncing ? (
               <Loader2 className="w-4 h-4 animate-spin" />

@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Settings } from 'lucide-react';
+import { Bot, PenLine, Settings } from 'lucide-react';
 import { ManuscriptEditor } from './components/canvas/ManuscriptEditor';
 import { TopMicroBar } from './components/canvas/TopMicroBar';
-import { BottomPill, type SheetTabId } from './components/navigation/BottomPill';
+import { AppSidebar, type AppViewId } from './components/navigation/AppSidebar';
 import {
   clearStoredAppPin,
   fetchProxyHealth,
@@ -74,16 +74,29 @@ const DriveBatchSyncDrawer = lazy(() =>
 const PinLockScreen = lazy(() =>
   import('./components/PinLockScreen').then((m) => ({ default: m.PinLockScreen })),
 );
+const ProjectsView = lazy(() =>
+  import('./components/sheets/ProjectsView').then((m) => ({ default: m.ProjectsView })),
+);
+const SkillsHubView = lazy(() =>
+  import('./components/sheets/SkillsHubView').then((m) => ({ default: m.SkillsHubView })),
+);
 
 function SheetSuspenseFallback() {
   return (
-    <div className="py-12 flex items-center justify-center text-xs text-neutral-500 dark:text-[#8E95A2] font-display">
-      Đang tải bảng điều khiển...
+    <div
+      role="status"
+      aria-label="Đang tải bảng điều khiển"
+      className="py-6 space-y-3 animate-pulse"
+    >
+      <div className="h-10 w-3/4 rounded-2xl sepia:bg-[#E7DCC3] dark:bg-[#262626] oled:bg-[#12151C]" />
+      <div className="h-24 w-full rounded-2xl sepia:bg-[#EDE3CB] dark:bg-[#151923] oled:bg-[#171717]" />
+      <div className="h-16 w-full rounded-2xl sepia:bg-[#EDE3CB] dark:bg-[#151923] oled:bg-[#171717]" />
     </div>
   );
 }
 
 const SETTINGS_STORAGE_KEY = 'novelforge_mobile_settings_v3';
+const ACTIVE_PROJECT_STORAGE_KEY = 'novelforge_active_project_id_v1';
 
 function getDefaultSettings(): StudioSettings {
   const envSupabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
@@ -163,6 +176,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Core 11-table state
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [ruleDocs, setRuleDocs] = useState<RuleDocRecord[]>([]);
   const [codexEntries, setCodexEntries] = useState<CodexEntry[]>([]);
@@ -177,7 +191,8 @@ export default function App() {
 
   // Active UI state
   const [activeChapterId, setActiveChapterId] = useState<string>('');
-  const [activeSheet, setActiveSheet] = useState<SheetTabId>('write');
+  const [activeSheet, setActiveSheet] = useState<AppViewId>('write');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [vaultSubTab, setVaultSubTab] = useState<'arc' | 'active' | 'laws' | 'rpg' | 'archive' | 'vault'>('arc');
   const [reviewInitialTab, setReviewInitialTab] = useState<'errors' | 'deadlock' | 'lockin' | 'evolution'>('errors');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -229,39 +244,8 @@ export default function App() {
     if (meta) meta.setAttribute('content', metaColor);
   }, [settings.theme]);
 
-  const hydrateWorkspace = useCallback(async (targetSettings: StudioSettings) => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const { IndexedDBAdapter } = await import('./storage/IndexedDBAdapter');
-      const localAdapter = new IndexedDBAdapter();
-      await localAdapter.init();
-      localAdapterRef.current = localAdapter;
-
-      let activeAdapter: StorageAdapter = localAdapter;
-      if (
-        targetSettings.storageMode === 'cloud' &&
-        targetSettings.supabase.url &&
-        targetSettings.supabase.anonKey
-      ) {
-        try {
-          const { SupabaseAdapter } = await import('./storage/SupabaseAdapter');
-          const cloudAdapter = new SupabaseAdapter(targetSettings.supabase);
-          await cloudAdapter.init();
-          activeAdapter = cloudAdapter;
-        } catch (cloudErr) {
-          console.warn('Cloud init fallback to IndexedDB:', cloudErr);
-          activeAdapter = localAdapter;
-        }
-      }
-      adapterRef.current = activeAdapter;
-
-      const projects = await activeAdapter.getProjects();
-      const activeProject = projects[0];
-      if (!activeProject) {
-        throw new Error('Không tìm thấy dữ liệu dự án trong bộ nhớ.');
-      }
-
+  const loadProjectData = useCallback(
+    async (activeAdapter: StorageAdapter, activeProject: ProjectRecord) => {
       const [
         loadedRuleDocs,
         loadedCodex,
@@ -302,9 +286,11 @@ export default function App() {
               void activeAdapter.saveChapter(recovered).catch(() => {
                 pendingChapterSavesRef.current.set(recovered.id, recovered);
               });
+              localStorage.removeItem('novelforge_draft_rescue_v1');
+            } else if (target) {
+              localStorage.removeItem('novelforge_draft_rescue_v1');
             }
           }
-          localStorage.removeItem('novelforge_draft_rescue_v1');
         }
       } catch {
         // Ignore storage errors
@@ -321,12 +307,19 @@ export default function App() {
       const defaultChapter =
         hydratedChapters.find((c) => c.chapter_num === activeProject.current_chapter) ??
         hydratedChapters[hydratedChapters.length - 1];
-      if (defaultChapter) {
-        setActiveChapterId(defaultChapter.id);
+      setActiveChapterId(defaultChapter?.id ?? '');
+
+      try {
+        localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, activeProject.id);
+      } catch {
+        // Ignore storage errors
       }
 
-      // Unblock editor render immediately; hydrate secondary tables in the background
-      setLoading(false);
+      // Reset secondary lists before loading background tables for this project
+      setCodexHistory([]);
+      setHumanEditDiffs([]);
+      setBackupSnapshots([]);
+      setPipelineRuns([]);
 
       Promise.all([
         activeAdapter.getCodexHistory(activeProject.id),
@@ -343,11 +336,65 @@ export default function App() {
         .catch((bgErr) => {
           console.warn('Background secondary table hydration failed:', bgErr);
         });
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Không thể khởi tạo không gian làm việc.');
-      setLoading(false);
-    }
-  }, []);
+    },
+    [],
+  );
+
+  const hydrateWorkspace = useCallback(
+    async (targetSettings: StudioSettings) => {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const { IndexedDBAdapter } = await import('./storage/IndexedDBAdapter');
+        const localAdapter = new IndexedDBAdapter();
+        await localAdapter.init();
+        localAdapterRef.current = localAdapter;
+
+        let activeAdapter: StorageAdapter = localAdapter;
+        if (
+          targetSettings.storageMode === 'cloud' &&
+          targetSettings.supabase.url &&
+          targetSettings.supabase.anonKey
+        ) {
+          try {
+            const { SupabaseAdapter } = await import('./storage/SupabaseAdapter');
+            const cloudAdapter = new SupabaseAdapter(targetSettings.supabase);
+            await cloudAdapter.init();
+            activeAdapter = cloudAdapter;
+          } catch (cloudErr) {
+            console.warn('Cloud init fallback to IndexedDB:', cloudErr);
+            activeAdapter = localAdapter;
+          }
+        }
+        adapterRef.current = activeAdapter;
+
+        const loadedProjects = await activeAdapter.getProjects();
+        setProjects(loadedProjects);
+
+        let savedProjectId: string | null = null;
+        try {
+          savedProjectId = localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY);
+        } catch {
+          // Ignore storage errors
+        }
+
+        const activeProject =
+          (savedProjectId ? loadedProjects.find((p) => p.id === savedProjectId) : undefined) ??
+          loadedProjects[0];
+        if (!activeProject) {
+          throw new Error('Không tìm thấy dữ liệu dự án trong bộ nhớ.');
+        }
+
+        await loadProjectData(activeAdapter, activeProject);
+        // Unblock editor render immediately; secondary tables hydrate in background
+        setLoading(false);
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : 'Không thể khởi tạo không gian làm việc.');
+        setLoading(false);
+      }
+    },
+    [loadProjectData],
+  );
 
   useEffect(() => {
     let active = true;
@@ -2263,7 +2310,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
   if (loading || !pinChecked) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8F7F4] dark:bg-[#0E1014] text-neutral-600 dark:text-[#A6ADB9] text-sm font-display">
+      <div className="min-h-screen flex items-center justify-center bg-[#F8F7F4] dark:bg-[#141414] text-neutral-600 dark:text-[#A6ADB9] text-sm font-display">
         Đang khởi tạo không gian viết...
       </div>
     );
@@ -2279,12 +2326,12 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
   if (loadError || !project || !activeChapter) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F8F7F4] dark:bg-[#0E1014] text-center">
+      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F8F7F4] dark:bg-[#141414] text-center">
         <div className="max-w-sm space-y-3">
-          <h1 className="font-display text-lg font-semibold text-neutral-900 dark:text-[#F3F0E8]">
+          <h1 className="font-display text-lg font-semibold text-neutral-900 dark:text-[#F5F5F5]">
             Không thể mở NovelForge
           </h1>
-          <p className="text-xs text-neutral-500 dark:text-[#8E95A2]">
+          <p className="text-xs text-neutral-500 dark:text-[#A1A1AA]">
             {loadError || 'Thiếu dữ liệu khởi tạo.'}
           </p>
         </div>
@@ -2292,47 +2339,204 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     );
   }
 
-  const screenMeta: Record<Exclude<SheetTabId, 'write'>, { title: string; subtitle: string }> = {
-    agent: {
-      title: 'Trợ lý AI 7 bước',
-      subtitle: `Ch.${activeChapter.chapter_num} · Điểm dừng duyệt, kiểm tra dữ liệu & dự phòng`,
-    },
+  const handleSelectProject = async (targetProjectId: string) => {
+    const adapter = adapterRef.current;
+    if (!adapter) return;
+    if (project && project.id === targetProjectId) {
+      setActiveSheet('write');
+      return;
+    }
+    const target = projects.find((p) => p.id === targetProjectId);
+    if (!target) return;
+    await flushPendingChapterSaves();
+    abortRef.current?.abort();
+    setIsPipelineRunning(false);
+    setStreamingState(null);
+    await loadProjectData(adapter, target);
+    setActiveSheet('write');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    showToast(`Đã chuyển sang dự án "${target.title}".`);
+  };
+
+  const handleCreateProject = async (payload: {
+    title: string;
+    inworldDate: string;
+    inheritSkills: boolean;
+  }) => {
+    const adapter = adapterRef.current;
+    if (!adapter) return;
+    await flushPendingChapterSaves();
+    abortRef.current?.abort();
+    setIsPipelineRunning(false);
+    setStreamingState(null);
+
+    const now = new Date().toISOString();
+    const newProject: ProjectRecord = {
+      id: createUuid(),
+      title: payload.title.trim(),
+      current_chapter: 1,
+      current_inworld_date: payload.inworldDate.trim() || 'Chưa thiết lập mốc thời gian',
+      settings: {},
+      created_at: now,
+    };
+    await adapter.saveProject(newProject);
+
+    const starterChapter: ChapterRecord = {
+      id: createUuid(),
+      project_id: newProject.id,
+      arc_code: '01.',
+      chapter_num: 1,
+      title: 'Chương 1',
+      status: 'drafting',
+      outline_json: {
+        pov_code: '',
+        tone: 'tone_1',
+        premise: '',
+        cliffhanger_goal: '',
+        scene_cards: [],
+      },
+      scenes_json: [],
+      ai_clean_draft: '',
+      human_final_draft: '',
+      summary_short: '',
+      no_repeat_checklist: '',
+      bridge_excerpt: '',
+      delta_log: [],
+      word_count: 0,
+      locked_at: null,
+    };
+    await adapter.saveChapter(starterChapter);
+
+    if (payload.inheritSkills) {
+      const currentSkills = ruleDocs.filter(
+        (d) => d.doc_key.startsWith('skill_') && d.content_md.trim().length > 0,
+      );
+      if (currentSkills.length > 0) {
+        await Promise.all(
+          currentSkills.map((sk) =>
+            adapter.saveRuleDoc({
+              ...sk,
+              id: createUuid(),
+              project_id: newProject.id,
+              updated_at: now,
+            }),
+          ),
+        );
+      } else {
+        const { buildDefaultSkillRuleDocs } = await import('./storage/defaultAppSkills');
+        const defaultSkills = buildDefaultSkillRuleDocs(newProject.id, [], false);
+        await Promise.all(defaultSkills.map((sk) => adapter.saveRuleDoc(sk)));
+      }
+    }
+
+    setProjects((prev) => [newProject, ...prev]);
+    await loadProjectData(adapter, newProject);
+    setActiveSheet('write');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    showToast(`Đã tạo dự án "${newProject.title}".`);
+  };
+
+  const handleRenameProject = async (
+    projectId: string,
+    nextTitle: string,
+    nextInworldDate?: string,
+  ) => {
+    const adapter = adapterRef.current;
+    const target = projects.find((p) => p.id === projectId);
+    if (!adapter || !target) return;
+    const updated: ProjectRecord = {
+      ...target,
+      title: nextTitle.trim(),
+      current_inworld_date:
+        nextInworldDate !== undefined
+          ? nextInworldDate.trim() || 'Chưa thiết lập mốc thời gian'
+          : target.current_inworld_date,
+    };
+    await adapter.saveProject(updated);
+    setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+    if (project.id === projectId) {
+      setProject(updated);
+    }
+    showToast(`Đã cập nhật dự án "${updated.title}".`);
+  };
+
+  const screenMeta: Record<'vault' | 'review', { title: string; subtitle: string }> = {
     vault: {
-      title: 'Hồ sơ & Chặng',
+      title: 'Tài liệu dự án',
       subtitle: `${arcs.length} chặng · ${chapters.length} chương · ${codexEntries.filter((e) => e.status !== 'archived').length} hồ sơ · ${backupSnapshots.length} sao lưu`,
     },
     review: {
-      title: 'Kiểm duyệt & Luật',
+      title: 'Kiểm duyệt & Khóa sổ',
       subtitle: `Ch.${activeChapter.chapter_num} · ${lintReport.matches.length} lỗi từ cấm · Kho luật & khóa sổ`,
     },
   };
 
-  const renderScreenHeader = (tab: Exclude<SheetTabId, 'write'>) => (
-    <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#DDD0B3] dark:bg-[#0E1014]/95 dark:border-[#1E222B] oled:bg-black/95 oled:border-[#1A1D24] backdrop-blur-md">
-      <div className="max-w-3xl mx-auto h-14 px-4 sm:px-6 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="font-display text-base sm:text-lg font-semibold leading-tight text-[#231B12] dark:text-[#F3F0E8] truncate">
-            {screenMeta[tab].title}
-          </h1>
-          <p className="text-[11px] text-[#6F5F4B] dark:text-[#8E95A2] truncate">
-            {screenMeta[tab].subtitle}
-          </p>
+  const renderScreenHeader = (tab: 'vault' | 'review') => (
+    <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/95 dark:border-[#242424] oled:bg-black/95 oled:border-[#212121] backdrop-blur-xl">
+      <div className="max-w-3xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            className="min-h-[40px] min-w-[40px] -ml-1 flex items-center justify-center rounded-xl text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer shrink-0"
+            aria-label="Mở thanh điều hướng"
+          >
+            <span className="flex flex-col gap-[4.5px] w-[17px]" aria-hidden="true">
+              <span className="block h-[1.8px] w-full rounded-full bg-current" />
+              <span className="block h-[1.8px] w-[11px] rounded-full bg-current" />
+            </span>
+          </button>
+          <div className="min-w-0">
+            <h1 className="font-display text-base font-semibold leading-tight text-[#231B12] dark:text-[#F5F5F5] truncate">
+              {screenMeta[tab].title}
+            </h1>
+            <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] truncate">
+              {screenMeta[tab].subtitle}
+            </p>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#5D4E3B] hover:text-[#2A2117] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#191D26] nf-tap cursor-pointer shrink-0"
-          aria-label="Mở cài đặt phòng viết"
-        >
-          <Settings className="w-[18px] h-[18px]" />
-        </button>
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveSheet('write')}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#5D4E3B] dark:text-[#A1A1AA] hover:text-[#8C5E1A] dark:hover:text-[#60A5FA] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
+            aria-label="Về Bản thảo"
+            title="Về Bản thảo"
+          >
+            <PenLine className="w-[17px] h-[17px]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSheet('agent')}
+            className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#8C5E1A] dark:text-[#60A5FA] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 nf-tap cursor-pointer"
+            aria-label="Mở Trợ lý AI"
+            title="Mở Trợ lý AI"
+          >
+            <Bot className="w-[18px] h-[18px]" />
+            {isPipelineRunning && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full sepia:bg-[#C89B54] dark:bg-[#3B82F6] animate-pulse" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="hidden sm:flex min-h-[40px] min-w-[40px] -mr-1 items-center justify-center rounded-xl text-[#5D4E3B] hover:text-[#2A2117] dark:text-[#A1A1AA] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#191D26] nf-tap cursor-pointer"
+            aria-label="Mở cài đặt phòng viết"
+          >
+            <Settings className="w-[18px] h-[18px]" />
+          </button>
+        </div>
       </div>
     </header>
   );
 
+  const skillCount = ruleDocs.filter(
+    (d) => d.doc_key.startsWith('skill_') && d.content_md.trim().length > 0,
+  ).length;
+
   return (
     <div className="min-h-screen nf-canvas-bg selection:bg-[#C89B54]/30">
-      {/* TAB 1: VIẾT (Full-Screen Editorial Canvas) */}
+      {/* VIEW 1: BẢN THẢO (Full-Screen Editorial Canvas) */}
       {activeSheet === 'write' && (
         <>
           <TopMicroBar
@@ -2347,6 +2551,8 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             theme={settings.theme}
             readerFont={settings.readerFont}
             readerFontSize={settings.readerFontSize}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onOpenAgent={() => setActiveSheet('agent')}
             onOpenArcSheet={() => {
               setVaultSubTab('arc');
               setActiveSheet('vault');
@@ -2393,7 +2599,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         </>
       )}
 
-      {/* TAB 2: TRỢ LÝ AI (Full-Screen Chat Studio) */}
+      {/* VIEW 2: TRỢ LÝ AI (Full-Screen Chat Studio) */}
       {activeSheet === 'agent' && (
         <Suspense fallback={<SheetSuspenseFallback />}>
           <AgentStudioView
@@ -2409,6 +2615,8 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             activeRun={activeRun}
             isRunning={isPipelineRunning}
             streamingState={streamingState}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onSwitchToWrite={() => setActiveSheet('write')}
             onChangeMode={async (mode: PipelineRunMode) => {
               await handleSaveSettings({ ...settings, pipelineMode: mode });
               if (activeRun && activeRun.mode !== mode && adapterRef.current) {
@@ -2488,11 +2696,11 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         </Suspense>
       )}
 
-      {/* TAB 3: HỒ SƠ & CHẶNG (Full-Screen unified with scrollable sub-tabs) */}
+      {/* VIEW 3: TÀI LIỆU DỰ ÁN (Full-Screen unified with scrollable sub-tabs) */}
       {activeSheet === 'vault' && (
         <div className="min-h-screen flex flex-col">
           {renderScreenHeader('vault')}
-          <div className="sticky top-[57px] z-20 border-b sepia:border-[#DFD2B6]/80 dark:border-[#222733]/80 oled:border-[#1D2029] sepia:bg-[#F4ECD8]/95 dark:bg-[#0E1014]/95 oled:bg-black/95 backdrop-blur-md">
+          <div className="sticky top-[57px] z-20 border-b sepia:border-[#DFD2B6]/80 dark:border-[#222733]/80 oled:border-[#2A2A2A] sepia:bg-[#F4ECD8]/95 dark:bg-[#141414]/95 oled:bg-black/95 backdrop-blur-md">
             <div className="max-w-3xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap">
               {(
                 [
@@ -2510,8 +2718,8 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                   onClick={() => setVaultSubTab(tab.id)}
                   className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
                     vaultSubTab === tab.id
-                      ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467] shadow-xs'
-                      : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#141720] oled:border-[#1F232D] oled:bg-[#0B0C10] text-[#6F5F4B] dark:text-[#8E95A2]'
+                      ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8C5E1A] dark:text-[#60A5FA] shadow-xs'
+                      : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#242934] dark:bg-[#212121] oled:border-[#1F232D] oled:bg-[#141414] text-[#6F5F4B] dark:text-[#A1A1AA]'
                   }`}
                 >
                   {tab.label}
@@ -2519,7 +2727,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
               ))}
             </div>
           </div>
-          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-28">
+          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-10">
             <Suspense fallback={<SheetSuspenseFallback />}>
               {vaultSubTab === 'arc' ? (
                 <ArcSheet
@@ -2569,11 +2777,11 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         </div>
       )}
 
-      {/* TAB 4: KIỂM DUYỆT & LUẬT (Full-Screen) */}
+      {/* VIEW 4: KIỂM DUYỆT & KHÓA SỔ (Full-Screen) */}
       {activeSheet === 'review' && (
         <div className="min-h-screen flex flex-col">
           {renderScreenHeader('review')}
-          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pb-28">
+          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pb-10">
             <Suspense fallback={<SheetSuspenseFallback />}>
               <ReviewLockSheet
                 chapter={activeChapter}
@@ -2606,16 +2814,73 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         </div>
       )}
 
-      <BottomPill
-        activeSheet={activeSheet}
+      {/* VIEW 5: DỰ ÁN (ChatGPT Projects-style Multi-Project Management) */}
+      {activeSheet === 'projects' && (
+        <Suspense fallback={<SheetSuspenseFallback />}>
+          <ProjectsView
+            projects={projects}
+            activeProjectId={project.id}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onSelectProject={handleSelectProject}
+            onCreateProject={handleCreateProject}
+            onRenameProject={handleRenameProject}
+          />
+        </Suspense>
+      )}
+
+      {activeSheet === 'skills' && (
+        <Suspense fallback={<SheetSuspenseFallback />}>
+          <SkillsHubView
+            project={project}
+            ruleDocs={ruleDocs}
+            codexEntries={codexEntries}
+            knowledgeMatrix={knowledgeMatrix}
+            activeArc={activeArc}
+            chapters={chapters}
+            humanEditDiffs={humanEditDiffs}
+            settings={settings}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onOpenAgent={() => {
+              setActiveSheet('agent');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+            onSaveRuleDoc={handleSaveRuleDoc}
+            onSeedDefaultSkills={handleSeedDefaultSkills}
+            onImportRuleDocFromDrive={handleImportRuleDocFromDrive}
+          />
+        </Suspense>
+      )}
+
+      {/* Left Sidebar Drawer (replaces fixed BottomPill) */}
+      <AppSidebar
+        open={sidebarOpen}
+        activeView={activeSheet}
+        project={project}
+        projectsCount={projects.length}
+        chapters={chapters}
+        activeChapterId={activeChapter.id}
+        skillCount={skillCount}
         lintCount={lintReport.matches.length}
         isPipelineRunning={isPipelineRunning}
-        hidden={activeSheet === 'write' && isKeyboardOpen}
-        onSelectSheet={(sheet) => {
-          if (sheet === 'review') setReviewInitialTab('errors');
-          setActiveSheet(sheet);
+        onClose={() => setSidebarOpen(false)}
+        onSelectView={(view) => {
+          if (view === 'review') setReviewInitialTab('errors');
+          setActiveSheet(view);
           window.scrollTo({ top: 0, behavior: 'auto' });
         }}
+        onOpenSkills={() => {
+          setActiveSheet('skills');
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }}
+        onSelectChapter={(chapterId) => {
+          setActiveChapterId(chapterId);
+          setActiveSheet('write');
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }}
+        onCreateChapter={() => {
+          void handleCreateChapter(activeArc?.arc_code ?? '01.');
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       {settingsOpen && (
@@ -2659,7 +2924,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       {toast && (
         <div
           role="status"
-          className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-neutral-900 dark:bg-[#1E2330] text-[#F7F4EC] border border-[#C89B54]/40 text-xs shadow-lg max-w-[90vw] truncate"
+          className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-neutral-900 dark:bg-[#2A2A2A] text-[#F7F4EC] border sepia:border-[#C89B54]/40 dark:border-[#3B82F6]/40 text-xs shadow-lg max-w-[90vw] truncate"
         >
           {toast}
         </div>

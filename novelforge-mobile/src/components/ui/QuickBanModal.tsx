@@ -92,18 +92,18 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
         aria-modal="true"
         aria-label="Thêm nhanh từ cấm vào 00d."
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#141821] oled:border-[#222632] oled:bg-[#0B0C10] shadow-2xl overflow-hidden"
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#212121] oled:border-[#2E2E2E] oled:bg-[#141414] shadow-2xl overflow-hidden"
       >
-        <div className="flex items-center justify-between px-4 py-3 border-b sepia:border-[#E5D9BF] dark:border-[#222836] oled:border-[#1B1E28]">
+        <div className="flex items-center justify-between px-4 py-3 border-b sepia:border-[#E5D9BF] dark:border-[#2E2E2E] oled:border-[#1B1E28]">
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-7 h-7 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-red-600 dark:text-red-400 shrink-0">
               <Ban className="w-3.5 h-3.5" />
             </span>
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
+              <h3 className="text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5] truncate">
                 Thêm nhanh vào 00d.
               </h3>
-              <p className="text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">
+              <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
                 Cập nhật ngay structured_json để quét &amp; tự vá
               </p>
             </div>
@@ -112,7 +112,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            className="w-8 h-8 rounded-xl flex items-center justify-center text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
             aria-label="Đóng"
           >
             <X className="w-4 h-4" />
@@ -130,7 +130,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
               value={phrase}
               onChange={(e) => setPhrase(e.target.value)}
               placeholder="Ví dụ: trong nháy mắt, khẽ cười..."
-              className="w-full h-10 px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8]/60 dark:border-[#2B3345] dark:bg-[#0E1014] oled:border-[#222632] oled:bg-black text-sm text-[#231B12] dark:text-[#F3F0E8] placeholder:text-[#8E7D67] dark:placeholder:text-[#667085] focus:outline-none focus:border-[#C89B54]"
+              className="w-full h-10 px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8]/60 dark:border-[#2B3345] dark:bg-[#141414] oled:border-[#2E2E2E] oled:bg-black text-sm text-[#231B12] dark:text-[#F5F5F5] placeholder:text-[#8E7D67] dark:placeholder:text-[#667085] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
             />
           </div>
 
@@ -138,14 +138,14 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
             <span className="block text-[11.5px] font-semibold text-[#4A3E2F] dark:text-[#C5CAD4]">
               Cách xử lý tự động
             </span>
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border sepia:border-[#DDD0B3] sepia:bg-[#EFE4CC]/70 dark:border-[#262C3B] dark:bg-[#0E1014] oled:border-[#1D2029] oled:bg-black">
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border sepia:border-[#DDD0B3] sepia:bg-[#EFE4CC]/70 dark:border-[#262C3B] dark:bg-[#141414] oled:border-[#2A2A2A] oled:bg-black">
               <button
                 type="button"
                 onClick={() => setMode('replace')}
                 className={`h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                   mode === 'replace'
-                    ? 'bg-[#C89B54] text-[#0E1014] font-semibold shadow-xs'
-                    : 'text-[#5D4E3B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5'
+                    ? 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white font-semibold shadow-xs'
+                    : 'text-[#5D4E3B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5'
                 }`}
               >
                 <ArrowRightLeft className="w-3.5 h-3.5" />
@@ -157,7 +157,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
                 className={`h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                   mode === 'delete'
                     ? 'bg-red-600 text-white font-semibold shadow-xs'
-                    : 'text-[#5D4E3B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5'
+                    : 'text-[#5D4E3B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5'
                 }`}
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -176,7 +176,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
                 value={replacement}
                 onChange={(e) => setReplacement(e.target.value)}
                 placeholder="Ví dụ: thoắt cái / chớp mắt"
-                className="w-full h-10 px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8]/60 dark:border-[#2B3345] dark:bg-[#0E1014] oled:border-[#222632] oled:bg-black text-sm text-[#231B12] dark:text-[#F3F0E8] placeholder:text-[#8E7D67] dark:placeholder:text-[#667085] focus:outline-none focus:border-[#C89B54]"
+                className="w-full h-10 px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8]/60 dark:border-[#2B3345] dark:bg-[#141414] oled:border-[#2E2E2E] oled:bg-black text-sm text-[#231B12] dark:text-[#F5F5F5] placeholder:text-[#8E7D67] dark:placeholder:text-[#667085] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
               />
             </div>
           ) : (
@@ -186,7 +186,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
           )}
 
           <div className="space-y-1.5">
-            <label className="block text-[11.5px] font-medium text-[#6F5F4B] dark:text-[#8E95A2]">
+            <label className="block text-[11.5px] font-medium text-[#6F5F4B] dark:text-[#A1A1AA]">
               Ghi chú ngắn (tùy chọn)
             </label>
             <input
@@ -194,7 +194,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Ví dụ: Lặp quá nhiều trong chương này"
-              className="w-full h-9 px-3 rounded-xl border sepia:border-[#DDD0B3] sepia:bg-[#F4ECD8]/40 dark:border-[#252C3B] dark:bg-[#0E1014] oled:border-[#1D2029] oled:bg-black text-xs text-[#231B12] dark:text-[#F3F0E8] placeholder:text-[#8E7D67] dark:placeholder:text-[#667085] focus:outline-none focus:border-[#C89B54]"
+              className="w-full h-9 px-3 rounded-xl border sepia:border-[#DDD0B3] sepia:bg-[#F4ECD8]/40 dark:border-[#252C3B] dark:bg-[#141414] oled:border-[#2A2A2A] oled:bg-black text-xs text-[#231B12] dark:text-[#F5F5F5] placeholder:text-[#8E7D67] dark:placeholder:text-[#667085] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
             />
           </div>
 
@@ -216,7 +216,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
             <button
               type="submit"
               disabled={saving}
-              className="h-9 px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              className="h-9 px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
               <span>Lưu vào 00d.</span>

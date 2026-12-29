@@ -20,6 +20,7 @@ import {
   Loader2,
   Lock,
   MessageSquare,
+  PenLine,
   Plus,
   RotateCcw,
   Search,
@@ -31,7 +32,6 @@ import {
   Trash2,
   Undo2,
   Upload,
-  Workflow,
   X,
 } from 'lucide-react';
 import { formatVnd, invokeAIProxy } from '../../engines/aiClient';
@@ -112,6 +112,8 @@ interface AgentStudioViewProps {
   onAcceptAllSoftFixes: () => Promise<void>;
   onCommitLockinDelta: (delta: LockinDelta) => Promise<void>;
   onQuickAddBannedPhrase?: (entry: QuickBanEntry) => Promise<void>;
+  onOpenSidebar: () => void;
+  onSwitchToWrite: () => void;
 }
 
 const SOFT_STATUS_LABELS: Record<InteractiveSoftFixCard['status'], string> = {
@@ -189,6 +191,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onAcceptAllSoftFixes,
   onCommitLockinDelta,
   onQuickAddBannedPhrase,
+  onOpenSidebar,
+  onSwitchToWrite,
 }) => {
   const [studioMode, setStudioMode] = useState<StudioMode>('pipeline');
   const [freeChatMessages, setFreeChatMessages] = useState<FreeChatMessage[]>([]);
@@ -786,25 +790,37 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
   return (
     <div className="fixed inset-0 z-20 flex flex-col nf-canvas-bg overflow-hidden">
-      {/* 1. Header 1 dòng gọn: Ch.X · Cụm nhịp ▾ + ⚙️ */}
-      <header className="relative shrink-0 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#DDD0B3] dark:bg-[#0E1014]/95 dark:border-[#1E222B] oled:bg-black/95 oled:border-[#1A1D24] backdrop-blur-md z-30">
-        <div className="max-w-3xl mx-auto h-12 px-3 sm:px-4 flex items-center justify-between gap-2">
-          <div className="relative min-w-0 flex items-center gap-2">
+      {/* 1. Header 2 tầng gọn: Tầng 1 (= | Cụm nhịp ▾ | 7 bước/Chat | Viết | ⚙️) */}
+      <header className="relative shrink-0 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/95 dark:border-[#242424] oled:bg-black/95 oled:border-[#212121] backdrop-blur-xl z-30">
+        <div className="max-w-3xl mx-auto h-12 px-2.5 sm:px-4 flex items-center justify-between gap-1.5">
+          <div className="relative min-w-0 flex-1 flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={onOpenSidebar}
+              className="min-h-[40px] min-w-[40px] -ml-1 flex items-center justify-center rounded-xl text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer shrink-0"
+              aria-label="Mở thanh điều hướng"
+            >
+              <span className="flex flex-col gap-[4.5px] w-[17px]" aria-hidden="true">
+                <span className="block h-[1.8px] w-full rounded-full bg-current" />
+                <span className="block h-[1.8px] w-[11px] rounded-full bg-current" />
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
                 setShowClusterMenu((v) => !v);
                 setShowSettingsDrawer(false);
               }}
-              className="inline-flex items-center gap-1.5 min-h-[36px] max-w-[70vw] px-2.5 -ml-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-[#191D26] text-left nf-tap cursor-pointer"
+              className="inline-flex items-center gap-1 min-h-[38px] max-w-full px-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-[#191D26] text-left nf-tap cursor-pointer"
               aria-expanded={showClusterMenu}
               aria-label="Chọn cụm nhịp đề cương"
             >
-              <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
+              <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5] truncate">
                 Ch.{chapter.chapter_num} · {activeClusterLabel}
               </span>
               <ChevronDown
-                className={`w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#8E95A2] transition-transform ${
+                className={`w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA] transition-transform ${
                   showClusterMenu ? 'rotate-180' : ''
                 }`}
               />
@@ -816,7 +832,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                   className="fixed inset-0 z-40"
                   onClick={() => setShowClusterMenu(false)}
                 />
-                <div className="absolute top-11 left-0 z-50 w-72 max-w-[85vw] max-h-64 overflow-y-auto rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#141821] oled:border-[#222632] oled:bg-[#0B0C10] shadow-xl p-1.5 space-y-1">
+                <div className="absolute top-11 left-0 z-50 w-72 max-w-[85vw] max-h-64 overflow-y-auto rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3140] dark:bg-[#212121]/98 oled:border-[#2E2E2E] oled:bg-[#141414]/98 backdrop-blur-xl shadow-2xl p-1.5 space-y-1 animate-nf-fade-in">
                   {arcClusterMeta.availableClusters.length > 0 ? (
                     arcClusterMeta.availableClusters.map((c) => {
                       const isActive =
@@ -832,8 +848,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                             isActive
-                              ? 'bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467] font-semibold'
-                              : 'text-[#2A2117] dark:text-[#E5E2D9] hover:bg-black/5 dark:hover:bg-[#1D2230]'
+                              ? 'sepia:bg-[#C89B54]/16 dark:bg-[#3B82F6]/20 text-[#8C5E1A] dark:text-[#60A5FA] font-semibold'
+                              : 'text-[#2A2117] dark:text-[#ECECEC] hover:bg-black/5 dark:hover:bg-[#1D2230]'
                           }`}
                         >
                           <span className="truncate">{c.label}</span>
@@ -844,7 +860,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       );
                     })
                   ) : (
-                    <div className="px-3 py-2 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
+                    <div className="px-3 py-2 text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
                       Chưa có cụm nhịp trong đề cương 03.
                     </div>
                   )}
@@ -853,23 +869,60 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            {/* Compact Mode Switcher: 7 bước | Chat */}
+            <div className="inline-flex items-center p-0.5 rounded-xl border sepia:border-[#DDD0B3]/90 sepia:bg-[#EBE0C7]/85 dark:border-[#2F2F2F] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#0A0C10]">
+              <button
+                type="button"
+                onClick={() => setStudioMode('pipeline')}
+                className={`h-7 px-2 rounded-[9px] text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors nf-tap ${
+                  studioMode === 'pipeline'
+                    ? 'sepia:bg-[#FAF5E8] sepia:text-[#8C5E1A] dark:bg-[#2E2E2E] dark:text-[#60A5FA] oled:bg-[#181B24] font-semibold shadow-xs'
+                    : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
+                }`}
+              >
+                7 bước
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudioMode('free_chat')}
+                className={`h-7 px-2 rounded-[9px] text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors nf-tap ${
+                  studioMode === 'free_chat'
+                    ? 'sepia:bg-[#FAF5E8] sepia:text-[#8C5E1A] dark:bg-[#2E2E2E] dark:text-[#60A5FA] oled:bg-[#181B24] font-semibold shadow-xs'
+                    : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
+                }`}
+              >
+                Chat
+              </button>
+            </div>
+
             {isRunning && (
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#C89B54]/15 border border-[#C89B54]/40 text-[10.5px] font-mono font-semibold text-[#9A6B26] dark:text-[#E2B467]">
+              <span className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 border border-[#C89B54]/35 text-[10.5px] font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA] tabular-nums">
                 <Loader2 className="w-3 h-3 animate-spin" />
                 {elapsedLabel}
               </span>
             )}
+
+            <button
+              type="button"
+              onClick={onSwitchToWrite}
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#8C5E1A] dark:text-[#60A5FA] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 transition-colors nf-tap cursor-pointer"
+              aria-label="Về khung viết"
+              title="Về khung viết"
+            >
+              <PenLine className="w-[17px] h-[17px]" />
+            </button>
+
             <button
               type="button"
               onClick={() => {
                 setShowSettingsDrawer((v) => !v);
                 setShowClusterMenu(false);
               }}
-              className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl transition-colors nf-tap cursor-pointer ${
+              className={`min-h-[38px] min-w-[38px] -mr-1 flex items-center justify-center rounded-xl transition-colors nf-tap cursor-pointer ${
                 showSettingsDrawer
-                  ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467]'
-                  : 'text-[#5D4E3B] hover:text-[#2A2117] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#191D26]'
+                  ? 'sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8C5E1A] dark:text-[#60A5FA]'
+                  : 'text-[#5D4E3B] hover:text-[#2A2117] dark:text-[#A1A1AA] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#191D26]'
               }`}
               aria-label="Mở cài đặt Trợ lý AI"
               aria-expanded={showSettingsDrawer}
@@ -879,34 +932,47 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
           </div>
         </div>
 
-        {/* Drawer nhỏ chứa 4 toggle, chọn model, thống kê token & mã đệm */}
-        {showSettingsDrawer && (
-          <>
+        {/* Bottom Sheet Cấu hình Trợ lý AI (rendered via portal) */}
+        {showSettingsDrawer &&
+          typeof document !== 'undefined' &&
+          createPortal(
             <div
-              className="fixed inset-0 top-12 z-40 bg-black/30 backdrop-blur-[1px]"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Cấu hình Trợ lý AI"
               onClick={() => setShowSettingsDrawer(false)}
-            />
-            <div className="absolute right-0 left-0 z-50 border-b sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#283040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl max-h-[75dvh] overflow-y-auto animate-nf-fade-in">
-              <div className="max-w-3xl mx-auto p-4 space-y-4 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+              className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] sm:p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full sm:max-w-xl max-h-[84dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#333333] dark:bg-[#1A1A1A] oled:border-[#2E2E2E] oled:bg-[#111111] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
+              >
+                {/* Grab handle on mobile */}
+                <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+                  <span className="w-9 h-1 rounded-full sepia:bg-[#CBBBA0] dark:bg-[#2F3647] oled:bg-[#2A2F3D]" />
+                </div>
+
+                <div className="px-4 py-2.5 border-b sepia:border-[#E2D6BC] dark:border-[#2A2A2A] oled:border-[#242424] flex items-center justify-between shrink-0">
+                  <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5]">
                     Cấu hình Trợ lý AI
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowSettingsDrawer(false)}
-                    className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    className="min-h-[38px] min-w-[38px] -mr-1.5 flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
                     aria-label="Đóng cài đặt"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
+                <div className="flex-1 overflow-y-auto p-4 pb-6 space-y-4 text-xs">
+
                 {/* 4 Toggle gọn */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {/* Toggle 1: Mode */}
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#232938] dark:bg-[#0E1118] oled:bg-black">
-                    <span className="font-medium text-[#2A2117] dark:text-[#EAE6DD]">Chế độ viết</span>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#2F2F2F] dark:bg-[#171717] oled:bg-black">
+                    <span className="font-medium text-[#2A2117] dark:text-[#F3F3F3]">Chế độ viết</span>
                     <div className="flex items-center p-0.5 rounded-lg sepia:bg-[#EAE0C8] dark:bg-[#171B26]">
                       {(
                         [
@@ -920,8 +986,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           onClick={() => onChangeMode(m.id)}
                           className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
                             activeMode === m.id
-                              ? 'sepia:bg-[#FAF5E8] dark:bg-[#262C3B] text-[#231B12] dark:text-[#F7F4EC] shadow-xs'
-                              : 'text-[#6F5F4B] dark:text-[#8E95A2]'
+                              ? 'sepia:bg-[#FAF5E8] dark:bg-[#262C3B] text-[#231B12] dark:text-[#FFFFFF] shadow-xs'
+                              : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
                           }`}
                         >
                           {m.label}
@@ -936,8 +1002,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                     onClick={onToggleCheckpoint1}
                     className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-colors ${
                       settings.checkpoint1PauseEnabled
-                        ? 'border-[#C89B54]/60 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467]'
-                        : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#232938] dark:bg-[#0E1118] text-[#6F5F4B] dark:text-[#8E95A2]'
+                        ? 'sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA]'
+                        : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#2F2F2F] dark:bg-[#171717] text-[#6F5F4B] dark:text-[#A1A1AA]'
                     }`}
                   >
                     <span className="font-medium">Trạm dừng 1 (duyệt dàn ý)</span>
@@ -954,7 +1020,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-colors ${
                         settings.fastOutlineMode
                           ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                          : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#232938] dark:bg-[#0E1118] text-[#6F5F4B] dark:text-[#8E95A2]'
+                          : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#2F2F2F] dark:bg-[#171717] text-[#6F5F4B] dark:text-[#A1A1AA]'
                       }`}
                     >
                       <span className="font-medium">Dàn ý 1 lượt (gộp B1+B2)</span>
@@ -970,8 +1036,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                     onClick={onToggleFogOfWar}
                     className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-colors ${
                       settings.fogOfWarEnabled
-                        ? 'border-[#C89B54]/60 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467]'
-                        : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#232938] dark:bg-[#0E1118] text-[#6F5F4B] dark:text-[#8E95A2]'
+                        ? 'sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA]'
+                        : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#2F2F2F] dark:bg-[#171717] text-[#6F5F4B] dark:text-[#A1A1AA]'
                     }`}
                   >
                     <span className="font-medium">
@@ -984,9 +1050,9 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 </div>
 
                 {/* Chọn Model & Suy luận */}
-                <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#232938] dark:bg-[#0E1118] oled:bg-black p-3 space-y-2.5">
+                <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#2F2F2F] dark:bg-[#171717] oled:bg-black p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                    <span className="font-semibold text-[#231B12] dark:text-[#F5F5F5]">
                       Mô hình AI &amp; Suy luận
                     </span>
                     <div className="flex items-center p-0.5 rounded-lg sepia:bg-[#EAE0C8] dark:bg-[#171B26]">
@@ -1002,8 +1068,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           onClick={() => onUpdateSettings({ ...settings, routingMode: rm.id })}
                           className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
                             settings.routingMode === rm.id
-                              ? 'sepia:bg-[#FAF5E8] dark:bg-[#262C3B] text-[#231B12] dark:text-[#F7F4EC] shadow-xs'
-                              : 'text-[#6F5F4B] dark:text-[#8E95A2]'
+                              ? 'sepia:bg-[#FAF5E8] dark:bg-[#262C3B] text-[#231B12] dark:text-[#FFFFFF] shadow-xs'
+                              : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
                           }`}
                         >
                           {rm.label}
@@ -1024,7 +1090,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                             thinkingLevel: nextProv === 'deepseek' ? 'off' : 'medium',
                           });
                         }}
-                        className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] text-xs"
+                        className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] text-xs"
                       >
                         <option value="gemini">Gemini</option>
                         <option value="deepseek">DeepSeek</option>
@@ -1035,7 +1101,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           onChange={(e) =>
                             onUpdateSettings({ ...settings, geminiModel: e.target.value })
                           }
-                          className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] text-xs font-mono"
+                          className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] text-xs font-mono"
                         >
                           <option value="gemini-helium">gemini-helium</option>
                           <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
@@ -1046,7 +1112,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           onChange={(e) =>
                             onUpdateSettings({ ...settings, deepseekModel: e.target.value })
                           }
-                          className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] text-xs font-mono"
+                          className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] text-xs font-mono"
                         >
                           <option value="deepseek-chat">deepseek-chat</option>
                           <option value="deepseek-reasoner">deepseek-reasoner</option>
@@ -1066,7 +1132,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                 : settings.deepseekModel,
                           })
                         }
-                        className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] text-xs"
+                        className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] text-xs"
                       >
                         {settings.aiProvider === 'deepseek' ? (
                           <>
@@ -1117,55 +1183,59 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         return (
                           <div
                             key={step.key}
-                            className="grid grid-cols-12 gap-1 items-center text-[10.5px]"
+                            className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8]/80 dark:bg-[#1A1A1A] oled:bg-[#141414] p-2.5 space-y-2 text-xs"
                           >
-                            <span className="col-span-2 truncate font-medium text-[#2A2117] dark:text-[#D5D0C5]">
-                              B{step.index}
-                            </span>
-                            <select
-                              value={slot.provider}
-                              onChange={(e) => updateSlot({ provider: e.target.value as AIProvider })}
-                              className="col-span-3 min-h-[32px] px-1 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620]"
-                            >
-                              <option value="gemini">Gemini</option>
-                              <option value="deepseek">DeepSeek</option>
-                            </select>
-                            <select
-                              value={slot.model}
-                              onChange={(e) => updateSlot({ model: e.target.value })}
-                              className="col-span-4 min-h-[32px] px-1 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620] font-mono"
-                            >
-                              {slot.provider === 'gemini' ? (
-                                <>
-                                  <option value="gemini-helium">helium</option>
-                                  <option value="gemini-3.5-flash-lite">flash-lite</option>
-                                </>
-                              ) : (
-                                <>
-                                  <option value="deepseek-chat">chat</option>
-                                  <option value="deepseek-reasoner">reasoner</option>
-                                </>
-                              )}
-                            </select>
-                            <select
-                              value={slot.thinking}
-                              onChange={(e) => updateSlot({ thinking: e.target.value as ThinkingLevel })}
-                              className="col-span-3 min-h-[32px] px-1 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#262C3A] sepia:bg-[#FAF5E8] dark:bg-[#121620]"
-                            >
-                              {slot.provider === 'deepseek' ? (
-                                <>
-                                  <option value="off">Tắt</option>
-                                  <option value="on">Sâu</option>
-                                </>
-                              ) : (
-                                <>
-                                  <option value="off">Tắt</option>
-                                  <option value="low">Nhẹ</option>
-                                  <option value="medium">Vừa</option>
-                                  <option value="high">Sâu</option>
-                                </>
-                              )}
-                            </select>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="min-w-0 truncate font-medium text-[#2A2117] dark:text-[#F3F3F3]">
+                                B{step.index} · {step.shortLabel}
+                              </span>
+                              <select
+                                value={slot.provider}
+                                onChange={(e) => updateSlot({ provider: e.target.value as AIProvider })}
+                                className="min-h-[34px] shrink-0 px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F4ECD8] dark:bg-[#191E2A] oled:bg-[#212121] font-medium"
+                              >
+                                <option value="gemini">Gemini</option>
+                                <option value="deepseek">DeepSeek</option>
+                              </select>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <select
+                                value={slot.model}
+                                onChange={(e) => updateSlot({ model: e.target.value })}
+                                className="min-h-[34px] px-2 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F4ECD8] dark:bg-[#191E2A] oled:bg-[#212121] font-mono text-[11px]"
+                              >
+                                {slot.provider === 'gemini' ? (
+                                  <>
+                                    <option value="gemini-helium">gemini-helium</option>
+                                    <option value="gemini-3.5-flash-lite">flash-lite</option>
+                                  </>
+                                ) : (
+                                  <>
+                                    <option value="deepseek-chat">deepseek-chat</option>
+                                    <option value="deepseek-reasoner">deepseek-reasoner</option>
+                                  </>
+                                )}
+                              </select>
+                              <select
+                                value={slot.thinking}
+                                onChange={(e) => updateSlot({ thinking: e.target.value as ThinkingLevel })}
+                                className="min-h-[34px] px-2 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F4ECD8] dark:bg-[#191E2A] oled:bg-[#212121]"
+                              >
+                                {slot.provider === 'deepseek' ? (
+                                  <>
+                                    <option value="off">Suy luận: Tắt</option>
+                                    <option value="on">Suy luận: Sâu</option>
+                                  </>
+                                ) : (
+                                  <>
+                                    <option value="off">Suy luận: Tắt</option>
+                                    <option value="low">Suy luận: Nhẹ</option>
+                                    <option value="medium">Suy luận: Vừa</option>
+                                    <option value="high">Suy luận: Sâu</option>
+                                  </>
+                                )}
+                              </select>
+                            </div>
                           </div>
                         );
                       })}
@@ -1174,10 +1244,10 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 </div>
 
                 {/* Thống kê Token & Mã đệm */}
-                <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#232938] dark:bg-[#0E1118] oled:bg-black p-3 space-y-2">
+                <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#2F2F2F] dark:bg-[#171717] oled:bg-black p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[#5D4E3B] dark:text-[#A6ADB9]">
-                      <span className="font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                      <span className="font-semibold text-[#231B12] dark:text-[#F5F5F5]">
                         {telemetry.completedSteps}/7 bước
                       </span>
                       <span>·</span>
@@ -1191,7 +1261,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         {telemetry.totalOutputTokens.toLocaleString('vi-VN')} ra
                       </span>
                       <span>·</span>
-                      <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#D4A359]">
+                      <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA]">
                         ${telemetry.totalCostUsd.toFixed(4)} ({formatVnd(telemetry.totalCostUsd)})
                       </span>
                     </div>
@@ -1207,7 +1277,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowStepTelemetry((v) => !v)}
-                        className="text-[11px] text-[#9A6B26] dark:text-[#D4A359] hover:underline cursor-pointer"
+                        className="text-[11px] text-[#9A6B26] dark:text-[#60A5FA] hover:underline cursor-pointer"
                       >
                         {showStepTelemetry
                           ? 'Ẩn chi tiết từng bước'
@@ -1216,7 +1286,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       {showStepTelemetry && activeRun && (
                         <div className="mt-2 pt-2 border-t sepia:border-[#DFD2B6] dark:border-[#1E222E] overflow-x-auto">
                           <table className="w-full text-left font-mono tabular-nums text-[10.5px]">
-                            <thead className="text-[#6F5F4B] dark:text-[#7E8594] font-sans">
+                            <thead className="text-[#6F5F4B] dark:text-[#9E9E9E] font-sans">
                               <tr>
                                 <th className="py-1 pr-2">Bước</th>
                                 <th className="py-1 pr-2">Đệm</th>
@@ -1234,7 +1304,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                   <td className="py-1 pr-2">
                                     {log.input_tokens}/{log.cached_tokens}/{log.output_tokens}
                                   </td>
-                                  <td className="py-1 text-right text-[#9A6B26] dark:text-[#D4A359]">
+                                  <td className="py-1 text-right text-[#9A6B26] dark:text-[#60A5FA]">
                                     {formatVnd(log.est_cost_usd)}
                                   </td>
                                 </tr>
@@ -1248,116 +1318,45 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 </div>
               </div>
             </div>
-          </>
-        )}
+            </div>,
+            document.body,
+          )}
 
-        {/* 2. Nút chuyển gọn: Quy trình 7 bước | Chat tự do */}
-        <div className="border-t sepia:border-[#E5D9BF] dark:border-[#1A1E28] oled:border-[#151820]">
-          <div className="max-w-3xl mx-auto px-2 sm:px-4 py-1.5 flex items-center justify-between gap-2">
-            <div className="inline-flex items-center p-0.5 rounded-xl border sepia:border-[#DDD0B3] sepia:bg-[#EFE4CC]/65 dark:border-[#242B3A] dark:bg-[#12161E] oled:border-[#1D2029] oled:bg-black shrink-0">
-              <button
-                type="button"
-                onClick={() => setStudioMode('pipeline')}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                  studioMode === 'pipeline'
-                    ? 'bg-[#C89B54] text-[#0E1014] font-semibold shadow-xs'
-                    : 'text-[#5D4E3B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5'
-                }`}
-              >
-                <Workflow className="w-3 h-3" />
-                <span>Quy trình 7 bước</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setStudioMode('free_chat')}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                  studioMode === 'free_chat'
-                    ? 'bg-[#C89B54] text-[#0E1014] font-semibold shadow-xs'
-                    : 'text-[#5D4E3B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5'
-                }`}
-              >
-                <MessageSquare className="w-3 h-3" />
-                <span>Chat tự do</span>
-              </button>
-            </div>
-
-            {studioMode === 'free_chat' && (
-              <div className="flex items-center gap-2 min-w-0">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={includeStoryContext}
-                  onClick={() => setIncludeStoryContext((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                    includeStoryContext
-                      ? 'border-[#C89B54]/60 bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
-                      : 'sepia:border-[#D5C6A5] dark:border-[#262C3B] text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/5'
-                  }`}
-                  title="Bật để gửi kèm 00a. (ăn Cache) + tóm tắt chặng & chỉ mục 1 dòng nhân vật"
-                >
-                  <BookOpen className="w-3 h-3 shrink-0" />
-                  <span className="hidden sm:inline">Kèm hồ sơ truyện</span>
-                  <span className="sm:hidden">Hồ sơ</span>
-                  <span
-                    className={`w-6 h-3.5 rounded-full relative transition-colors shrink-0 ${
-                      includeStoryContext ? 'bg-[#C89B54]' : 'bg-black/20 dark:bg-white/20'
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform ${
-                        includeStoryContext ? 'left-3' : 'left-0.5'
-                      }`}
-                    />
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearFreeChat}
-                  disabled={freeChatMessages.length === 0 && !isFreeChatStreaming}
-                  className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#262C3B] text-[11px] font-medium text-[#6F5F4B] dark:text-[#9DA3AE] hover:text-red-600 dark:hover:text-red-400 hover:border-red-500/40 whitespace-nowrap cursor-pointer disabled:opacity-40"
-                  title="Xóa đoạn chat để bắt đầu cuộc trò chuyện mới"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span className="hidden sm:inline">Xóa đoạn chat</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* 2b. Thanh stepper 7 bước siêu gọn 1 dòng (chỉ hiện ở chế độ Quy trình 7 bước) */}
-        {studioMode === 'pipeline' && (
-          <div className="border-t sepia:border-[#E5D9BF] dark:border-[#1A1E28] oled:border-[#151820]">
-            <div className="max-w-3xl mx-auto px-2 sm:px-4 h-9 flex items-center gap-1 overflow-x-auto no-scrollbar">
+        {/* Tầng 2 (h-10): thay đổi linh hoạt theo studioMode */}
+        <div className="border-t sepia:border-[#E2D6BC]/80 dark:border-[#242424] oled:border-[#212121]">
+          {studioMode === 'pipeline' ? (
+            <div className="max-w-3xl mx-auto px-3 sm:px-4 h-10 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {PIPELINE_STEPS_META.map((step) => {
                 const st = statuses?.[step.key] ?? 'pending';
                 const isSelected = selectedStep === step.key;
-                const isLive = streamingState?.stepKey === step.key || (isRunning && activeRun?.current_step === step.key);
+                const isLive =
+                  streamingState?.stepKey === step.key ||
+                  (isRunning && activeRun?.current_step === step.key);
                 return (
                   <button
                     key={step.key}
                     type="button"
                     onClick={() => handleJumpToStep(step.key)}
-                    className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors nf-tap cursor-pointer border ${
                       isSelected
-                        ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467] font-semibold'
+                        ? 'sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 sepia:bg-[#C89B54]/16 dark:bg-[#3B82F6]/20 text-[#8C5E1A] dark:text-[#60A5FA] font-semibold'
                         : st === 'completed'
-                          ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10'
+                          ? 'border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-400'
                           : st === 'failed'
-                            ? 'text-red-600 dark:text-red-400 hover:bg-red-500/10'
-                            : 'text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/5'
+                            ? 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'
+                            : 'border-transparent text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5'
                     }`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                         isLive
-                          ? 'bg-[#C89B54] animate-pulse'
+                          ? 'sepia:bg-[#C89B54] dark:bg-[#3B82F6] animate-pulse'
                           : st === 'completed'
                             ? 'bg-emerald-500'
                             : st === 'failed'
                               ? 'bg-red-500'
                               : isSelected
-                                ? 'bg-[#C89B54]'
+                                ? 'sepia:bg-[#C89B54] dark:bg-[#3B82F6]'
                                 : 'bg-current opacity-30'
                       }`}
                     />
@@ -1367,8 +1366,47 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 );
               })}
             </div>
-          </div>
-        )}
+          ) : (
+            <div className="max-w-3xl mx-auto px-3 sm:px-4 h-10 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={includeStoryContext}
+                onClick={() => setIncludeStoryContext((v) => !v)}
+                className={`inline-flex items-center gap-2 h-7 px-2.5 rounded-full border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors nf-tap ${
+                  includeStoryContext
+                    ? 'sepia:border-[#C89B54]/55 dark:border-[#3B82F6]/55 sepia:bg-[#C89B54]/14 dark:bg-[#3B82F6]/18 text-[#8C5E1A] dark:text-[#60A5FA]'
+                    : 'sepia:border-[#D9CAAF] dark:border-[#242A38] oled:border-[#2A2A2A] text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5'
+                }`}
+                title="Bật để gửi kèm 00a. (ăn Cache) + tóm tắt chặng & chỉ mục 1 dòng nhân vật"
+              >
+                <BookOpen className="w-3 h-3 shrink-0" />
+                <span>Kèm hồ sơ truyện</span>
+                <span
+                  className={`w-6 h-3.5 rounded-full relative transition-colors shrink-0 ${
+                    includeStoryContext ? 'sepia:bg-[#C89B54] dark:bg-[#3B82F6]' : 'bg-black/20 dark:bg-white/20'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform ${
+                      includeStoryContext ? 'left-3' : 'left-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleClearFreeChat}
+                disabled={freeChatMessages.length === 0 && !isFreeChatStreaming}
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full border sepia:border-[#D9CAAF] dark:border-[#242A38] oled:border-[#2A2A2A] text-[11px] font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-600 dark:hover:text-red-400 hover:border-red-500/40 whitespace-nowrap cursor-pointer disabled:opacity-35 nf-tap"
+                title="Xóa đoạn chat để bắt đầu cuộc trò chuyện mới"
+              >
+                <Trash2 className="w-3 h-3 shrink-0" />
+                <span>Xóa đoạn chat</span>
+              </button>
+            </div>
+          )}
+        </div>
       </header>
 
       {/* 3. Vùng Chat cuộn dọc chiếm phần lớn màn hình */}
@@ -1380,22 +1418,28 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
         <div className="max-w-3xl mx-auto space-y-4">
           {studioMode === 'free_chat' ? (
             freeChatMessages.length === 0 ? (
-              <div className="py-12 sm:py-16 text-center space-y-3">
-                <div className="w-11 h-11 mx-auto rounded-2xl bg-[#C89B54]/15 border border-[#C89B54]/35 flex items-center justify-center text-[#9A6B26] dark:text-[#E2B467]">
-                  <MessageSquare className="w-5 h-5" />
-                </div>
-                <div className="space-y-1">
-                  <h2 className="font-display text-lg font-semibold text-[#231B12] dark:text-[#F3F0E8]">
-                    Chat tự do · {freeChatModel}
-                  </h2>
-                  <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] max-w-md mx-auto leading-relaxed">
-                    Hỏi đáp nhanh, bàn ý tưởng, chỉnh câu văn độc lập. Không ghi đè bản thảo chương hay dữ liệu quy trình 7 bước.
-                  </p>
-                  <p className="text-[11px] text-[#8E7D67] dark:text-[#6E7686]">
-                    {includeStoryContext
-                      ? 'Đang bật "Kèm hồ sơ truyện" (gửi 00a. ăn Cache + tóm tắt chặng & chỉ mục nhân vật).'
-                      : 'Đang tắt "Kèm hồ sơ truyện" (tiết kiệm tối đa token).'}
-                  </p>
+              <div className="min-h-[52vh] flex items-center justify-center py-10">
+                <div className="w-full max-w-sm px-4 text-center space-y-4">
+                  <div className="w-12 h-12 mx-auto rounded-full sepia:bg-[#C89B54]/12 dark:bg-[#242424] flex items-center justify-center sepia:text-[#8C5E1A] dark:text-white">
+                    <MessageSquare className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-2">
+                    <h2 className="font-display text-xl font-semibold tracking-tight text-[#231B12] dark:text-[#F5F5F5]">
+                      Chat tự do
+                    </h2>
+                    <p className="text-xs text-[#7D6C56] dark:text-[#A1A1AA] leading-relaxed">
+                      Hỏi đáp nhanh, bàn ý tưởng hoặc chỉnh câu văn độc lập với{' '}
+                      <span className="font-mono text-[#8C5E1A] dark:text-[#60A5FA]">
+                        {freeChatModel}
+                      </span>
+                      .
+                    </p>
+                    <p className="text-[11px] text-[#8E7D67] dark:text-[#8E8E8E]">
+                      {includeStoryContext
+                        ? 'Đang kèm 00a. (ăn Cache), tóm tắt chặng & chỉ mục nhân vật.'
+                        : 'Đang tắt kèm hồ sơ truyện để tiết kiệm tối đa token.'}
+                    </p>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -1408,17 +1452,17 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                     className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed space-y-2 ${
+                      className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-[14px] leading-[1.7] space-y-2.5 ${
                         isUser
-                          ? 'bg-[#C89B54]/20 border border-[#C89B54]/40 text-[#231B12] dark:text-[#F3F0E8]'
-                          : 'sepia:bg-[#FAF5E8] sepia:border sepia:border-[#DDD0B3] dark:bg-[#141821] dark:border dark:border-[#242B3A] oled:bg-[#0B0C10] oled:border oled:border-[#1E222B] text-[#231B12] dark:text-[#EAE6DD]'
+                          ? 'sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 border border-[#C89B54]/30 text-[#231B12] dark:text-[#F5F5F5]'
+                          : 'sepia:bg-[#FAF5E8]/90 sepia:border sepia:border-[#E2D6BC]/80 dark:bg-[#131720] dark:border dark:border-[#2A2A2A] oled:bg-[#141414] oled:border oled:border-[#1A1E28] text-[#231B12] dark:text-[#F3F3F3]'
                       }`}
                     >
                       {!isUser && msg.model && (
                         <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#7D6C57] dark:text-[#858E9E]">
                           <span className="font-mono">{msg.model}</span>
                           {msg.isStreaming && (
-                            <span className="inline-flex items-center gap-1 text-[#9A6B26] dark:text-[#E2B467]">
+                            <span className="inline-flex items-center gap-1 text-[#9A6B26] dark:text-[#60A5FA]">
                               <Loader2 className="w-3 h-3 animate-spin" />
                               Đang trả lời...
                             </span>
@@ -1427,7 +1471,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       )}
 
                       {!isUser && msg.thinking && msg.thinking.trim().length > 0 && (
-                        <div className="rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#F4ECD8]/70 dark:border-[#252C3B] dark:bg-[#0E1014]/80 oled:border-[#1B1E28] oled:bg-black/80 overflow-hidden">
+                        <div className="rounded-xl border sepia:border-[#E5D9BF]/80 sepia:bg-[#F4ECD8]/60 dark:border-[#202634] dark:bg-[#0D1017]/80 oled:border-[#1A1E28] oled:bg-black/80 overflow-hidden">
                           <button
                             type="button"
                             onClick={() =>
@@ -1436,22 +1480,22 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                 [msg.id]: !prev[msg.id],
                               }))
                             }
-                            className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-[#6F5F4B] dark:text-[#8E95A2] cursor-pointer"
+                            className="w-full px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-medium text-[#6F5F4B] dark:text-[#A1A1AA] cursor-pointer"
                           >
                             <span className="inline-flex items-center gap-1.5">
                               {thinkingOpen ? (
-                                <ChevronDown className="w-3 h-3" />
+                                <ChevronDown className="w-3.5 h-3.5" />
                               ) : (
-                                <ChevronRight className="w-3 h-3" />
+                                <ChevronRight className="w-3.5 h-3.5" />
                               )}
-                              <span>Suy luận</span>
+                              <span>Suy nghĩ của AI</span>
                             </span>
                             <span className="font-mono text-[10px] opacity-75">
                               {msg.thinking.length} ký tự
                             </span>
                           </button>
                           {thinkingOpen && (
-                            <div className="px-2.5 pb-2 pt-0.5 text-[11.5px] leading-relaxed whitespace-pre-wrap break-words font-mono text-[#5D4E3B] dark:text-[#9DA3AE] border-t sepia:border-[#E5D9BF]/70 dark:border-[#202634]">
+                            <div className="px-3 pb-2.5 pt-1.5 text-[11.5px] leading-relaxed whitespace-pre-wrap break-words font-mono text-[#5D4E3B] dark:text-[#A1A1AA] border-t sepia:border-[#E5D9BF]/60 dark:border-[#1D2230]">
                               {msg.thinking}
                             </div>
                           )}
@@ -1464,10 +1508,10 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           <span>{msg.error}</span>
                         </div>
                       ) : (
-                        <div className="whitespace-pre-wrap break-words text-[13.5px]">
+                        <div className="whitespace-pre-wrap break-words text-[14px] leading-[1.7]">
                           {msg.text}
                           {msg.isStreaming && (
-                            <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#C89B54] animate-pulse rounded-[1px]" />
+                            <span className="inline-block w-1.5 h-4 ml-0.5 align-middle sepia:bg-[#C89B54] dark:bg-[#3B82F6] animate-pulse rounded-[1px]" />
                           )}
                         </div>
                       )}
@@ -1477,35 +1521,37 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
               })
             )
           ) : chatSteps.length === 0 ? (
-            <div className="py-12 sm:py-16 text-center space-y-4">
-              <div className="w-11 h-11 mx-auto rounded-2xl bg-[#C89B54]/15 border border-[#C89B54]/35 flex items-center justify-center text-[#9A6B26] dark:text-[#E2B467]">
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="font-display text-lg font-semibold text-[#231B12] dark:text-[#F3F0E8]">
-                  Studio Trợ lý AI · Chương {chapter.chapter_num}
-                </h2>
-                <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] max-w-md mx-auto leading-relaxed">
-                  {chapter.title} · Chọn bước ở thanh trên hoặc bấm Chạy để AI lập dàn ý, suy luận và viết chữ trực tiếp theo thời gian thực.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => void onRunOrResume()}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#C89B54] text-[#0E1014] text-xs font-semibold nf-tap cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Chạy quy trình 7 bước</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onRunSingleStep(selectedStep)}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#141821] text-xs font-medium text-[#2A2117] dark:text-[#EAE6DD] nf-tap cursor-pointer"
-                >
-                  <StepForward className="w-3.5 h-3.5" />
-                  <span>Chỉ chạy {selectedMeta?.shortLabel ?? 'bước này'}</span>
-                </button>
+            <div className="min-h-[52vh] flex items-center justify-center py-10">
+              <div className="w-full max-w-sm px-4 text-center space-y-5">
+                <div className="w-12 h-12 mx-auto rounded-full sepia:bg-[#C89B54]/12 dark:bg-[#242424] flex items-center justify-center sepia:text-[#8C5E1A] dark:text-white">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div className="space-y-2">
+                  <h2 className="font-display text-xl font-semibold tracking-tight text-[#231B12] dark:text-[#F5F5F5]">
+                    Trợ lý AI · Chương {chapter.chapter_num}
+                  </h2>
+                  <p className="text-xs text-[#7D6C56] dark:text-[#A1A1AA] leading-relaxed">
+                    {chapter.title} · Chọn bước trên thanh B1–B7 hoặc bấm Chạy để AI lập dàn ý, suy luận và viết trực tiếp.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void onRunOrResume()}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] nf-tap cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>Chạy quy trình 7 bước</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onRunSingleStep(selectedStep)}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl border sepia:border-[#D9CAAF] dark:border-[#303030] oled:border-[#2E2E2E] text-[#8C5E1A] dark:text-[#60A5FA] text-xs font-semibold sepia:hover:bg-[#C89B54]/10 dark:hover:bg-[#3B82F6]/15 nf-tap cursor-pointer"
+                  >
+                    <StepForward className="w-4 h-4 shrink-0" />
+                    <span>Chỉ chạy {selectedMeta?.shortLabel ?? 'bước này'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -1540,12 +1586,12 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 >
                   {/* Bong bóng tin nhắn Assistant */}
                   <div
-                    className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 transition-colors ${
+                    className={`rounded-2xl border p-4 space-y-3 transition-colors ${
                       st === 'failed' || err
-                        ? 'border-red-500/40 bg-red-500/5'
+                        ? 'border-red-500/35 bg-red-500/5'
                         : isActiveNow
-                          ? 'border-[#C89B54]/55 sepia:bg-[#FAF5E8] dark:bg-[#131722] oled:bg-[#0B0C10]'
-                          : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#222836] dark:bg-[#12161F] oled:border-[#1E222C] oled:bg-[#0A0B0F]'
+                          ? 'sepia:border-[#C89B54]/50 dark:border-[#3B82F6]/50 sepia:bg-[#FAF5E8]/95 dark:bg-[#131722] oled:bg-[#141414]'
+                          : 'sepia:border-[#E2D6BC]/80 sepia:bg-[#FAF5E8]/90 dark:border-[#2A2A2A] dark:bg-[#1A1A1A] oled:border-[#242424] oled:bg-[#121212]'
                     }`}
                   >
                     {/* Header nhỏ của bong bóng */}
@@ -1554,19 +1600,19 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         <span
                           className={`w-6 h-6 rounded-lg text-[10.5px] font-mono font-bold flex items-center justify-center shrink-0 ${
                             isActiveNow
-                              ? 'bg-[#C89B54] text-[#0E1014]'
+                              ? 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white'
                               : st === 'failed' || err
-                                ? 'bg-red-500/20 text-red-600 dark:text-red-300'
-                                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                ? 'bg-red-500/18 text-red-600 dark:text-red-300'
+                                : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                           }`}
                         >
                           B{step.index}
                         </span>
-                        <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
+                        <span className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5] truncate">
                           {step.shortLabel}
                         </span>
                         {isActiveNow && (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-[#9A6B26] dark:text-[#E2B467] font-medium">
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[#9A6B26] dark:text-[#60A5FA] font-medium">
                             <Loader2 className="w-3 h-3 animate-spin" />
                             {isStreamingThinking ? 'Đang suy nghĩ...' : 'Đang viết...'}
                           </span>
@@ -1574,7 +1620,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       </div>
 
                       {log && !isActiveNow && (
-                        <div className="flex items-center gap-1.5 text-[10.5px] font-mono text-[#6F5F4B] dark:text-[#8E95A2] tabular-nums">
+                        <div className="flex items-center gap-1.5 text-[10.5px] font-mono text-[#6F5F4B] dark:text-[#A1A1AA] tabular-nums">
                           <span>{(log.duration_ms / 1000).toFixed(1)}s</span>
                           <span>·</span>
                           <span>{formatVnd(log.est_cost_usd)}</span>
@@ -1582,16 +1628,20 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       )}
                     </div>
 
-                    {/* Khối gập 💭 Suy nghĩ của AI */}
+                    {/* Khối gập Suy nghĩ của AI (nền chìm 1 tông, viền hairline) */}
                     {thinkingText && (
-                      <div className="rounded-xl border sepia:border-[#E5D9BF] sepia:bg-[#F3E9D2]/60 dark:border-[#242B3A] dark:bg-[#0D1017] oled:bg-black/80 overflow-hidden">
+                      <div className="rounded-xl border sepia:border-[#E5D9BF]/75 sepia:bg-[#F3E9D2]/55 dark:border-[#1E2432] dark:bg-[#0D1017]/80 oled:border-[#181B24] oled:bg-black/80 overflow-hidden">
                         <button
                           type="button"
                           onClick={() => toggleThinkingBlock(step.key, thinkingOpen)}
                           className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-[11.5px] font-medium text-[#6F5F4B] dark:text-[#9CA3B2] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                         >
                           <span className="inline-flex items-center gap-1.5 min-w-0">
-                            <span>💭</span>
+                            {isStreamingThinking ? (
+                              <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                            ) : (
+                              <Sparkles className="w-3.5 h-3.5 shrink-0 sepia:text-[#C89B54] dark:text-[#60A5FA]/80" />
+                            )}
                             <span className="truncate">
                               Suy nghĩ của AI
                               {isStreamingThinking
@@ -1606,11 +1656,11 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           )}
                         </button>
                         {thinkingOpen && (
-                          <div className="px-3 pb-3 pt-1 border-t sepia:border-[#E5D9BF]/70 dark:border-[#1E2432] max-h-60 overflow-y-auto">
+                          <div className="px-3 pb-3 pt-1.5 border-t sepia:border-[#E5D9BF]/60 dark:border-[#1D2230] oled:border-[#181B24] max-h-60 overflow-y-auto">
                             <pre className="whitespace-pre-wrap text-[11.5px] leading-relaxed font-sans text-[#6F5F4B] dark:text-[#969EAE]">
                               {thinkingText}
                               {isStreamingThinking && (
-                                <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-[#C89B54] animate-pulse" />
+                                <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle sepia:bg-[#C89B54] dark:bg-[#3B82F6] animate-pulse" />
                               )}
                             </pre>
                           </div>
@@ -1620,7 +1670,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
                     {/* Error */}
                     {err && (
-                      <div className="flex items-start gap-2 rounded-xl border border-red-500/35 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
+                      <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/8 p-3 text-xs text-red-700 dark:text-red-300">
                         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                         <span>{err}</span>
                       </div>
@@ -1628,29 +1678,29 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
                     {/* Checkpoint 1 Outline Summary Card */}
                     {isCheckpoint1Here && outlineSpec && (
-                      <div className="rounded-xl border border-[#C89B54]/50 bg-[#C89B54]/8 p-3 space-y-2 text-xs">
-                        <div className="font-semibold text-[#8C5E1A] dark:text-[#E2B467] flex items-center gap-1.5">
+                      <div className="rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 bg-[#C89B54]/8 p-3 space-y-2 text-xs">
+                        <div className="font-semibold text-[#8C5E1A] dark:text-[#60A5FA] flex items-center gap-1.5">
                           <Flag className="w-3.5 h-3.5" />
                           <span>Trạm dừng 1 · Duyệt dàn ý trước khi viết</span>
                         </div>
-                        <p className="text-[#5D4E3B] dark:text-[#D5D0C5] leading-relaxed">
+                        <p className="text-[#5D4E3B] dark:text-[#D4D4D8] leading-relaxed">
                           {outlineSpec.chapter_goal}
                         </p>
                         <div className="space-y-1.5">
                           {outlineSpec.scenes.map((sc) => (
                             <div
                               key={sc.scene_no}
-                              className="rounded-lg sepia:bg-[#FAF5E8] dark:bg-[#0F131C] p-2.5 border sepia:border-[#DFD2B6] dark:border-[#232836] space-y-1"
+                              className="rounded-lg sepia:bg-[#FAF5E8] dark:bg-[#0F131C] p-2.5 border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] space-y-1"
                             >
-                              <div className="font-mono text-[10.5px] text-[#6F5F4B] dark:text-[#8E95A2] flex justify-between gap-2">
+                              <div className="font-mono text-[10.5px] text-[#6F5F4B] dark:text-[#A1A1AA] flex justify-between gap-2">
                                 <span>
                                   Cảnh {sc.scene_no} · {sc.tone_key} · POV {sc.pov_code}
                                 </span>
                                 <span className="truncate">{sc.codex_codes.join(', ')}</span>
                               </div>
                               {sc.beats.map((b, idx) => (
-                                <div key={idx} className="text-[#2A2117] dark:text-[#EAE6DD] leading-snug">
-                                  <span className="font-mono text-[10.5px] text-[#9A6B26] dark:text-[#D4A359] mr-1">
+                                <div key={idx} className="text-[#2A2117] dark:text-[#F3F3F3] leading-snug">
+                                  <span className="font-mono text-[10.5px] text-[#9A6B26] dark:text-[#60A5FA] mr-1">
                                     [{b.speed}]
                                   </span>
                                   {b.text}
@@ -1664,17 +1714,17 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
                     {/* Main Streaming / Completed Result Text */}
                     {outputText ? (
-                      <div className="text-[13.5px] leading-relaxed text-[#2A2117] dark:text-[#EAE6DD] whitespace-pre-wrap break-words font-sans">
+                      <div className="text-[14px] leading-[1.7] text-[#2A2117] dark:text-[#F3F3F3] whitespace-pre-wrap break-words font-sans">
                         {outputText}
                         {isStreamingThis && streamingState.phase === 'text' && (
-                          <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#C89B54] animate-pulse" />
+                          <span className="inline-block w-1.5 h-4 ml-0.5 align-middle sepia:bg-[#C89B54] dark:bg-[#3B82F6] animate-pulse" />
                         )}
                       </div>
                     ) : (
                       isActiveNow &&
                       !thinkingText && (
-                        <div className="flex items-center gap-2 text-xs text-[#6F5F4B] dark:text-[#8E95A2]">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C89B54]" />
+                        <div className="flex items-center gap-2 text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                           <span>Đang kết nối và nhận luồng phản hồi từ AI...</span>
                         </div>
                       )
@@ -1693,7 +1743,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                 key={sp.id}
                                 className={`rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] ${
                                   sp.undone
-                                    ? 'opacity-50 line-through sepia:border-[#DFD2B6] dark:border-[#242936]'
+                                    ? 'opacity-50 line-through sepia:border-[#DFD2B6] dark:border-[#2F2F2F]'
                                     : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100'
                                 }`}
                               >
@@ -1717,7 +1767,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         {softCards.length > 0 && (
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-[#231B12] dark:text-[#EAE6DD]">
+                              <span className="text-[11px] font-semibold text-[#231B12] dark:text-[#F3F3F3]">
                                 Gợi ý sửa mềm ({pendingSoftCount} chờ duyệt)
                               </span>
                             </div>
@@ -1727,10 +1777,10 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                 className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#252C3B] dark:bg-[#0D1119] p-2.5 space-y-1.5 text-xs"
                               >
                                 <div className="flex items-center justify-between text-[11px]">
-                                  <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#E2B467]">
+                                  <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#60A5FA]">
                                     {card.badge} · {card.action === 'DELETE' ? 'Xóa' : 'Thay'}
                                   </span>
-                                  <span className="text-[#6F5F4B] dark:text-[#8E95A2]">
+                                  <span className="text-[#6F5F4B] dark:text-[#A1A1AA]">
                                     {SOFT_STATUS_LABELS[card.status]}
                                   </span>
                                 </div>
@@ -1740,7 +1790,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                     → “{card.replacement}”
                                   </div>
                                 )}
-                                <div className="text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">
+                                <div className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
                                   {card.reason}
                                 </div>
                                 {card.status === 'pending' && (
@@ -1770,15 +1820,15 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
                     {/* Step 7 LockinDelta Preview */}
                     {isStep7 && lockinDelta && (
-                      <div className="rounded-xl border border-[#C89B54]/50 bg-[#C89B54]/10 p-3 space-y-1.5 text-xs">
-                        <div className="font-semibold text-[#8C5E1A] dark:text-[#E2B467] flex items-center gap-1.5">
+                      <div className="rounded-xl border sepia:border-[#C89B54]/50 dark:border-[#3B82F6]/50 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 p-3 space-y-1.5 text-xs">
+                        <div className="font-semibold text-[#8C5E1A] dark:text-[#60A5FA] flex items-center gap-1.5">
                           <Lock className="w-3.5 h-3.5" />
                           <span>Xem trước biến động trước khi Khóa sổ</span>
                         </div>
-                        <div className="text-[#5D4E3B] dark:text-[#D5D0C5] leading-relaxed">
+                        <div className="text-[#5D4E3B] dark:text-[#D4D4D8] leading-relaxed">
                           <strong>Tóm tắt:</strong> {lockinDelta.summary_short}
                         </div>
-                        <div className="text-[11px] font-medium text-[#8C5E1A] dark:text-[#E2B467]">
+                        <div className="text-[11px] font-medium text-[#8C5E1A] dark:text-[#60A5FA]">
                           Hồ sơ: {lockinDelta.codex_updates.length} · Nhận thức:{' '}
                           {lockinDelta.knowledge_updates.length} · Phục bút:{' '}
                           {lockinDelta.foreshadowing_updates.length} · Chặng 03:{' '}
@@ -1790,7 +1840,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
                   {/* Các nút hành động ngay dưới bong bóng */}
                   {!isActiveNow && (
-                    <div className="flex flex-wrap items-center gap-1.5 px-1">
+                    <div className="flex flex-wrap items-center gap-2 px-0.5">
                       {/* Duyệt & Chạy tiếp */}
                       {(isCheckpoint1Here || (st === 'completed' && nextStepKey && !isStep7)) && (
                         <button
@@ -1801,7 +1851,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                               isCheckpoint1Here ? 'step3_draft' : (nextStepKey as PipelineStepKey),
                             )
                           }
-                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] text-[11.5px] font-semibold nf-tap cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] nf-tap cursor-pointer disabled:opacity-50"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>Duyệt &amp; Chạy tiếp</span>
@@ -1814,7 +1864,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           <button
                             type="button"
                             onClick={() => void onCommitProseToCanvas(outputText)}
-                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border border-[#C89B54]/55 bg-[#C89B54]/10 text-[#8C5E1A] dark:text-[#E2B467] text-[11.5px] font-semibold nf-tap cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 text-[#8C5E1A] dark:text-[#60A5FA] sepia:hover:bg-[#C89B54]/10 dark:hover:bg-[#3B82F6]/15 text-xs font-semibold nf-tap cursor-pointer"
                           >
                             <Upload className="w-3.5 h-3.5" />
                             <span>Đưa lên Khung viết</span>
@@ -1826,7 +1876,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                 const selected = window.getSelection()?.toString().trim() ?? '';
                                 setQuickBanState({ open: true, initialPhrase: selected });
                               }}
-                              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl border border-red-500/35 bg-red-500/8 text-red-700 dark:text-red-300 text-[11.5px] font-medium nf-tap cursor-pointer hover:bg-red-500/15 transition-colors"
+                              className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-xl border border-red-500/30 bg-red-500/8 text-red-700 dark:text-red-300 text-xs font-medium nf-tap cursor-pointer hover:bg-red-500/14 transition-colors"
                               title="Bôi đen cụm từ trong bản thảo rồi bấm để thêm nhanh vào 00d."
                             >
                               <Ban className="w-3.5 h-3.5" />
@@ -1844,7 +1894,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                             type="button"
                             disabled={isRunning}
                             onClick={() => void onRunSingleStep('step6_patch')}
-                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#141821] text-[11.5px] font-medium text-[#2A2117] dark:text-[#EAE6DD] nf-tap cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border sepia:border-[#D9CAAF] dark:border-[#303030] oled:border-[#2E2E2E] text-xs font-medium text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
                           >
                             <Layers className="w-3.5 h-3.5" />
                             <span>Áp dụng sửa</span>
@@ -1854,7 +1904,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         <button
                           type="button"
                           onClick={() => void onAcceptAllSoftFixes()}
-                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border border-emerald-500/45 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11.5px] font-semibold nf-tap cursor-pointer"
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold nf-tap cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
                           <span>Áp dụng sửa ({pendingSoftCount})</span>
@@ -1874,7 +1924,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                               setCommittingDelta(false);
                             }
                           }}
-                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl bg-[#C89B54] text-[#0E1014] text-[11.5px] font-semibold nf-tap cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] nf-tap cursor-pointer disabled:opacity-50"
                         >
                           <Lock className="w-3.5 h-3.5" />
                           <span>{committingDelta ? 'Đang khóa sổ...' : 'Khóa sổ'}</span>
@@ -1885,7 +1935,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           type="button"
                           disabled={isRunning}
                           onClick={() => void onRunSingleStep('step7_lockin')}
-                          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#141821] text-[11.5px] font-medium text-[#2A2117] dark:text-[#EAE6DD] nf-tap cursor-pointer"
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border sepia:border-[#D9CAAF] dark:border-[#303030] oled:border-[#2E2E2E] text-xs font-medium text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
                         >
                           <Lock className="w-3.5 h-3.5" />
                           <span>Khóa sổ</span>
@@ -1902,16 +1952,16 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
       {/* Dán kết quả chạy ngoài (inline panel above composer when opened) */}
       {showPasteBox && (
-        <div className="shrink-0 border-t sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#272D3B] dark:bg-[#121620] oled:bg-[#0A0B0F] px-3 sm:px-4 py-3 z-20">
-          <div className="max-w-3xl mx-auto space-y-2 text-xs">
+        <div className="shrink-0 border-t sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#252B39] dark:bg-[#1A1A1A]/98 oled:border-[#2A2A2A] oled:bg-[#121212]/98 backdrop-blur-xl px-3 sm:px-4 py-3 z-20 animate-nf-fade-in">
+          <div className="max-w-3xl mx-auto space-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+              <span className="font-semibold text-[#231B12] dark:text-[#F5F5F5]">
                 Dán kết quả chạy ngoài cho {selectedMeta?.shortLabel ?? selectedStep} (0đ)
               </span>
               <button
                 type="button"
                 onClick={() => setShowPasteBox(false)}
-                className="text-[#6F5F4B] dark:text-[#8E95A2] hover:text-[#231B12] dark:hover:text-white cursor-pointer"
+                className="min-h-[34px] min-w-[34px] -mr-1 flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-[#231B12] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                 aria-label="Đóng khung dán"
               >
                 <X className="w-4 h-4" />
@@ -1922,13 +1972,13 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
               value={pasteDraft}
               onChange={(e) => setPasteDraft(e.target.value)}
               placeholder="Dán kết quả dàn ý / thẻ soi lỗi / văn xuôi / biến động khóa sổ..."
-              className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#262B38] dark:bg-[#0D1016] oled:bg-black p-2.5 text-xs font-mono text-[#231B12] dark:text-[#F3F0E8] focus:outline-none focus:border-[#C89B54]"
+              className="w-full rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#171717] oled:bg-black p-3 text-xs font-mono text-[#231B12] dark:text-[#F5F5F5] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowPasteBox(false)}
-                className="px-3 py-1.5 rounded-lg text-[#6F5F4B] dark:text-[#8E95A2] cursor-pointer"
+                className="min-h-[36px] px-3.5 rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
                 Hủy
               </button>
@@ -1936,7 +1986,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 type="button"
                 disabled={!pasteDraft.trim()}
                 onClick={() => void handleApplyExternalPaste()}
-                className="px-3.5 py-1.5 rounded-lg bg-[#C89B54] text-[#0E1014] font-semibold disabled:opacity-40 cursor-pointer"
+                className="min-h-[36px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 nf-tap cursor-pointer"
               >
                 Lưu kết quả
               </button>
@@ -1945,11 +1995,11 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
         </div>
       )}
 
-      {/* 4. Thanh nhập dưới đáy: + | ghi chú bổ sung | Chạy/Dừng (hoặc Chat tự do) */}
-      <div className="shrink-0 border-t sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/95 dark:border-[#1E222B] dark:bg-[#0E1014]/95 oled:border-[#1A1D24] oled:bg-black/95 backdrop-blur-md px-3 sm:px-4 pt-2 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] z-20">
+      {/* 4. Thanh nhập dưới đáy: sát đáy màn hình kiểu ChatGPT Mobile */}
+      <div className="shrink-0 border-t sepia:border-[#E2D6BC]/80 sepia:bg-[#F4ECD8]/95 dark:border-[#242424] dark:bg-[#141414]/95 oled:border-[#212121] oled:bg-black/95 backdrop-blur-xl px-3 sm:px-4 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] z-20">
         {studioMode === 'free_chat' ? (
           <div className="max-w-3xl mx-auto">
-            <div className="relative flex items-center gap-2 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#283040] dark:bg-[#141821] oled:border-[#222632] oled:bg-[#0B0C10] p-1.5 shadow-xs">
+            <div className="relative flex items-center gap-2 rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#212121] oled:border-[#2F2F2F] oled:bg-[#212121] p-1.5 pl-2 shadow-sm">
               <input
                 type="text"
                 value={freeChatInput}
@@ -1961,29 +2011,24 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                   }
                 }}
                 placeholder={`Nhắn với ${freeChatModel}${includeStoryContext ? ' (kèm 00a.)' : ''}...`}
-                className="flex-1 min-w-0 h-10 bg-transparent px-3 text-sm text-[#231B12] dark:text-[#F3F0E8] placeholder:text-[#8E7D67] dark:placeholder:text-[#6E7686] focus:outline-none"
+                className="flex-1 min-w-0 h-10 bg-transparent px-2.5 text-sm text-[#231B12] dark:text-[#F5F5F5] placeholder:text-[#8E7D67] dark:placeholder:text-[#8E8E8E] focus:outline-none"
               />
               <button
                 type="button"
                 disabled={!isFreeChatStreaming && !freeChatInput.trim()}
                 onClick={() => void handleSendFreeChat()}
-                className={`h-10 px-3.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold shrink-0 nf-tap cursor-pointer disabled:opacity-45 ${
+                className={`h-10 w-10 rounded-full inline-flex items-center justify-center shrink-0 nf-tap cursor-pointer disabled:opacity-40 ${
                   isFreeChatStreaming
                     ? 'bg-amber-600 text-white'
-                    : 'bg-[#C89B54] text-[#0E1014] hover:bg-[#d5a962]'
+                    : 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB]'
                 }`}
                 aria-label={isFreeChatStreaming ? 'Dừng trả lời' : 'Gửi tin nhắn'}
+                title={isFreeChatStreaming ? 'Dừng trả lời' : 'Gửi tin nhắn'}
               >
                 {isFreeChatStreaming ? (
-                  <>
-                    <Square className="w-3.5 h-3.5 fill-current" />
-                    <span>Dừng</span>
-                  </>
+                  <Square className="w-3.5 h-3.5 fill-current" />
                 ) : (
-                  <>
-                    <ArrowUp className="w-4 h-4" />
-                    <span>Gửi</span>
-                  </>
+                  <ArrowUp className="w-[18px] h-[18px]" />
                 )}
               </button>
             </div>
@@ -1998,10 +2043,10 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                   key={num}
                   type="button"
                   onClick={() => setSelectedSceneNo(num)}
-                  className={`h-7 px-2.5 rounded-lg border text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-full border text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer nf-tap ${
                     selectedSceneNo === num
-                      ? 'border-[#C89B54] bg-[#C89B54]/18 text-[#8C5E1A] dark:text-[#E2B467]'
-                      : 'sepia:border-[#D5C6A5] dark:border-[#262B38] text-[#6F5F4B] dark:text-[#8E95A2]'
+                      ? 'sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 sepia:bg-[#C89B54]/16 dark:bg-[#3B82F6]/20 text-[#8C5E1A] dark:text-[#60A5FA]'
+                      : 'sepia:border-[#D5C6A5] dark:border-[#303030] text-[#6F5F4B] dark:text-[#A1A1AA]'
                   }`}
                 >
                   Cảnh {num} {activeRun?.checkpoint_data.scene_drafts?.[num] ? '✓' : ''}
@@ -2010,16 +2055,16 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
             </div>
           )}
 
-          <div className="relative flex items-center gap-2 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#283040] dark:bg-[#141821] oled:border-[#222632] oled:bg-[#0B0C10] p-1.5 shadow-xs">
+          <div className="relative flex items-center gap-1.5 rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#212121] oled:border-[#2F2F2F] oled:bg-[#212121] p-1.5 shadow-sm">
             {/* Nút + mở menu */}
             <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setShowPlusMenu((v) => !v)}
-                className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors nf-tap cursor-pointer ${
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors nf-tap cursor-pointer ${
                   showPlusMenu
-                    ? 'bg-[#C89B54]/20 text-[#8C5E1A] dark:text-[#E2B467]'
-                    : 'text-[#5D4E3B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5'
+                    ? 'sepia:bg-[#C89B54]/18 dark:bg-[#3B82F6]/22 text-[#8C5E1A] dark:text-[#60A5FA]'
+                    : 'text-[#5D4E3B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5'
                 }`}
                 aria-label="Mở công cụ thêm"
                 aria-expanded={showPlusMenu}
@@ -2030,19 +2075,19 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
               {showPlusMenu && (
                 <>
                   <div
-                    className="fixed inset-0 z-40"
+                    className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px]"
                     onClick={() => setShowPlusMenu(false)}
                   />
-                  <div className="absolute bottom-12 left-0 z-50 w-56 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#2A3140] dark:bg-[#141821] oled:border-[#222632] oled:bg-[#0B0C10] shadow-xl p-1.5 space-y-0.5 text-xs">
+                  <div className="absolute bottom-13 left-0 z-50 w-60 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3140] dark:bg-[#212121]/98 oled:border-[#2E2E2E] oled:bg-[#141414]/98 backdrop-blur-xl shadow-2xl p-1.5 space-y-0.5 text-xs animate-nf-fade-in">
                     <button
                       type="button"
                       onClick={() => {
                         setShowPromptModal(true);
                         setShowPlusMenu(false);
                       }}
-                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
                     >
-                      <Eye className="w-4 h-4 text-[#C89B54]" />
+                      <Eye className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                       <span>Xem lệnh AI</span>
                     </button>
                     <button
@@ -2051,12 +2096,12 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         void handleCopyPrompt();
                         setShowPlusMenu(false);
                       }}
-                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
                     >
                       {copiedPrompt ? (
                         <Check className="w-4 h-4 text-emerald-500" />
                       ) : (
-                        <ClipboardCopy className="w-4 h-4 text-[#C89B54]" />
+                        <ClipboardCopy className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                       )}
                       <span>{copiedPrompt ? 'Đã chép lệnh' : 'Chép lệnh'}</span>
                     </button>
@@ -2066,9 +2111,9 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         handleDownloadPrompt();
                         setShowPlusMenu(false);
                       }}
-                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
                     >
-                      <Download className="w-4 h-4 text-[#C89B54]" />
+                      <Download className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                       <span>Tải lệnh (.txt)</span>
                     </button>
                     <button
@@ -2077,9 +2122,9 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         setShowPasteBox(true);
                         setShowPlusMenu(false);
                       }}
-                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#EAE6DD] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
                     >
-                      <ClipboardPaste className="w-4 h-4 text-[#C89B54]" />
+                      <ClipboardPaste className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                       <span>Dán kết quả chạy ngoài</span>
                     </button>
                     <div className="my-1 border-t sepia:border-[#E5D9BF] dark:border-[#242B3A]" />
@@ -2111,30 +2156,25 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 }
               }}
               placeholder={`Ghi chú nhanh cho B${selectedMeta?.index ?? ''} (${selectedMeta?.shortLabel ?? 'bước sắp chạy'})...`}
-              className="flex-1 min-w-0 h-10 bg-transparent px-1 text-sm text-[#231B12] dark:text-[#F3F0E8] placeholder:text-[#8E7D67] dark:placeholder:text-[#6E7686] focus:outline-none"
+              className="flex-1 min-w-0 h-10 bg-transparent px-1 text-sm text-[#231B12] dark:text-[#F5F5F5] placeholder:text-[#8E7D67] dark:placeholder:text-[#8E8E8E] focus:outline-none"
             />
 
-            {/* Nút Chạy / Dừng */}
+            {/* Nút Chạy / Dừng tròn vàng đồng */}
             <button
               type="button"
               onClick={() => void handleSendOrRun()}
-              className={`h-10 px-3.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold shrink-0 nf-tap cursor-pointer ${
+              className={`h-10 w-10 rounded-full inline-flex items-center justify-center shrink-0 nf-tap cursor-pointer ${
                 isRunning
                   ? 'bg-amber-600 text-white'
-                  : 'bg-[#C89B54] text-[#0E1014] hover:bg-[#d5a962]'
+                  : 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB]'
               }`}
               aria-label={isRunning ? 'Dừng AI' : 'Chạy bước AI'}
+              title={isRunning ? 'Dừng AI' : 'Chạy bước AI'}
             >
               {isRunning ? (
-                <>
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                  <span>Dừng</span>
-                </>
+                <Square className="w-3.5 h-3.5 fill-current" />
               ) : (
-                <>
-                  <ArrowUp className="w-4 h-4" />
-                  <span>Chạy</span>
-                </>
+                <ArrowUp className="w-[18px] h-[18px]" />
               )}
             </button>
           </div>
@@ -2151,19 +2191,23 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
             aria-modal="true"
             aria-label="Xem trước nội dung lệnh gửi AI"
             onClick={() => setShowPromptModal(false)}
-            className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-xs sm:p-4"
+            className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] sm:p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full sm:max-w-2xl max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#293040] dark:bg-[#121620] oled:border-[#222632] oled:bg-[#090A0D] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
+              className="w-full sm:max-w-2xl max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#333333] dark:bg-[#1A1A1A] oled:border-[#2E2E2E] oled:bg-[#111111] shadow-2xl overflow-hidden pb-safe animate-nf-sheet-up"
             >
+              {/* Grab handle on mobile */}
+              <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+                <span className="w-9 h-1 rounded-full sepia:bg-[#CBBBA0] dark:bg-[#2F3647] oled:bg-[#2A2F3D]" />
+              </div>
               {/* Header gọn cho màn hình 375px */}
-              <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b sepia:border-[#DFD2B6] dark:border-[#222733] oled:border-[#1B1F2A] flex items-center justify-between gap-2 shrink-0">
+              <div className="px-3.5 sm:px-4 py-2.5 border-b sepia:border-[#E2D6BC] dark:border-[#2A2A2A] oled:border-[#242424] flex items-center justify-between gap-2 shrink-0">
                 <div className="min-w-0 flex-1">
-                  <h4 className="font-display text-xs sm:text-sm font-semibold text-[#231B12] dark:text-[#F7F4EC] truncate">
+                  <h4 className="font-display text-xs sm:text-sm font-semibold text-[#231B12] dark:text-[#FFFFFF] truncate">
                     Xem lệnh AI · {selectedMeta?.shortLabel ?? selectedStep}
                   </h4>
-                  <div className="text-[10.5px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#8E95A2] truncate">
+                  <div className="text-[10.5px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] truncate">
                     T1 ~{compiledPreview.estimatedLayer1Tokens} · T2 ~
                     {compiledPreview.estimatedLayer2Tokens} · T3 ~
                     {compiledPreview.estimatedLayer3Tokens} (#{compiledPreview.prefixHash})
@@ -2173,16 +2217,16 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                   <button
                     type="button"
                     onClick={handleDownloadPrompt}
-                    className="inline-flex items-center gap-1 min-h-[34px] px-2 sm:px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#2A3140] dark:bg-[#191E29] oled:border-[#242936] oled:bg-[#11131A] text-[#2A2117] dark:text-[#EAE6DD] text-[11px] font-medium whitespace-nowrap nf-tap cursor-pointer"
+                    className="inline-flex items-center gap-1 min-h-[34px] px-2 sm:px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#2A3140] dark:bg-[#191E29] oled:border-[#2F2F2F] oled:bg-[#11131A] text-[#2A2117] dark:text-[#F3F3F3] text-[11px] font-medium whitespace-nowrap nf-tap cursor-pointer"
                     aria-label="Tải lệnh dưới dạng file .txt"
                   >
-                    <Download className="w-3.5 h-3.5 text-[#C89B54] shrink-0" />
+                    <Download className="w-3.5 h-3.5 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
                     <span>Tải .txt</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleCopyPrompt()}
-                    className="inline-flex items-center gap-1 min-h-[34px] px-2 sm:px-2.5 rounded-xl bg-[#C89B54] text-[#0E1014] text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+                    className="inline-flex items-center gap-1 min-h-[34px] px-2 sm:px-2.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
                   >
                     {copiedPrompt ? <Check className="w-3.5 h-3.5 shrink-0" /> : <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />}
                     <span>{copiedPrompt ? 'Đã chép' : 'Chép'}</span>
@@ -2190,7 +2234,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowPromptModal(false)}
-                    className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#9DA3AE] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                     aria-label="Đóng"
                   >
                     <X className="w-4 h-4" />
@@ -2201,7 +2245,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
               {/* Body cuộn mượt */}
               <div className="flex-1 overflow-y-auto px-3 sm:px-4 pt-3 pb-8 space-y-3">
                 {/* 1. Bảng Tóm Tắt & Cảnh Báo Nhanh (Pre-flight Checklist) */}
-                <div className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/70 dark:border-[#232938] dark:bg-[#0D1017] oled:border-[#1E222D] oled:bg-[#050608] p-3 space-y-2.5 text-xs">
+                <div className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/70 dark:border-[#2F2F2F] dark:bg-[#0D1017] oled:border-[#2A2A2A] oled:bg-[#050608] p-3 space-y-2.5 text-xs">
                   {/* Cảnh báo tự động / Trạng thái xanh */}
                   {preflightWarnings.length === 0 ? (
                     <div className="flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-[11.5px] font-medium text-emerald-700 dark:text-emerald-300">
@@ -2238,16 +2282,16 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                   )}
 
                   {/* Thẻ thông tin ngắn gọn */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8] dark:border-[#1F2533] dark:bg-[#121620] oled:border-[#1C202B] oled:bg-[#0B0C10] px-2.5 py-2 min-w-0">
-                      <div className="text-[10px] text-[#6F5F4B] dark:text-[#8E95A2]">Cụm nhịp đang nạp</div>
-                      <div className="text-[11.5px] font-semibold font-mono text-[#231B12] dark:text-[#F3F0E8] truncate mt-0.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8] dark:border-[#1F2533] dark:bg-[#1A1A1A] oled:border-[#1C202B] oled:bg-[#141414] px-2.5 py-2 min-w-0">
+                      <div className="text-[10px] text-[#6F5F4B] dark:text-[#A1A1AA]">Cụm nhịp đang nạp</div>
+                      <div className="text-[11.5px] font-semibold font-mono text-[#231B12] dark:text-[#F5F5F5] line-clamp-2 break-words mt-0.5">
                         {compiledPreview.activeClusterId || 'Chưa xác định'}
                       </div>
                     </div>
-                    <div className="rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8] dark:border-[#1F2533] dark:bg-[#121620] oled:border-[#1C202B] oled:bg-[#0B0C10] px-2.5 py-2 min-w-0">
-                      <div className="text-[10px] text-[#6F5F4B] dark:text-[#8E95A2]">POV hiện tại</div>
-                      <div className="text-[11.5px] font-semibold font-mono text-[#231B12] dark:text-[#F3F0E8] truncate mt-0.5">
+                    <div className="rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8] dark:border-[#1F2533] dark:bg-[#1A1A1A] oled:border-[#1C202B] oled:bg-[#141414] px-2.5 py-2 min-w-0">
+                      <div className="text-[10px] text-[#6F5F4B] dark:text-[#A1A1AA]">POV hiện tại</div>
+                      <div className="text-[11.5px] font-semibold font-mono text-[#231B12] dark:text-[#F5F5F5] line-clamp-2 break-words mt-0.5">
                         {fow.povCode || 'Chưa chọn'}
                       </div>
                     </div>
@@ -2267,9 +2311,9 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                             Hồ sơ &amp; Luật đã nạp ({fow.entityBlocks.length})
                           </span>
                           {showLoadedEntities ? (
-                            <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#8E95A2]" />
+                            <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA]" />
                           ) : (
-                            <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#8E95A2]" />
+                            <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA]" />
                           )}
                         </button>
                         {showLoadedEntities && (
@@ -2286,7 +2330,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         )}
                       </>
                     ) : (
-                      <div className="flex items-center justify-between rounded-xl border sepia:border-[#E2D6BA] dark:border-[#1F2533] px-2.5 py-1.5 text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">
+                      <div className="flex items-center justify-between rounded-xl border sepia:border-[#E2D6BA] dark:border-[#1F2533] px-2.5 py-1.5 text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
                         <span>Hồ sơ &amp; Luật đã nạp (0)</span>
                       </div>
                     )}
@@ -2299,7 +2343,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowStrippedSecrets((v) => !v)}
-                        className="w-full text-left flex items-center justify-between gap-2 rounded-xl border border-[#C89B54]/40 bg-[#C89B54]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#8C5E1A] dark:text-[#E2B467] cursor-pointer"
+                        className="w-full text-left flex items-center justify-between gap-2 rounded-xl border sepia:border-[#C89B54]/40 dark:border-[#3B82F6]/40 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 px-2.5 py-1.5 text-[11px] font-medium text-[#8C5E1A] dark:text-[#60A5FA] cursor-pointer"
                         aria-expanded={showStrippedSecrets}
                       >
                         <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
@@ -2313,15 +2357,15 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         )}
                       </button>
                     ) : (
-                      <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#E2D6BA] dark:border-[#1F2533] px-2.5 py-1.5 text-[11px] text-[#6F5F4B] dark:text-[#8E95A2]">
+                      <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#E2D6BA] dark:border-[#1F2533] px-2.5 py-1.5 text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
                         <EyeOff className="w-3.5 h-3.5 shrink-0 opacity-70" />
                         <span>Bí mật đã che (0)</span>
                       </div>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8]/70 dark:border-[#1F2533] dark:bg-[#121620] oled:border-[#1C202B] oled:bg-[#0B0C10] px-2.5 py-1.5 text-[11px] text-[#5D4E3B] dark:text-[#A6ADB9] min-w-0">
-                    <Lock className="w-3.5 h-3.5 shrink-0 text-[#C89B54]" />
+                  <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8]/70 dark:border-[#1F2533] dark:bg-[#1A1A1A] oled:border-[#1C202B] oled:bg-[#141414] px-2.5 py-1.5 text-[11px] text-[#5D4E3B] dark:text-[#A6ADB9] min-w-0">
+                    <Lock className="w-3.5 h-3.5 shrink-0 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
                     <span className="truncate">
                       Tường lửa: {compiledPreview.hardFirewallBlocked.length > 0 ? compiledPreview.hardFirewallBlocked.join(', ') : 'Không có'}
                     </span>
@@ -2336,10 +2380,10 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         key={`${sec.secretCode}-${idx}`}
                         className="text-[11px] leading-snug text-[#2A2117] dark:text-[#E5E0D5]"
                       >
-                        <span className="font-mono font-semibold text-[#8C5E1A] dark:text-[#E2B467] mr-1.5">
+                        <span className="font-mono font-semibold text-[#8C5E1A] dark:text-[#60A5FA] mr-1.5">
                           {sec.secretCode}
                         </span>
-                        <span className="text-[#6F5F4B] dark:text-[#8E95A2] mr-1">
+                        <span className="text-[#6F5F4B] dark:text-[#A1A1AA] mr-1">
                           ({sec.entityCode}):
                         </span>
                         <span>{sec.factSummary}</span>
@@ -2351,21 +2395,21 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
               {/* 2. Ô tìm kiếm từ khóa ngay trong lệnh */}
               <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8]/80 dark:border-[#262C3B] dark:bg-[#0D1017] oled:border-[#222632] oled:bg-[#050608] px-2.5 h-9 focus-within:border-[#C89B54]">
-                  <Search className="w-3.5 h-3.5 text-[#8E7D67] dark:text-[#6E7686] shrink-0" />
+                <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8]/80 dark:border-[#262C3B] dark:bg-[#0D1017] oled:border-[#2E2E2E] oled:bg-[#050608] px-2.5 h-9 sepia:focus-within:border-[#C89B54] dark:focus-within:border-[#525252]">
+                  <Search className="w-3.5 h-3.5 text-[#8E7D67] dark:text-[#8E8E8E] shrink-0" />
                   <input
                     type="text"
                     value={promptSearchQuery}
                     onChange={(e) => setPromptSearchQuery(e.target.value)}
                     placeholder="Tìm từ khóa nhanh trong lệnh..."
-                    className="flex-1 min-w-0 bg-transparent text-xs text-[#231B12] dark:text-[#F3F0E8] placeholder:text-[#8E7D67] dark:placeholder:text-[#6E7686] focus:outline-none"
+                    className="flex-1 min-w-0 bg-transparent text-xs text-[#231B12] dark:text-[#F5F5F5] placeholder:text-[#8E7D67] dark:placeholder:text-[#8E8E8E] focus:outline-none"
                     aria-label="Tìm từ khóa trong lệnh AI"
                   />
                   {promptSearchQuery && (
                     <button
                       type="button"
                       onClick={() => setPromptSearchQuery('')}
-                      className="p-1 rounded-lg text-[#6F5F4B] dark:text-[#8E95A2] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                      className="p-1 rounded-lg text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                       aria-label="Xóa từ khóa tìm kiếm"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -2388,7 +2432,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setPromptOnlyMatchingLines((v) => !v)}
-                        className="px-2 py-0.5 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#2A3140] text-[10.5px] font-medium text-[#5D4E3B] dark:text-[#C5CBD6] hover:border-[#C89B54] cursor-pointer"
+                        className="px-2 py-0.5 rounded-lg border sepia:border-[#D5C6A5] dark:border-[#2A3140] text-[10.5px] font-medium text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] cursor-pointer"
                       >
                         {promptOnlyMatchingLines ? 'Chỉ dòng khớp ✓' : 'Đang hiện toàn bộ'}
                       </button>
@@ -2399,13 +2443,13 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
               {/* 3. Thanh điều khiển Mở tất cả / Thu gọn */}
               <div className="flex items-center justify-between gap-2 px-0.5">
-                <span className="text-[11px] font-medium text-[#6F5F4B] dark:text-[#8E95A2]">
+                <span className="text-[11px] font-medium text-[#6F5F4B] dark:text-[#A1A1AA]">
                   Nội dung lệnh ({promptLayers.length} khối)
                 </span>
                 <button
                   type="button"
                   onClick={toggleAllPromptLayers}
-                  className="text-[11px] font-semibold text-[#9A6B26] dark:text-[#E2B467] hover:underline cursor-pointer"
+                  className="text-[11px] font-semibold text-[#9A6B26] dark:text-[#60A5FA] hover:underline cursor-pointer"
                 >
                   {allPromptLayersExpanded ? 'Thu gọn tất cả' : 'Mở tất cả'}
                 </button>
@@ -2441,7 +2485,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       className={`rounded-2xl border overflow-hidden transition-colors ${
                         isSearching && matchCount > 0
                           ? 'border-amber-500/50 sepia:bg-[#FAF5E8] dark:bg-[#11151E] oled:bg-[#080A0E]'
-                          : 'sepia:border-[#DFD2B6] sepia:bg-[#F7F1E1] dark:border-[#232938] dark:bg-[#0E121B] oled:border-[#1E222D] oled:bg-[#06070A]'
+                          : 'sepia:border-[#DFD2B6] sepia:bg-[#F7F1E1] dark:border-[#2F2F2F] dark:bg-[#0E121B] oled:border-[#2A2A2A] oled:bg-[#06070A]'
                       }`}
                     >
                       <button
@@ -2451,11 +2495,11 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                         aria-expanded={isOpen}
                       >
                         <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[11.5px] font-semibold text-[#231B12] dark:text-[#F3F0E8]">
+                          <span className="text-[11.5px] font-semibold text-[#231B12] dark:text-[#F5F5F5]">
                             {layer.label}
                           </span>
                           {typeof layer.tokens === 'number' && (
-                            <span className="text-[10.5px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#8E95A2]">
+                            <span className="text-[10.5px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA]">
                               (~{layer.tokens} tok)
                             </span>
                           )}
@@ -2466,16 +2510,16 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                           )}
                         </div>
                         {isOpen ? (
-                          <ChevronDown className="w-4 h-4 shrink-0 text-[#6F5F4B] dark:text-[#8E95A2]" />
+                          <ChevronDown className="w-4 h-4 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA]" />
                         ) : (
-                          <ChevronRight className="w-4 h-4 shrink-0 text-[#6F5F4B] dark:text-[#8E95A2]" />
+                          <ChevronRight className="w-4 h-4 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA]" />
                         )}
                       </button>
 
                       {isOpen && (
-                        <div className="px-3 pb-3 pt-2 border-t sepia:border-[#E5D9BF]/80 dark:border-[#1E2432] oled:border-[#181C26] max-h-72 overflow-y-auto">
+                        <div className="px-3 pb-3 pt-2 border-t sepia:border-[#E5D9BF]/80 dark:border-[#1E2432] oled:border-[#242424] max-h-72 overflow-y-auto">
                           {!layer.content.trim() ? (
-                            <div className="text-[11px] italic text-[#8E7D67] dark:text-[#6E7686]">
+                            <div className="text-[11px] italic text-[#8E7D67] dark:text-[#8E8E8E]">
                               (Trống)
                             </div>
                           ) : matchingLines ? (
@@ -2486,7 +2530,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                     key={item.lineNo}
                                     className="flex gap-2 whitespace-pre-wrap break-words"
                                   >
-                                    <span className="text-[#8E7D67] dark:text-[#6E7686] select-none shrink-0 tabular-nums">
+                                    <span className="text-[#8E7D67] dark:text-[#8E8E8E] select-none shrink-0 tabular-nums">
                                       L{item.lineNo}:
                                     </span>
                                     <span className="min-w-0">
@@ -2496,7 +2540,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                 ))}
                               </div>
                             ) : (
-                              <div className="text-[11px] italic text-[#8E7D67] dark:text-[#6E7686]">
+                              <div className="text-[11px] italic text-[#8E7D67] dark:text-[#8E8E8E]">
                                 Không có dòng khớp trong tầng này.
                               </div>
                             )

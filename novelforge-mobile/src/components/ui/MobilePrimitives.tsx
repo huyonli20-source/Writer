@@ -41,7 +41,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
 
   return (
     <section
-      className={`rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#242936] dark:bg-[#141720] oled:border-[#1E222C] oled:bg-[#0B0C10] overflow-hidden ${className}`}
+      className={`rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2F2F2F] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#141414] overflow-hidden ${className}`}
     >
       <button
         type="button"
@@ -51,14 +51,14 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
       >
         <div className="flex items-center gap-2.5 min-w-0">
           {icon && (
-            <span className="shrink-0 text-[#8E5E1E] dark:text-[#D4A359]">{icon}</span>
+            <span className="shrink-0 text-[#8E5E1E] dark:text-[#60A5FA]">{icon}</span>
           )}
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-[#231B12] dark:text-[#F3F0E8] truncate">
+            <div className="text-sm font-semibold text-[#231B12] dark:text-[#F5F5F5] truncate">
               {title}
             </div>
             {subtitle && (
-              <div className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] truncate mt-0.5">
+              <div className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] truncate mt-0.5">
                 {subtitle}
               </div>
             )}
@@ -67,7 +67,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           {badge}
           <ChevronDown
-            className={`w-4 h-4 text-[#6F5F4B] dark:text-[#8E95A2] transition-transform duration-200 ${
+            className={`w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] transition-transform duration-200 ${
               isOpen ? 'rotate-180' : ''
             }`}
           />
@@ -75,7 +75,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
       </button>
 
       {isOpen && (
-        <div className="px-4 pb-4 pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#1F2430] oled:border-[#171A22]">
+        <div className="px-4 pb-4 pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#1F2430] oled:border-[#212121]">
           {children}
         </div>
       )}
@@ -119,7 +119,7 @@ export const SheetActionFooter: React.FC<SheetActionFooterProps> = ({
   className = '',
 }) => (
   <div
-    className={`sticky bottom-[82px] mt-5 p-2.5 rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/95 dark:border-[#232836] dark:bg-[#13161E]/95 oled:border-[#1D2029] oled:bg-[#090A0D]/95 backdrop-blur-md shadow-lg shadow-black/10 dark:shadow-black/40 z-10 ${className}`}
+    className={`sticky bottom-[82px] mt-5 p-2.5 rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/95 dark:border-[#2E2E2E] dark:bg-[#1A1A1A]/95 oled:border-[#2A2A2A] oled:bg-[#111111]/95 backdrop-blur-md shadow-lg shadow-black/10 dark:shadow-black/40 z-10 ${className}`}
   >
     {children}
   </div>

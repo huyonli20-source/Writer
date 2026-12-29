@@ -70,7 +70,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
           transition: startYRef.current === null ? 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)' : 'none',
         }}
-        className="w-full sm:max-w-3xl max-h-[min(90dvh,100%)] sm:max-h-[86dvh] rounded-t-3xl sm:rounded-2xl sepia:bg-[#F7F0DE] sepia:border-[#D5C6A5] dark:bg-[#13161E] dark:border-[#262C38] oled:bg-[#090A0D] oled:border-[#1E222C] border-t sm:border shadow-2xl flex flex-col overflow-hidden pb-safe animate-nf-sheet-up"
+        className="w-full sm:max-w-3xl max-h-[min(90dvh,100%)] sm:max-h-[86dvh] rounded-t-3xl sm:rounded-2xl sepia:bg-[#F7F0DE] sepia:border-[#D5C6A5] dark:bg-[#1A1A1A] dark:border-[#262C38] oled:bg-[#111111] oled:border-[#2A2A2A] border-t sm:border shadow-2xl flex flex-col overflow-hidden pb-safe animate-nf-sheet-up"
       >
         {/* Swipe-to-Close Grab Handle */}
         <div
@@ -80,17 +80,17 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           onPointerCancel={handlePointerUp}
           className="pt-3 pb-2.5 flex justify-center cursor-grab active:cursor-grabbing touch-none sm:hidden shrink-0"
         >
-          <div className="w-11 h-1.5 rounded-full sepia:bg-[#C9B794] dark:bg-[#323846]" />
+          <div className="w-11 h-1.5 rounded-full sepia:bg-[#C9B794] dark:bg-[#3E3E3E]" />
         </div>
 
         {/* Sheet Header */}
         <div className="px-4 sm:px-5 py-3 border-b sepia:border-[#DFD2B6] dark:border-[#222733] oled:border-[#1B1E26] flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
-            <h2 className="font-display text-lg font-semibold text-[#231B12] dark:text-[#F7F4EC] truncate">
+            <h2 className="font-display text-lg font-semibold text-[#231B12] dark:text-[#FFFFFF] truncate">
               {title}
             </h2>
             {subtitle && (
-              <p className="text-xs text-[#6F5F4B] dark:text-[#8E95A2] truncate mt-0.5">
+              <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] truncate mt-0.5">
                 {subtitle}
               </p>
             )}
@@ -100,7 +100,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] min-w-[44px] -mr-1.5 flex items-center justify-center rounded-xl text-[#6F5F4B] hover:text-[#231B12] dark:text-[#9DA3AE] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#1D222E] nf-tap cursor-pointer"
+              className="min-h-[44px] min-w-[44px] -mr-1.5 flex items-center justify-center rounded-xl text-[#6F5F4B] hover:text-[#231B12] dark:text-[#A1A1AA] dark:hover:text-[#F3F0E8] hover:bg-black/5 dark:hover:bg-[#1D222E] nf-tap cursor-pointer"
               aria-label={`Đóng ${title}`}
             >
               <X className="w-5 h-5" />
@@ -113,7 +113,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
         {/* Optional Thumb-Zone Footer */}
         {footer && (
-          <div className="px-4 sm:px-5 py-3 border-t sepia:border-[#DFD2B6] sepia:bg-[#F7F0DE] dark:border-[#222733] dark:bg-[#13161E] oled:border-[#1B1E26] oled:bg-[#090A0D] shrink-0">
+          <div className="px-4 sm:px-5 py-3 border-t sepia:border-[#DFD2B6] sepia:bg-[#F7F0DE] dark:border-[#222733] dark:bg-[#1A1A1A] oled:border-[#1B1E26] oled:bg-[#111111] shrink-0">
             {footer}
           </div>
         )}
