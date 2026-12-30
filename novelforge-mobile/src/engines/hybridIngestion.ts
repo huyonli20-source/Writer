@@ -359,7 +359,7 @@ export function resolveCheapIngestionSlot(settings: StudioSettings): CheapIngest
   if (preferredProvider === 'deepseek') {
     return {
       provider: 'deepseek',
-      model: 'deepseek-chat',
+      model: 'deepseek-flash',
       thinkingLevel: 'off',
     };
   }

@@ -1,9 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
-  CloudDownload,
   Code2,
   Download,
   Edit3,
@@ -17,7 +16,6 @@ import {
   Save,
   ShieldAlert,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import {
   getExactRawMarkdownForExport,
@@ -28,16 +26,13 @@ import type {
   ArcMapMode,
   ArcOutlineRecord,
   ChapterRecord,
-  DriveBridgeConfig,
 } from '../../types/database';
-import { DriveFilePickerPanel } from './DriveFilePickerPanel';
 import { HorizontalChipBar } from '../ui/MobilePrimitives';
 
 interface ArcSheetProps {
   arcs: ArcOutlineRecord[];
   chapters: ChapterRecord[];
   activeChapterId: string;
-  driveBridge: DriveBridgeConfig;
   onSelectChapter: (chapterId: string) => void;
   onCreateChapter: (arcCode: string, customTitle?: string) => Promise<void>;
   onRenameChapter?: (chapterId: string, newTitle: string) => Promise<void>;
@@ -61,7 +56,6 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
   arcs,
   chapters,
   activeChapterId,
-  driveBridge,
   onSelectChapter,
   onCreateChapter,
   onRenameChapter,
@@ -78,7 +72,6 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
   const [rawDraft, setRawDraft] = useState<string>('');
   const [isSyncingSec1, setIsSyncingSec1] = useState(false);
   const [showNewArcForm, setShowNewArcForm] = useState(false);
-  const [showDrivePicker, setShowDrivePicker] = useState(false);
   const [newArcCode, setNewArcCode] = useState('05.2');
   const [newArcTitle, setNewArcTitle] = useState('');
   const [newArcEra, setNewArcEra] = useState<ArcEra>('Kỷ Nguyên III');
@@ -89,7 +82,6 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
   const [editingChapterTitle, setEditingChapterTitle] = useState('');
   const [confirmDeleteChapterId, setConfirmDeleteChapterId] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const selectedArc = useMemo(
     () => arcs.find((a) => a.id === selectedArcId) ?? arcs[0] ?? null,
@@ -183,14 +175,6 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
     }
   };
 
-  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !selectedArc) return;
-    const rawMd = await file.text();
-    await commitRawMarkdown(rawMd, file.name);
-    e.target.value = '';
-  };
-
   const handleSaveRawInline = async () => {
     if (!selectedArc) return;
     await commitRawMarkdown(rawDraft, 'Khung sửa văn bản gốc');
@@ -259,62 +243,17 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
             <span>Tiểu chặng mới</span>
           </button>
           {selectedArc && (
-            <>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".md,.markdown,text/markdown,text/plain"
-                onChange={handleFileSelected}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => setShowDrivePicker((v) => !v)}
-                className={`inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer ${
-                  showDrivePicker
-                    ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 sepia:text-[#8C5E1A] dark:text-[#60A5FA]'
-                    : 'sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A]'
-                }`}
-                title="Kéo tệp .md hoặc Google Docs từ Google Drive (tự chụp bản sao lưu trước khi ghi đè)"
-              >
-                <CloudDownload className="w-4 h-4 shrink-0" />
-                <span>Kéo từ Drive</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-xs font-medium text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
-                title="Tự chụp bản sao lưu vào Kho sao lưu trước khi tải tệp .md lên ghi đè"
-              >
-                <Upload className="w-4 h-4 shrink-0" />
-                <span>Tải lên .md</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDownloadMd(selectedArc)}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-xs font-medium text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
-                title="Tải nguyên văn tệp đại cương .md về thiết bị"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>Tải xuống .md</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => handleDownloadMd(selectedArc)}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-xs font-medium text-[#5D4E3B] dark:text-[#D4D4D8] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap whitespace-nowrap shrink-0 cursor-pointer"
+              title="Tải nguyên văn tệp đại cương .md về thiết bị"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>Tải xuống .md</span>
+            </button>
           )}
         </HorizontalChipBar>
-
-        {/* Google Drive Sync Picker */}
-        {selectedArc && (
-          <DriveFilePickerPanel
-            open={showDrivePicker}
-            driveBridge={driveBridge}
-            title={`Kéo đại cương ${selectedArc.arc_code} từ Google Drive`}
-            confirmHint={`Tự động chụp bản sao lưu vào Kho sao lưu trước khi ghi đè đại cương ${selectedArc.arc_code}.`}
-            onClose={() => setShowDrivePicker(false)}
-            onSelectMarkdown={async (file) => {
-              await commitRawMarkdown(file.markdown, `Google Drive: ${file.name}`);
-            }}
-          />
-        )}
 
         {/* Create new independent Sub-Arc */}
         {showNewArcForm && (

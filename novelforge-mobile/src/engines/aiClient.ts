@@ -1,5 +1,6 @@
 import type { AIProvider, ExecutionMode, ThinkingLevel } from '../types/database';
 import type { CacheHitMode, PipelineStepKey, PipelineStepLog } from '../types/pipeline';
+import { estimateTokensAccurate } from '../utils/tokenCounter';
 
 export interface AICallParams {
   provider: AIProvider;
@@ -292,8 +293,9 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
   }
 
   const isHeavyReasoning =
-    params.model === 'deepseek-reasoner' ||
+    params.model === 'deepseek-v4-pro' ||
     params.thinkingLevel === 'high' ||
+    params.thinkingLevel === 'max' ||
     params.thinkingLevel === 'on';
   const timeoutMs = isHeavyReasoning ? 240_000 : 120_000;
 
@@ -322,6 +324,7 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
       cacheName?: string;
       latencyMs?: number;
       estimatedCostUsd?: number;
+      tokenSource?: 'api' | 'estimated';
     };
     error?: string;
   } = {};
@@ -470,11 +473,15 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
 
   const inputTokens =
     data.telemetry?.inputTokens ??
-    Math.ceil((params.layer1FrozenPrefix.length + orderedUserPrompt.length) / 3.8);
-  const outputTokens = data.telemetry?.outputTokens ?? Math.ceil(data.text.length / 3.8);
+    estimateTokensAccurate(params.layer1FrozenPrefix + orderedUserPrompt, params.provider);
+  const outputTokens =
+    data.telemetry?.outputTokens ?? estimateTokensAccurate(data.text, params.provider);
   const cachedTokens = data.telemetry?.cachedTokens ?? 0;
   const cacheHitPct =
     inputTokens > 0 ? Math.min(100, Math.round((cachedTokens / inputTokens) * 100)) : 0;
+  const tokenSource: 'api' | 'estimated' =
+    data.telemetry?.tokenSource ??
+    (typeof data.telemetry?.inputTokens === 'number' ? 'api' : 'estimated');
 
   const log: PipelineStepLog = {
     step: params.stepKey as PipelineStepKey,
@@ -501,6 +508,7 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
         outputTokens,
         cachedTokens,
       }),
+    token_source: tokenSource,
     duration_ms: durationMs,
     completed_at: new Date().toISOString(),
   };

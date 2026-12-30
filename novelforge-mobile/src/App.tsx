@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, PenLine, Settings } from 'lucide-react';
+import { Bot, PenLine, Settings, Upload } from 'lucide-react';
 import { ManuscriptEditor } from './components/canvas/ManuscriptEditor';
 import { TopMicroBar } from './components/canvas/TopMicroBar';
 import { AppSidebar, type AppViewId } from './components/navigation/AppSidebar';
@@ -74,11 +74,22 @@ const DriveBatchSyncDrawer = lazy(() =>
 const PinLockScreen = lazy(() =>
   import('./components/PinLockScreen').then((m) => ({ default: m.PinLockScreen })),
 );
+import type { ProjectDashboardStats } from './components/sheets/ProjectsView';
 const ProjectsView = lazy(() =>
   import('./components/sheets/ProjectsView').then((m) => ({ default: m.ProjectsView })),
 );
 const SkillsHubView = lazy(() =>
   import('./components/sheets/SkillsHubView').then((m) => ({ default: m.SkillsHubView })),
+);
+const UnifiedImportHubModal = lazy(() =>
+  import('./components/sheets/UnifiedImportHubModal').then((m) => ({
+    default: m.UnifiedImportHubModal,
+  })),
+);
+const CodexImportDiffModal = lazy(() =>
+  import('./components/ui/CodexImportDiffModal').then((m) => ({
+    default: m.CodexImportDiffModal,
+  })),
 );
 
 function SheetSuspenseFallback() {
@@ -106,7 +117,7 @@ function getDefaultSettings(): StudioSettings {
     routingMode: 'per_stage',
     aiProvider: 'gemini',
     geminiModel: 'gemini-helium',
-    deepseekModel: 'deepseek-chat',
+    deepseekModel: 'deepseek-flash',
     thinkingLevel: 'medium',
     executionMode: 'client',
     pipelineMode: 'scene_by_scene',
@@ -139,6 +150,19 @@ function getDefaultSettings(): StudioSettings {
   };
 }
 
+function migrateDeepSeekModel(raw?: string): 'deepseek-flash' | 'deepseek-v4-pro' {
+  return raw === 'deepseek-v4-pro' ? 'deepseek-v4-pro' : 'deepseek-flash';
+}
+
+function migrateThinkingLevel(
+  rawThinking: StudioSettings['thinkingLevel'] | undefined,
+  rawModel?: string,
+): StudioSettings['thinkingLevel'] {
+  if (rawThinking === 'on') return 'high';
+  if (rawModel === 'deepseek-reasoner' && rawThinking !== 'off') return 'high';
+  return rawThinking ?? 'off';
+}
+
 function loadSettings(): StudioSettings {
   const defaults = getDefaultSettings();
   try {
@@ -155,13 +179,38 @@ function loadSettings(): StudioSettings {
       parsed.readerFontSize === 17 || parsed.readerFontSize === 18 || parsed.readerFontSize === 19
         ? parsed.readerFontSize
         : defaults.readerFontSize;
+
+    const migratedDeepSeekModel = migrateDeepSeekModel(parsed.deepseekModel);
+    const migratedGlobalThinking =
+      parsed.aiProvider === 'deepseek'
+        ? migrateThinkingLevel(parsed.thinkingLevel, parsed.deepseekModel)
+        : parsed.thinkingLevel === 'on'
+          ? 'high'
+          : parsed.thinkingLevel ?? defaults.thinkingLevel;
+
+    const mergedMatrix = { ...defaults.stepModelMatrix, ...(parsed.stepModelMatrix ?? {}) };
+    const migratedMatrix: StudioSettings['stepModelMatrix'] = {};
+    for (const [key, slot] of Object.entries(mergedMatrix)) {
+      if (slot && slot.provider === 'deepseek') {
+        migratedMatrix[key] = {
+          ...slot,
+          model: migrateDeepSeekModel(slot.model),
+          thinking: migrateThinkingLevel(slot.thinking, slot.model),
+        };
+      } else {
+        migratedMatrix[key] = slot;
+      }
+    }
+
     return {
       ...defaults,
       ...parsed,
+      deepseekModel: migratedDeepSeekModel,
+      thinkingLevel: migratedGlobalThinking,
       theme: migratedTheme,
       readerFont: parsed.readerFont === 'sans' ? 'sans' : 'serif',
       readerFontSize: migratedSize,
-      stepModelMatrix: { ...defaults.stepModelMatrix, ...(parsed.stepModelMatrix ?? {}) },
+      stepModelMatrix: migratedMatrix,
       supabase: { ...defaults.supabase, ...(parsed.supabase ?? {}) },
       driveBridge: { ...defaults.driveBridge, ...(parsed.driveBridge ?? {}) },
     };
@@ -196,9 +245,20 @@ export default function App() {
   const [vaultSubTab, setVaultSubTab] = useState<'arc' | 'active' | 'laws' | 'rpg' | 'archive' | 'vault'>('arc');
   const [reviewInitialTab, setReviewInitialTab] = useState<'errors' | 'deadlock' | 'lockin' | 'evolution'>('errors');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [importHubOpen, setImportHubOpen] = useState(false);
+  const [codexDiffModalState, setCodexDiffModalState] = useState<{
+    open: boolean;
+    mode: 'file_01' | 'ai_freeform';
+    fileName?: string;
+    rawText?: string;
+    parsedProfile?: ParsedHotProfile01 | null;
+  }>({ open: false, mode: 'file_01' });
   const [driveBatchConfig, setDriveBatchConfig] = useState<DriveBridgeConfig | null>(null);
+  const [otherProjectsStats, setOtherProjectsStats] = useState<
+    Record<string, ProjectDashboardStats>
+  >({});
+  const [focusedLintMatchId, setFocusedLintMatchId] = useState<string | null>(null);
   const [hideTopBar, setHideTopBar] = useState(false);
-  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [pinChecked, setPinChecked] = useState<boolean>(() => {
     try {
       return localStorage.getItem('novelforge_pin_required_hint') !== 'true';
@@ -211,6 +271,8 @@ export default function App() {
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const [isPipelineRunning, setIsPipelineRunning] = useState(false);
   const [streamingState, setStreamingState] = useState<StreamingStepState | null>(null);
+  const streamPendingRef = useRef<StreamingStepState | null>(null);
+  const streamFlushTimerRef = useRef<number | null>(null);
   const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -440,6 +502,107 @@ export default function App() {
     if (!activeChapter) return arcs[0] ?? null;
     return arcs.find((a) => a.arc_code === activeChapter.arc_code) ?? arcs[0] ?? null;
   }, [arcs, activeChapter]);
+
+  const activeProjectStats = useMemo<ProjectDashboardStats>(() => {
+    const coreRuleKeys = new Set(['00a', '00b', '00c', '00d']);
+    const coreRuleCount = ruleDocs.filter(
+      (d) => coreRuleKeys.has(d.doc_key) && d.content_md.trim().length > 0,
+    ).length;
+    const skillCount = ruleDocs.filter(
+      (d) => d.doc_key.startsWith('skill_') && d.content_md.trim().length > 0,
+    ).length;
+    const codexCount = codexEntries.filter(
+      (e) =>
+        e.status !== 'archived' &&
+        e.category !== 'mechanic_law' &&
+        !/^LAW_/i.test(e.code.trim()) &&
+        e.category !== 'relationship' &&
+        e.code.trim().toUpperCase() !== 'REL_MATRIX',
+    ).length;
+    const lawCount = codexEntries.filter(
+      (e) =>
+        e.status !== 'archived' &&
+        (e.category === 'mechanic_law' || /^LAW_/i.test(e.code.trim())),
+    ).length;
+    const totalWords = chapters.reduce((sum, ch) => sum + (ch.word_count || 0), 0);
+    return {
+      chapterCount: chapters.length,
+      totalWords,
+      codexCount,
+      lawCount,
+      arcCount: arcs.length,
+      activeArcTitle: activeArc?.title || undefined,
+      activeChapterNum: activeChapter?.chapter_num ?? project?.current_chapter ?? 1,
+      coreRuleCount,
+      skillCount,
+    };
+  }, [ruleDocs, codexEntries, chapters, arcs, activeArc, activeChapter, project?.current_chapter]);
+
+  const projectStatsMap = useMemo<Record<string, ProjectDashboardStats>>(() => {
+    if (!project) return otherProjectsStats;
+    return {
+      ...otherProjectsStats,
+      [project.id]: activeProjectStats,
+    };
+  }, [otherProjectsStats, project, activeProjectStats]);
+
+  useEffect(() => {
+    if (activeSheet !== 'projects' || !project || !adapterRef.current) return;
+    const others = projects.filter((p) => p.id !== project.id);
+    if (others.length === 0) return;
+    let cancelled = false;
+    const adapter = adapterRef.current;
+
+    void (async () => {
+      const next: Record<string, ProjectDashboardStats> = {};
+      for (const p of others) {
+        try {
+          const [pChapters, pCodex, pRules, pArcs] = await Promise.all([
+            adapter.getChapters(p.id),
+            adapter.getCodexEntries(p.id),
+            adapter.getRuleDocs(p.id),
+            adapter.getArcOutlines(p.id),
+          ]);
+          const coreRuleKeys = new Set(['00a', '00b', '00c', '00d']);
+          next[p.id] = {
+            chapterCount: pChapters.length,
+            totalWords: pChapters.reduce((sum, ch) => sum + (ch.word_count || 0), 0),
+            codexCount: pCodex.filter(
+              (e) =>
+                e.status !== 'archived' &&
+                e.category !== 'mechanic_law' &&
+                !/^LAW_/i.test(e.code.trim()) &&
+                e.category !== 'relationship' &&
+                e.code.trim().toUpperCase() !== 'REL_MATRIX',
+            ).length,
+            lawCount: pCodex.filter(
+              (e) =>
+                e.status !== 'archived' &&
+                (e.category === 'mechanic_law' || /^LAW_/i.test(e.code.trim())),
+            ).length,
+            arcCount: pArcs.length,
+            activeArcTitle: pArcs[0]?.title || undefined,
+            activeChapterNum: pChapters[0]?.chapter_num ?? p.current_chapter ?? 1,
+            coreRuleCount: pRules.filter(
+              (d) => coreRuleKeys.has(d.doc_key) && d.content_md.trim().length > 0,
+            ).length,
+            skillCount: pRules.filter(
+              (d) => d.doc_key.startsWith('skill_') && d.content_md.trim().length > 0,
+            ).length,
+          };
+        } catch {
+          // Skip unavailable project stats without blocking UI
+        }
+      }
+      if (!cancelled) {
+        setOtherProjectsStats(next);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSheet, projects, project]);
 
   const activeRpgState = useMemo(
     () => rpgStates.find((r) => r.is_current) ?? rpgStates[0] ?? null,
@@ -1330,6 +1493,45 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     return created;
   }, [project, activeChapter, activeRun, settings.pipelineMode, upsertRun]);
 
+  const resetStreamBuffer = useCallback(() => {
+    if (streamFlushTimerRef.current !== null) {
+      window.clearTimeout(streamFlushTimerRef.current);
+      streamFlushTimerRef.current = null;
+    }
+    streamPendingRef.current = null;
+    setStreamingState(null);
+  }, []);
+
+  const queueStreamChunk = useCallback(
+    (stepKey: PipelineStepKey, chunk: { type: 'thinking' | 'text'; delta: string }) => {
+      const prev = streamPendingRef.current;
+      if (!prev || prev.stepKey !== stepKey) {
+        streamPendingRef.current = {
+          stepKey,
+          thinking: chunk.type === 'thinking' ? chunk.delta : '',
+          text: chunk.type === 'text' ? chunk.delta : '',
+          phase: chunk.type,
+        };
+      } else {
+        streamPendingRef.current = {
+          stepKey,
+          thinking: chunk.type === 'thinking' ? prev.thinking + chunk.delta : prev.thinking,
+          text: chunk.type === 'text' ? prev.text + chunk.delta : prev.text,
+          phase: chunk.type,
+        };
+      }
+      if (streamFlushTimerRef.current === null) {
+        streamFlushTimerRef.current = window.setTimeout(() => {
+          streamFlushTimerRef.current = null;
+          if (streamPendingRef.current) {
+            setStreamingState({ ...streamPendingRef.current });
+          }
+        }, 50);
+      }
+    },
+    [],
+  );
+
   const handleRunSingleStep = useCallback(
     async (stepKey: PipelineStepKey, sceneNo?: number, userNote?: string) => {
       if (!project || !activeChapter || !adapterRef.current) return;
@@ -1339,7 +1541,10 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       const controller = new AbortController();
       abortRef.current = controller;
       setIsPipelineRunning(true);
-      setStreamingState({ stepKey, thinking: '', text: '', phase: 'thinking' });
+      resetStreamBuffer();
+      const initialStream: StreamingStepState = { stepKey, thinking: '', text: '', phase: 'thinking' };
+      streamPendingRef.current = initialStream;
+      setStreamingState(initialStream);
       try {
         const { executePipelineStep } = await import('./engines/pipelineEngine');
         const res = await executePipelineStep(
@@ -1358,24 +1563,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             allChapters: chapters,
             sceneNo,
             userNote,
-            onChunk: (chunk) => {
-              setStreamingState((prev) => {
-                if (!prev || prev.stepKey !== stepKey) {
-                  return {
-                    stepKey,
-                    thinking: chunk.type === 'thinking' ? chunk.delta : '',
-                    text: chunk.type === 'text' ? chunk.delta : '',
-                    phase: chunk.type,
-                  };
-                }
-                return {
-                  stepKey,
-                  thinking: chunk.type === 'thinking' ? prev.thinking + chunk.delta : prev.thinking,
-                  text: chunk.type === 'text' ? prev.text + chunk.delta : prev.text,
-                  phase: chunk.type,
-                };
-              });
-            },
+            onChunk: (chunk) => queueStreamChunk(stepKey, chunk),
           },
           controller.signal,
         );
@@ -1399,7 +1587,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         showToast(msg);
       } finally {
         setIsPipelineRunning(false);
-        setStreamingState(null);
+        resetStreamBuffer();
         abortRef.current = null;
       }
     },
@@ -1416,6 +1604,8 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       activeArc,
       upsertRun,
       showToast,
+      resetStreamBuffer,
+      queueStreamChunk,
     ],
   );
 
@@ -1442,7 +1632,10 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
       while (stepToRun && !controller.signal.aborted) {
         const runningKey = stepToRun;
-        setStreamingState({ stepKey: runningKey, thinking: '', text: '', phase: 'thinking' });
+        resetStreamBuffer();
+        const initialStream: StreamingStepState = { stepKey: runningKey, thinking: '', text: '', phase: 'thinking' };
+        streamPendingRef.current = initialStream;
+        setStreamingState(initialStream);
         const noteForStep = pendingUserNote;
         pendingUserNote = undefined;
 
@@ -1461,24 +1654,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             chapter: workingChapter,
             allChapters: chapters,
             userNote: noteForStep,
-            onChunk: (chunk) => {
-              setStreamingState((prev) => {
-                if (!prev || prev.stepKey !== runningKey) {
-                  return {
-                    stepKey: runningKey,
-                    thinking: chunk.type === 'thinking' ? chunk.delta : '',
-                    text: chunk.type === 'text' ? chunk.delta : '',
-                    phase: chunk.type,
-                  };
-                }
-                return {
-                  stepKey: runningKey,
-                  thinking: chunk.type === 'thinking' ? prev.thinking + chunk.delta : prev.thinking,
-                  text: chunk.type === 'text' ? prev.text + chunk.delta : prev.text,
-                  phase: chunk.type,
-                };
-              });
-            },
+            onChunk: (chunk) => queueStreamChunk(runningKey, chunk),
           },
           controller.signal,
         );
@@ -1517,7 +1693,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       showToast(msg);
     } finally {
       setIsPipelineRunning(false);
-      setStreamingState(null);
+      resetStreamBuffer();
       abortRef.current = null;
     }
   }, [
@@ -1533,6 +1709,8 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     activeArc,
     upsertRun,
     showToast,
+    resetStreamBuffer,
+    queueStreamChunk,
   ]);
 
   // Section 5.1 Hybrid Manual Paste-Back handler
@@ -2351,7 +2529,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     await flushPendingChapterSaves();
     abortRef.current?.abort();
     setIsPipelineRunning(false);
-    setStreamingState(null);
+    resetStreamBuffer();
     await loadProjectData(adapter, target);
     setActiveSheet('write');
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -2368,7 +2546,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     await flushPendingChapterSaves();
     abortRef.current?.abort();
     setIsPipelineRunning(false);
-    setStreamingState(null);
+    resetStreamBuffer();
 
     const now = new Date().toISOString();
     const newProject: ProjectRecord = {
@@ -2460,6 +2638,32 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     showToast(`Đã cập nhật dự án "${updated.title}".`);
   };
 
+  const handleDeleteProject = async (projectId: string) => {
+    const adapter = adapterRef.current;
+    if (!adapter) return;
+    if (projects.length <= 1) {
+      showToast('Cần giữ lại ít nhất 1 dự án.');
+      return;
+    }
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+
+    const remaining = projects.filter((p) => p.id !== projectId);
+    if (project && project.id === projectId) {
+      const fallback = remaining[0];
+      await loadProjectData(adapter, fallback);
+    }
+
+    await adapter.deleteProject(projectId);
+    setProjects(remaining);
+    setOtherProjectsStats((prev) => {
+      const next = { ...prev };
+      delete next[projectId];
+      return next;
+    });
+    showToast(`Đã xóa dự án "${target.title}".`);
+  };
+
   const screenMeta: Record<'vault' | 'review', { title: string; subtitle: string }> = {
     vault: {
       title: 'Tài liệu dự án',
@@ -2496,6 +2700,17 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
           </div>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
+          {tab === 'vault' && (
+            <button
+              type="button"
+              onClick={() => setImportHubOpen(true)}
+              className="inline-flex items-center gap-1 min-h-[36px] px-3 mr-0.5 rounded-full border sepia:border-[#C89B54]/45 sepia:bg-[#C89B54]/14 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:bg-[#3B82F6]/16 dark:text-[#93C5FD] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer shrink-0"
+              aria-label="Mở trung tâm nhập tài liệu"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span>Nhập</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveSheet('write')}
@@ -2580,11 +2795,12 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
               lintReport={lintReport}
               readerFont={settings.readerFont}
               readerFontSize={settings.readerFontSize}
+              focusedLintMatchId={focusedLintMatchId}
+              onClearFocusedLintMatch={() => setFocusedLintMatchId(null)}
               onChangeContent={handleChangeContent}
               onApplySingleFix={handleApplySingleFix}
               onApplyAllDeterministicFixes={handleApplyAllDeterministicFixes}
               onScrollDirectionChange={setHideTopBar}
-              onVirtualKeyboardChange={setIsKeyboardOpen}
               onOpenAgentSheet={() => setActiveSheet('agent')}
               onOpenReviewSheet={() => {
                 setReviewInitialTab('errors');
@@ -2725,6 +2941,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
               upsertRun(updatedRun);
             }}
             onUpdateSettings={handleSaveSettings}
+            onOpenSettings={() => setSettingsOpen(true)}
             onRunOrResume={handleRunOrResume}
             onRunSingleStep={handleRunSingleStep}
             onPasteExternalOutput={handlePasteExternalOutput}
@@ -2780,7 +2997,6 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                   arcs={arcs}
                   chapters={chapters}
                   activeChapterId={activeChapter.id}
-                  driveBridge={settings.driveBridge}
                   onSelectChapter={(id) => {
                     setActiveChapterId(id);
                     setActiveSheet('write');
@@ -2818,9 +3034,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                   onDeleteBackup={handleDeleteBackup}
                   onClearOldBackups={handleClearOldBackups}
                   onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
-                  onImportCodex01Items={handleImportCodex01Items}
                   doc00bContent={ruleDocs.find((d) => d.doc_key === '00b')?.content_md ?? ''}
-                  settings={settings}
                   onImportLawCodexItems={handleImportLawCodexItems}
                 />
               )}
@@ -2837,10 +3051,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             <Suspense fallback={<SheetSuspenseFallback />}>
               <ReviewLockSheet
                 chapter={activeChapter}
-                allChapters={chapters}
-                activeArc={activeArc}
                 codexEntries={codexEntries}
-                knowledgeMatrix={knowledgeMatrix}
                 settings={settings}
                 ruleDocs={ruleDocs}
                 lintReport={lintReport}
@@ -2859,7 +3070,10 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 onCommitLockinDelta={handleCommitLockinDelta}
                 onLockChapter={handleLockChapter}
                 onSaveRuleDoc={handleSaveRuleDoc}
-                onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
+                onJumpToLintMatch={(matchId) => {
+                  setFocusedLintMatchId(matchId);
+                  setActiveSheet('write');
+                }}
                 onOpenSkillsHub={() => {
                   setActiveSheet('skills');
                   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -2876,10 +3090,31 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
           <ProjectsView
             projects={projects}
             activeProjectId={project.id}
+            statsMap={projectStatsMap}
             onOpenSidebar={() => setSidebarOpen(true)}
             onSelectProject={handleSelectProject}
             onCreateProject={handleCreateProject}
             onRenameProject={handleRenameProject}
+            onDeleteProject={handleDeleteProject}
+            onResumeWriting={() => {
+              setActiveSheet('write');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+            onOpenImportHub={() => setImportHubOpen(true)}
+            onOpenVaultTab={(tab) => {
+              setVaultSubTab(tab);
+              setActiveSheet('vault');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+            onOpenSkills={() => {
+              setActiveSheet('skills');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+            onOpenRuleLibrary={() => {
+              setReviewInitialTab('deadlock');
+              setActiveSheet('review');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
           />
         </Suspense>
       )}
@@ -2924,6 +3159,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
           setActiveSheet(view);
           window.scrollTo({ top: 0, behavior: 'auto' });
         }}
+        onOpenImportHub={() => setImportHubOpen(true)}
         onOpenSkills={() => {
           setActiveSheet('skills');
           window.scrollTo({ top: 0, behavior: 'auto' });
@@ -2938,6 +3174,50 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         }}
         onOpenSettings={() => setSettingsOpen(true)}
       />
+
+      {importHubOpen && (
+        <Suspense fallback={null}>
+          <UnifiedImportHubModal
+            open={importHubOpen}
+            settings={settings}
+            codexEntries={codexEntries}
+            onClose={() => setImportHubOpen(false)}
+            onCommitBatchDocs={handleCommitBatchDocs}
+            onImportLawCodexItems={handleImportLawCodexItems}
+            onOpenCodexDiff={(payload) =>
+              setCodexDiffModalState({
+                open: true,
+                mode: payload.mode,
+                fileName: payload.fileName,
+                rawText: payload.rawText,
+                parsedProfile: payload.parsedProfile,
+              })
+            }
+            onOpenDriveBatchDrawer={() => setDriveBatchConfig(settings.driveBridge)}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        </Suspense>
+      )}
+
+      {codexDiffModalState.open && (
+        <Suspense fallback={null}>
+          <CodexImportDiffModal
+            open={codexDiffModalState.open}
+            mode={codexDiffModalState.mode}
+            initialFileName={codexDiffModalState.fileName}
+            initialRawText={codexDiffModalState.rawText}
+            initialParsedProfile={codexDiffModalState.parsedProfile}
+            codexEntries={codexEntries}
+            settings={settings}
+            onClose={() => setCodexDiffModalState((prev) => ({ ...prev, open: false }))}
+            onConfirmImport={async (items, sourceName, parsedProfile) => {
+              await handleImportCodex01Items(items, sourceName, parsedProfile, {
+                createBackup: true,
+              });
+            }}
+          />
+        </Suspense>
+      )}
 
       {settingsOpen && (
         <Suspense fallback={null}>

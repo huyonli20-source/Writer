@@ -11,23 +11,22 @@ export interface CloudflareEnv {
   APP_ACCESS_PIN?: string;
 }
 
+import { estimateTokensAccurate } from '../../src/utils/tokenCounter';
+import {
+  estimateProxyCostUsd as estimateCostUsd,
+  mapGeminiThinkingBudget as mapThinkingBudget,
+  resolveDeepSeekParams,
+  timingSafeEqualStrings,
+  type ProxyThinkingLevel,
+} from '../../src/utils/aiProxyShared';
+
+export { resolveDeepSeekParams, timingSafeEqualStrings };
+
 /**
  * Returns true when APP_ACCESS_PIN is configured to a non-empty secret.
  */
 export function isPinConfigured(env: { APP_ACCESS_PIN?: string }): boolean {
   return Boolean(env.APP_ACCESS_PIN && env.APP_ACCESS_PIN.trim().length > 0);
-}
-
-/**
- * Constant-time string comparison helper for PINs and webhook secrets.
- */
-export function timingSafeEqualStrings(a: string, b: string): boolean {
-  const maxLen = Math.max(a.length, b.length);
-  let diff = a.length ^ b.length;
-  for (let i = 0; i < maxLen; i += 1) {
-    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
-  }
-  return diff === 0;
 }
 
 /**
@@ -49,7 +48,7 @@ interface PagesContext {
 export interface ProxyPayload {
   provider?: 'gemini' | 'deepseek';
   model?: string;
-  thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
+  thinkingLevel?: ProxyThinkingLevel;
   layer1FrozenPrefix?: string;
   sharedContextPrefix?: string;
   layer2RoleTone?: string;
@@ -65,47 +64,6 @@ export interface ProxyPayload {
 
 // Isolate-scoped Explicit Cache registry (prefixCacheKey + model -> Gemini cachedContents name)
 const explicitCacheRegistry = new Map<string, { name: string; expiresAt: number }>();
-
-function estimateTokens(text: string): number {
-  if (!text) return 0;
-  return Math.max(1, Math.ceil(text.length / 3.8));
-}
-
-function isDeepSeekPeakUtc(now = new Date()): boolean {
-  const day = now.getUTCDay();
-  if (day === 0 || day === 6) return false;
-  const h = now.getUTCHours();
-  return (h >= 1 && h < 4) || (h >= 6 && h < 10);
-}
-
-function estimateCostUsd(
-  provider: 'gemini' | 'deepseek',
-  model: string,
-  inputTokens: number,
-  outputTokens: number,
-  cachedTokens: number,
-): number {
-  const uncached = Math.max(0, inputTokens - cachedTokens);
-  const peak = isDeepSeekPeakUtc();
-  const rates =
-    provider === 'deepseek'
-      ? model === 'deepseek-v4-pro'
-        ? peak
-          ? { input: 1.32, cached: 0.044, output: 3.96 }
-          : { input: 0.66, cached: 0.022, output: 1.98 }
-        : peak
-          ? { input: 0.3, cached: 0.006, output: 1.2 }
-          : { input: 0.15, cached: 0.003, output: 0.6 }
-      : model === 'gemini-3.5-flash-lite'
-        ? { input: 0.075, cached: 0.018, output: 0.3 }
-        : { input: 0.15, cached: 0.0375, output: 0.6 };
-  return Number(
-    (
-      (uncached * rates.input + cachedTokens * rates.cached + outputTokens * rates.output) /
-      1_000_000
-    ).toFixed(6),
-  );
-}
 
 function isGeminiConfigured(env: CloudflareEnv): boolean {
   return Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
@@ -140,7 +98,7 @@ function encodeSSEEvent(event: Record<string, unknown>): Uint8Array {
 function createDeepSeekSSEStream(params: {
   upstream: Response;
   model: string;
-  requestedThinking: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
+  requestedThinking: ProxyThinkingLevel;
   startedAt: number;
   promptLengthText: string;
 }): ReadableStream<Uint8Array> {
@@ -206,9 +164,12 @@ function createDeepSeekSSEStream(params: {
           }
         }
 
-        const inputTokens = usage?.prompt_tokens ?? estimateTokens(params.promptLengthText);
+        const hasApiUsage = typeof usage?.prompt_tokens === 'number';
+        const inputTokens =
+          usage?.prompt_tokens ?? estimateTokensAccurate(params.promptLengthText, 'deepseek');
         const outputTokens =
-          usage?.completion_tokens ?? estimateTokens(fullText + fullThinking);
+          usage?.completion_tokens ??
+          estimateTokensAccurate(fullText + fullThinking, 'deepseek');
         const cachedTokens =
           usage?.prompt_cache_hit_tokens ?? usage?.prompt_tokens_details?.cached_tokens ?? 0;
 
@@ -235,6 +196,7 @@ function createDeepSeekSSEStream(params: {
                 outputTokens,
                 cachedTokens,
               ),
+              tokenSource: hasApiUsage ? 'api' : 'estimated',
             },
           }),
         );
@@ -323,10 +285,13 @@ function createGeminiSSEStream(params: {
           }
         }
 
+        const hasApiUsage = typeof usageMetadata?.promptTokenCount === 'number';
         const inputTokens =
-          usageMetadata?.promptTokenCount ?? estimateTokens(params.promptLengthText);
+          usageMetadata?.promptTokenCount ??
+          estimateTokensAccurate(params.promptLengthText, 'gemini');
         const outputTokens =
-          usageMetadata?.candidatesTokenCount ?? estimateTokens(fullText + fullThinking);
+          usageMetadata?.candidatesTokenCount ??
+          estimateTokensAccurate(fullText + fullThinking, 'gemini');
         const cachedTokens =
           usageMetadata?.cachedContentTokenCount ?? params.fallbackCachedTokens ?? 0;
 
@@ -359,6 +324,7 @@ function createGeminiSSEStream(params: {
                 outputTokens,
                 cachedTokens,
               ),
+              tokenSource: hasApiUsage ? 'api' : 'estimated',
             },
           }),
         );
@@ -375,24 +341,6 @@ function createGeminiSSEStream(params: {
       }
     },
   });
-}
-
-function mapThinkingBudget(level?: ProxyPayload['thinkingLevel']): number | undefined {
-  switch (level) {
-    case 'off':
-      return 0;
-    case 'minimal':
-      return 256;
-    case 'low':
-      return 1024;
-    case 'medium':
-      return 4096;
-    case 'high':
-    case 'on':
-      return 8192;
-    default:
-      return undefined;
-  }
 }
 
 async function tryGetOrCreateExplicitGeminiCache(params: {
@@ -459,9 +407,9 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Promise<Response> {
   const startedAt = Date.now();
   const provider = body.provider === 'deepseek' ? 'deepseek' : 'gemini';
-  const requestedThinking: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on' =
+  const requestedThinking: ProxyThinkingLevel =
     body.thinkingLevel &&
-    ['off', 'minimal', 'low', 'medium', 'high', 'on'].includes(body.thinkingLevel)
+    ['off', 'minimal', 'low', 'medium', 'high', 'max', 'on'].includes(body.thinkingLevel)
       ? body.thinkingLevel
       : 'low';
 
@@ -496,11 +444,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       return jsonResponse({ error: 'DEEPSEEK_API_KEY is not configured in Cloudflare Pages.' }, 503);
     }
 
-    const isDeepSeekThinkingOn = requestedThinking === 'on' || requestedThinking === 'high';
-    const model =
-      isDeepSeekThinkingOn || body.model === 'deepseek-reasoner'
-        ? 'deepseek-reasoner'
-        : 'deepseek-chat';
+    const dsParams = resolveDeepSeekParams(body.model, body.thinkingLevel);
 
     const wantStream = body.stream === true;
     const upstream = await fetch('https://api.deepseek.com/chat/completions', {
@@ -510,8 +454,10 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model,
-        max_tokens: model === 'deepseek-reasoner' ? 16384 : 8192,
+        model: dsParams.model,
+        max_tokens: dsParams.max_tokens,
+        thinking: dsParams.thinking,
+        ...(dsParams.reasoning_effort ? { reasoning_effort: dsParams.reasoning_effort } : {}),
         ...(wantStream
           ? { stream: true, stream_options: { include_usage: true } }
           : {}),
@@ -534,8 +480,8 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       return createSSEResponse(
         createDeepSeekSSEStream({
           upstream,
-          model,
-          requestedThinking,
+          model: dsParams.model,
+          requestedThinking: dsParams.normalizedThinking,
           startedAt,
           promptLengthText: layer1 + orderedUserPrompt,
         }),
@@ -554,8 +500,11 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
     };
 
     const text = json.choices?.[0]?.message?.content?.trim() ?? '';
-    const inputTokens = json.usage?.prompt_tokens ?? estimateTokens(layer1 + orderedUserPrompt);
-    const outputTokens = json.usage?.completion_tokens ?? estimateTokens(text);
+    const hasApiUsage = typeof json.usage?.prompt_tokens === 'number';
+    const inputTokens =
+      json.usage?.prompt_tokens ?? estimateTokensAccurate(layer1 + orderedUserPrompt, 'deepseek');
+    const outputTokens =
+      json.usage?.completion_tokens ?? estimateTokensAccurate(text, 'deepseek');
     const cachedTokens =
       json.usage?.prompt_cache_hit_tokens ??
       json.usage?.prompt_tokens_details?.cached_tokens ??
@@ -565,8 +514,8 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       text,
       telemetry: {
         provider: 'deepseek',
-        model,
-        thinkingLevel: requestedThinking,
+        model: dsParams.model,
+        thinkingLevel: dsParams.normalizedThinking,
         inputTokens,
         outputTokens,
         cachedTokens,
@@ -574,7 +523,14 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
         totalTokens: json.usage?.total_tokens ?? inputTokens + outputTokens,
         latencyMs: Date.now() - startedAt,
         cacheHit: cachedTokens > 0,
-        estimatedCostUsd: estimateCostUsd('deepseek', model, inputTokens, outputTokens, cachedTokens),
+        estimatedCostUsd: estimateCostUsd(
+          'deepseek',
+          dsParams.model,
+          inputTokens,
+          outputTokens,
+          cachedTokens,
+        ),
+        tokenSource: hasApiUsage ? 'api' : 'estimated',
       },
     });
   }
@@ -589,12 +545,12 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
   const safeThinking: 'minimal' | 'low' | 'medium' | 'high' =
     model === 'gemini-3.5-flash-lite' || requestedThinking === 'off'
       ? 'minimal'
-      : requestedThinking === 'on'
+      : requestedThinking === 'on' || requestedThinking === 'max'
         ? 'high'
         : requestedThinking;
 
   // Optional Gemini Explicit Cache when Layer 1 >= 2,048 tokens
-  const layer1EstTokens = estimateTokens(layer1);
+  const layer1EstTokens = estimateTokensAccurate(layer1, 'gemini');
   if (body.explicitCacheEnabled && layer1 && layer1EstTokens >= 2048) {
     try {
       const providedHandle =
@@ -665,10 +621,13 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
               .join('')
               .trim() ?? '';
           if (text) {
+            const hasApiUsage = typeof genJson.usageMetadata?.promptTokenCount === 'number';
             const inputTokens =
-              genJson.usageMetadata?.promptTokenCount ?? estimateTokens(layer1 + orderedUserPrompt);
+              genJson.usageMetadata?.promptTokenCount ??
+              estimateTokensAccurate(layer1 + orderedUserPrompt, 'gemini');
             const outputTokens =
-              genJson.usageMetadata?.candidatesTokenCount ?? estimateTokens(text);
+              genJson.usageMetadata?.candidatesTokenCount ??
+              estimateTokensAccurate(text, 'gemini');
             const cachedTokens =
               genJson.usageMetadata?.cachedContentTokenCount ?? layer1EstTokens;
             return jsonResponse({
@@ -686,6 +645,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
                 latencyMs: Date.now() - startedAt,
                 cacheHit: cachedTokens > 0,
                 estimatedCostUsd: estimateCostUsd('gemini', model, inputTokens, outputTokens, cachedTokens),
+                tokenSource: hasApiUsage ? 'api' : 'estimated',
               },
             });
           }
@@ -781,8 +741,11 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
   };
 
   const text = (json.output_text ?? json.outputs?.map((o) => o.text ?? '').join('') ?? '').trim();
-  const inputTokens = json.usage?.total_input_tokens ?? estimateTokens(layer1 + orderedUserPrompt);
-  const outputTokens = json.usage?.total_output_tokens ?? estimateTokens(text);
+  const hasApiUsage = typeof json.usage?.total_input_tokens === 'number';
+  const inputTokens =
+    json.usage?.total_input_tokens ?? estimateTokensAccurate(layer1 + orderedUserPrompt, 'gemini');
+  const outputTokens =
+    json.usage?.total_output_tokens ?? estimateTokensAccurate(text, 'gemini');
   const cachedTokens =
     json.usage?.total_cached_tokens ?? json.usage?.cachedContentTokenCount ?? 0;
 
@@ -800,6 +763,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       latencyMs: Date.now() - startedAt,
       cacheHit: cachedTokens > 0,
       estimatedCostUsd: estimateCostUsd('gemini', model, inputTokens, outputTokens, cachedTokens),
+      tokenSource: hasApiUsage ? 'api' : 'estimated',
     },
   });
 }

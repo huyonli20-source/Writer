@@ -49,7 +49,6 @@ import type {
   CodexEntry,
   KnowledgeMatrixEntry,
   ProjectRecord,
-  RoutingMode,
   RpgStateRecord,
   RuleDocRecord,
   StudioSettings,
@@ -104,6 +103,7 @@ interface AgentStudioViewProps {
   onSelectCluster?: (clusterId: string) => void | Promise<void>;
   onUpdatePinnedCodex?: (pinnedCodes: string[], excludedCodes: string[]) => void | Promise<void>;
   onUpdateSettings: (next: StudioSettings) => Promise<void>;
+  onOpenSettings?: () => void;
   onRunOrResume: (userNote?: string) => Promise<void>;
   onRunSingleStep: (stepKey: PipelineStepKey, sceneNo?: number, userNote?: string) => Promise<void>;
   onPasteExternalOutput: (stepKey: PipelineStepKey, pastedText: string) => Promise<void>;
@@ -184,6 +184,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onSelectCluster,
   onUpdatePinnedCodex,
   onUpdateSettings,
+  onOpenSettings,
   onRunOrResume,
   onRunSingleStep,
   onPasteExternalOutput,
@@ -623,7 +624,9 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const freeChatProvider: AIProvider = settings.aiProvider;
   const freeChatModel =
     freeChatProvider === 'deepseek'
-      ? settings.deepseekModel || 'deepseek-chat'
+      ? settings.deepseekModel === 'deepseek-v4-pro'
+        ? 'deepseek-v4-pro'
+        : 'deepseek-flash'
       : settings.geminiModel || 'gemini-helium';
 
   const handleStopFreeChat = () => {
@@ -1057,199 +1060,127 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                   </button>
                 </div>
 
-                {/* Chọn Model & Suy luận */}
-                <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#2F2F2F] dark:bg-[#171717] oled:bg-black p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#231B12] dark:text-[#F5F5F5]">
-                      Mô hình AI &amp; Suy luận
-                    </span>
-                    <div className="flex items-center p-0.5 rounded-lg sepia:bg-[#EAE0C8] dark:bg-[#171B26]">
-                      {(
-                        [
-                          { id: 'global', label: 'Dùng chung' },
-                          { id: 'per_stage', label: 'Theo bước' },
-                        ] as Array<{ id: RoutingMode; label: string }>
-                      ).map((rm) => (
-                        <button
-                          key={rm.id}
-                          type="button"
-                          onClick={() => onUpdateSettings({ ...settings, routingMode: rm.id })}
-                          className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
-                            settings.routingMode === rm.id
-                              ? 'sepia:bg-[#FAF5E8] dark:bg-[#262C3B] text-[#231B12] dark:text-[#FFFFFF] shadow-xs'
-                              : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
-                          }`}
-                        >
-                          {rm.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                {/* Thẻ tóm tắt gọn: Mô hình & Tư duy bước hiện tại */}
+                {(() => {
+                  const isPerStage = settings.routingMode === 'per_stage';
+                  const currentSlot = isPerStage
+                    ? getStepSlot(settings, selectedStep)
+                    : {
+                        provider: settings.aiProvider,
+                        model:
+                          settings.aiProvider === 'deepseek'
+                            ? settings.deepseekModel === 'deepseek-v4-pro'
+                              ? 'deepseek-v4-pro'
+                              : 'deepseek-flash'
+                            : settings.geminiModel || 'gemini-helium',
+                        thinking: settings.thinkingLevel,
+                      };
+                  const isDeepSeekSlot = currentSlot.provider === 'deepseek';
+                  const modelDisplay = isDeepSeekSlot
+                    ? `DeepSeek · ${currentSlot.model === 'deepseek-v4-pro' ? 'V4 Pro' : 'V4.1 Flash'}`
+                    : `Gemini · ${currentSlot.model}`;
+                  const thinkingOptions: Array<{ value: ThinkingLevel; label: string }> =
+                    isDeepSeekSlot
+                      ? [
+                          { value: 'off', label: 'Tắt' },
+                          { value: 'low', label: 'Nhẹ' },
+                          { value: 'high', label: 'Cao' },
+                          { value: 'max', label: 'Tối đa' },
+                        ]
+                      : [
+                          { value: 'off', label: 'Tắt' },
+                          { value: 'low', label: 'Nhẹ' },
+                          { value: 'medium', label: 'Vừa' },
+                          { value: 'high', label: 'Sâu' },
+                        ];
+                  const activeThinking: ThinkingLevel = isDeepSeekSlot
+                    ? currentSlot.thinking === 'off'
+                      ? 'off'
+                      : currentSlot.thinking === 'minimal' || currentSlot.thinking === 'low'
+                        ? 'low'
+                        : currentSlot.thinking === 'max'
+                          ? 'max'
+                          : 'high'
+                    : currentSlot.thinking === 'on' || currentSlot.thinking === 'max'
+                      ? 'high'
+                      : currentSlot.thinking === 'minimal'
+                        ? 'low'
+                        : currentSlot.thinking;
 
-                  {settings.routingMode === 'global' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <select
-                        value={settings.aiProvider}
-                        onChange={(e) => {
-                          const nextProv = e.target.value as AIProvider;
-                          onUpdateSettings({
-                            ...settings,
-                            aiProvider: nextProv,
-                            thinkingLevel: nextProv === 'deepseek' ? 'off' : 'medium',
-                          });
+                  const handleSelectQuickThinking = (level: ThinkingLevel) => {
+                    if (isPerStage) {
+                      const prevSlot = settings.stepModelMatrix?.[selectedStep] ?? currentSlot;
+                      void onUpdateSettings({
+                        ...settings,
+                        stepModelMatrix: {
+                          ...settings.stepModelMatrix,
+                          [selectedStep]: {
+                            ...prevSlot,
+                            provider: currentSlot.provider,
+                            model: currentSlot.model,
+                            thinking: level,
+                          },
+                        },
+                      });
+                    } else {
+                      void onUpdateSettings({
+                        ...settings,
+                        thinkingLevel: level,
+                      });
+                    }
+                  };
+
+                  return (
+                    <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#2F2F2F] dark:bg-[#171717] oled:bg-black p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#231B12] dark:text-[#F5F5F5]">
+                          {isPerStage
+                            ? `B${selectedMeta?.index ?? ''} · ${selectedMeta?.shortLabel ?? selectedStep}`
+                            : 'Dùng chung'}
+                        </span>
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#212121] dark:text-[#D4D4D8] oled:border-[#2F2F2F] oled:bg-[#171717] whitespace-nowrap">
+                          {modelDisplay}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <span className="block text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                          Mức tư duy nhanh
+                        </span>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {thinkingOptions.map((opt) => {
+                            const isActive = activeThinking === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => handleSelectQuickThinking(opt.value)}
+                                className={`min-h-[38px] px-2 rounded-lg text-[11px] font-semibold border nf-tap whitespace-nowrap cursor-pointer transition-colors ${
+                                  isActive
+                                    ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD]'
+                                    : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] dark:text-[#A1A1AA] oled:bg-[#141414]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSettingsDrawer(false);
+                          onOpenSettings?.();
                         }}
-                        className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] text-xs"
+                        className="w-full text-left text-[11px] font-medium text-[#9A6B26] dark:text-[#60A5FA] hover:underline pt-0.5 cursor-pointer"
                       >
-                        <option value="gemini">Gemini</option>
-                        <option value="deepseek">DeepSeek</option>
-                      </select>
-                      {settings.aiProvider === 'gemini' ? (
-                        <select
-                          value={settings.geminiModel}
-                          onChange={(e) =>
-                            onUpdateSettings({ ...settings, geminiModel: e.target.value })
-                          }
-                          className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] text-xs font-mono"
-                        >
-                          <option value="gemini-helium">gemini-helium</option>
-                          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
-                        </select>
-                      ) : (
-                        <select
-                          value={settings.deepseekModel}
-                          onChange={(e) =>
-                            onUpdateSettings({ ...settings, deepseekModel: e.target.value })
-                          }
-                          className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] text-xs font-mono"
-                        >
-                          <option value="deepseek-chat">deepseek-chat</option>
-                          <option value="deepseek-reasoner">deepseek-reasoner</option>
-                        </select>
-                      )}
-                      <select
-                        value={settings.thinkingLevel}
-                        onChange={(e) =>
-                          onUpdateSettings({
-                            ...settings,
-                            thinkingLevel: e.target.value as ThinkingLevel,
-                            deepseekModel:
-                              settings.aiProvider === 'deepseek'
-                                ? e.target.value === 'on'
-                                  ? 'deepseek-reasoner'
-                                  : 'deepseek-chat'
-                                : settings.deepseekModel,
-                          })
-                        }
-                        className="min-h-[36px] px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] text-xs"
-                      >
-                        {settings.aiProvider === 'deepseek' ? (
-                          <>
-                            <option value="off">Suy luận: Tắt (nhanh)</option>
-                            <option value="on">Suy luận: Sâu</option>
-                          </>
-                        ) : (
-                          <>
-                            <option value="off">Suy luận: Tắt</option>
-                            <option value="low">Suy luận: Nhẹ</option>
-                            <option value="medium">Suy luận: Vừa</option>
-                            <option value="high">Suy luận: Sâu</option>
-                          </>
-                        )}
-                      </select>
+                        Đổi model &amp; ma trận B1–B7 trong Cài đặt →
+                      </button>
                     </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {PIPELINE_STEPS_META.filter((s) => !s.isPureCode).map((step) => {
-                        const slot = getStepSlot(settings, step.key);
-                        const updateSlot = (patch: Partial<typeof slot>) => {
-                          const merged = { ...slot, ...patch };
-                          if (merged.provider === 'deepseek') {
-                            if (patch.model === 'deepseek-reasoner') {
-                              merged.thinking = 'on';
-                              merged.model = 'deepseek-reasoner';
-                            } else if (patch.model === 'deepseek-chat') {
-                              merged.thinking = 'off';
-                              merged.model = 'deepseek-chat';
-                            } else {
-                              merged.thinking =
-                                merged.thinking === 'on' || merged.thinking === 'high' ? 'on' : 'off';
-                              merged.model =
-                                merged.thinking === 'on' ? 'deepseek-reasoner' : 'deepseek-chat';
-                            }
-                          } else if (merged.model.startsWith('deepseek')) {
-                            merged.model = 'gemini-helium';
-                            merged.thinking = 'medium';
-                          }
-                          onUpdateSettings({
-                            ...settings,
-                            stepModelMatrix: {
-                              ...settings.stepModelMatrix,
-                              [step.key]: merged,
-                            },
-                          });
-                        };
-                        return (
-                          <div
-                            key={step.key}
-                            className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8]/80 dark:bg-[#1A1A1A] oled:bg-[#141414] p-2.5 space-y-2 text-xs"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="min-w-0 truncate font-medium text-[#2A2117] dark:text-[#F3F3F3]">
-                                B{step.index} · {step.shortLabel}
-                              </span>
-                              <select
-                                value={slot.provider}
-                                onChange={(e) => updateSlot({ provider: e.target.value as AIProvider })}
-                                className="min-h-[34px] shrink-0 px-2.5 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F4ECD8] dark:bg-[#191E2A] oled:bg-[#212121] font-medium"
-                              >
-                                <option value="gemini">Gemini</option>
-                                <option value="deepseek">DeepSeek</option>
-                              </select>
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <select
-                                value={slot.model}
-                                onChange={(e) => updateSlot({ model: e.target.value })}
-                                className="min-h-[34px] px-2 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F4ECD8] dark:bg-[#191E2A] oled:bg-[#212121] font-mono text-[11px]"
-                              >
-                                {slot.provider === 'gemini' ? (
-                                  <>
-                                    <option value="gemini-helium">gemini-helium</option>
-                                    <option value="gemini-3.5-flash-lite">flash-lite</option>
-                                  </>
-                                ) : (
-                                  <>
-                                    <option value="deepseek-chat">deepseek-chat</option>
-                                    <option value="deepseek-reasoner">deepseek-reasoner</option>
-                                  </>
-                                )}
-                              </select>
-                              <select
-                                value={slot.thinking}
-                                onChange={(e) => updateSlot({ thinking: e.target.value as ThinkingLevel })}
-                                className="min-h-[34px] px-2 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F4ECD8] dark:bg-[#191E2A] oled:bg-[#212121]"
-                              >
-                                {slot.provider === 'deepseek' ? (
-                                  <>
-                                    <option value="off">Suy luận: Tắt</option>
-                                    <option value="on">Suy luận: Sâu</option>
-                                  </>
-                                ) : (
-                                  <>
-                                    <option value="off">Suy luận: Tắt</option>
-                                    <option value="low">Suy luận: Nhẹ</option>
-                                    <option value="medium">Suy luận: Vừa</option>
-                                    <option value="high">Suy luận: Sâu</option>
-                                  </>
-                                )}
-                              </select>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                  );
+                })()}
 
                 {/* Thống kê Token & Mã đệm */}
                 <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#2F2F2F] dark:bg-[#171717] oled:bg-black p-3 space-y-2">
@@ -1311,6 +1242,15 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                                   </td>
                                   <td className="py-1 pr-2">
                                     {log.input_tokens}/{log.cached_tokens}/{log.output_tokens}
+                                    {log.token_source === 'api' ? (
+                                      <span className="ml-1 text-[9.5px] font-sans text-emerald-700 dark:text-emerald-400">
+                                        API
+                                      </span>
+                                    ) : log.token_source === 'estimated' ? (
+                                      <span className="ml-1 text-[9.5px] font-sans text-[#6F5F4B] dark:text-[#9CA3AF]">
+                                        ~ước lượng
+                                      </span>
+                                    ) : null}
                                   </td>
                                   <td className="py-1 text-right text-[#9A6B26] dark:text-[#60A5FA]">
                                     {formatVnd(log.est_cost_usd)}
@@ -2214,7 +2154,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                   <div className="text-[10.5px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] truncate">
                     T1 ~{compiledPreview.estimatedLayer1Tokens} · T2 ~
                     {compiledPreview.estimatedLayer2Tokens} · T3 ~
-                    {compiledPreview.estimatedLayer3Tokens} (#{compiledPreview.prefixHash})
+                    {compiledPreview.estimatedLayer3Tokens} (~ước lượng · #{compiledPreview.prefixHash})
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">

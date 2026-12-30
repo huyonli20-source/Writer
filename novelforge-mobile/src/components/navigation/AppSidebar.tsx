@@ -8,6 +8,7 @@ import {
   Plus,
   ScrollText,
   Settings,
+  Upload,
   X,
 } from 'lucide-react';
 import type { ChapterRecord, ProjectRecord } from '../../types/database';
@@ -26,13 +27,14 @@ interface AppSidebarProps {
   isPipelineRunning: boolean;
   onClose: () => void;
   onSelectView: (view: AppViewId) => void;
+  onOpenImportHub?: () => void;
   onOpenSkills?: () => void;
   onSelectChapter: (chapterId: string) => void;
   onCreateChapter: () => void;
   onOpenSettings: () => void;
 }
 
-export const AppSidebar: React.FC<AppSidebarProps> = ({
+export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
   open,
   activeView,
   project,
@@ -44,6 +46,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   isPipelineRunning,
   onClose,
   onSelectView,
+  onOpenImportHub,
   onOpenSkills,
   onSelectChapter,
   onCreateChapter,
@@ -131,6 +134,20 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         onClose();
       },
     },
+    ...(onOpenImportHub
+      ? [
+          {
+            id: 'import_hub',
+            label: 'Nhập tài liệu',
+            icon: Upload,
+            active: false,
+            onClick: () => {
+              onClose();
+              onOpenImportHub();
+            },
+          },
+        ]
+      : []),
     {
       id: 'skills',
       label: 'Kỹ năng',
@@ -317,4 +334,4 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       </aside>
     </div>
   );
-};
+});

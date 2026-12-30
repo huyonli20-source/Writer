@@ -4,17 +4,17 @@ import type { PipelineCheckpointData, PipelineStepKey } from '../types/pipeline'
 export const DEFAULT_PROJECT_ID = '00000000-0000-4000-8000-000000000000';
 
 /**
- * 1-tap 100% DeepSeek Cost-Optimal Routing Matrix (target 200–400đ/chương):
- * - deepseek-chat (thinking: off) for ALL steps by default (~99% L1 cache hit via 00a. only)
- * - Users can still toggle deepseek-reasoner manually per step in Settings
+ * 1-tap 100% DeepSeek V4 Cost-Optimal Routing Matrix:
+ * - deepseek-flash: high (B1, B4), low (B2, B5, B7), off (B3 prose drafting)
+ * - Users can independently choose deepseek-flash / deepseek-v4-pro and off / low / high / max per step
  */
 export const DEEPSEEK_OPTIMAL_MATRIX: Record<string, StepModelSlot> = {
-  step1_outline: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'off' },
-  step2_outline_audit: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'off' },
-  step3_draft: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'off' },
-  step4_logic_audit: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'off' },
-  step5_style_audit: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'off' },
-  step7_lockin: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'off' },
+  step1_outline: { provider: 'deepseek', model: 'deepseek-flash', thinking: 'high' },
+  step2_outline_audit: { provider: 'deepseek', model: 'deepseek-flash', thinking: 'low' },
+  step3_draft: { provider: 'deepseek', model: 'deepseek-flash', thinking: 'off' },
+  step4_logic_audit: { provider: 'deepseek', model: 'deepseek-flash', thinking: 'high' },
+  step5_style_audit: { provider: 'deepseek', model: 'deepseek-flash', thinking: 'low' },
+  step7_lockin: { provider: 'deepseek', model: 'deepseek-flash', thinking: 'low' },
 };
 
 export const ALL_RULE_DOC_OPTIONS: Array<{ key: RuleDocKey; label: string }> = [

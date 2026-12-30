@@ -1,5 +1,6 @@
 import type { CodexEntry, CodexScanConfig, CodexTrackingMode } from '../types/database';
 import type { CodexScanMatchItem, CodexScanMatchReason, CodexScanTrace } from '../types/pipeline';
+import { estimateTokensAccurate } from '../utils/tokenCounter';
 
 const DEFAULT_TOKEN_BUDGET = 4500;
 const DEFAULT_PRIORITY = 50;
@@ -39,7 +40,7 @@ function estimateCodexEntryTokens(entry: CodexEntry): number {
     (entry.current_state || '') +
     (entry.voice_speech || '') +
     (entry.secret_layer || '');
-  return Math.ceil(combined.length / 3.2);
+  return estimateTokensAccurate(combined);
 }
 
 /**

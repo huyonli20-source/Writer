@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { Download, Smartphone, WifiOff, X } from 'lucide-react';
+import { Download, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
@@ -91,20 +90,4 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
   }
 
   return null;
-};
-
-export const OfflineIndicator: React.FC = () => {
-  const isOnline = useOnlineStatus();
-
-  if (isOnline) return null;
-
-  return (
-    <div
-      role="status"
-      className="fixed bottom-20 lg:bottom-5 left-4 right-4 sm:right-auto z-50 flex items-center gap-2.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-medium text-white shadow-lg"
-    >
-      <WifiOff className="w-4 h-4 shrink-0" />
-      <span>Chế độ ngoại tuyến — Vẫn đọc và tự lưu an toàn trên thiết bị.</span>
-    </div>
-  );
 };

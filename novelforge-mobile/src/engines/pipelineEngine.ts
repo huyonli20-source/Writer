@@ -1,5 +1,6 @@
 import type { StorageAdapter } from '../storage/StorageAdapter';
 import { createEmptyCheckpointData, PIPELINE_STEPS_META } from '../storage/pipelineMeta';
+import { estimateTokensAccurate } from '../utils/tokenCounter';
 import type {
   ArcOutlineRecord,
   BackupSnapshotRecord,
@@ -89,7 +90,7 @@ export function createPipelineRun(
 }
 
 /**
- * Section 5.1 — Global Default Mode vs Per-Stage Override Mode + DeepSeek Thinking ('off' | 'on')
+ * Section 5.1 — Global Default Mode vs Per-Stage Override Mode + DeepSeek V4 (independent model & off|low|high|max)
  */
 export function getStepSlot(settings: StudioSettings, stepKey: PipelineStepKey): StepModelSlot {
   const rawSlot: StepModelSlot =
@@ -103,11 +104,23 @@ export function getStepSlot(settings: StudioSettings, stepKey: PipelineStepKey):
         };
 
   if (rawSlot.provider === 'deepseek') {
-    const isThinkingOn = rawSlot.thinking === 'on' || rawSlot.thinking === 'high';
+    const rawModel = rawSlot.model;
+    const model = rawModel === 'deepseek-v4-pro' ? 'deepseek-v4-pro' : 'deepseek-flash';
+    const rawThinking = rawSlot.thinking;
+    const thinking: StepModelSlot['thinking'] =
+      rawThinking === 'off'
+        ? rawModel === 'deepseek-reasoner'
+          ? 'high'
+          : 'off'
+        : rawThinking === 'minimal' || rawThinking === 'low'
+          ? 'low'
+          : rawThinking === 'max'
+            ? 'max'
+            : 'high';
     return {
       provider: 'deepseek',
-      model: isThinkingOn ? 'deepseek-reasoner' : 'deepseek-chat',
-      thinking: isThinkingOn ? 'on' : 'off',
+      model,
+      thinking,
     };
   }
   return rawSlot;
@@ -984,8 +997,9 @@ export async function commitExternalStepOutput(
     cached_tokens: 0,
     cache_hit_pct: 100,
     cache_mode: 'manual',
-    output_tokens: Math.ceil(cleaned.length / 3.8),
+    output_tokens: estimateTokensAccurate(cleaned),
     est_cost_usd: 0,
+    token_source: 'estimated',
     duration_ms: 1,
     completed_at: new Date().toISOString(),
   };

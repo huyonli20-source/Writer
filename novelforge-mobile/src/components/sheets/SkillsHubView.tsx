@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { estimateTokensAccurate } from '../../utils/tokenCounter';
 import {
   Bot,
   Check,
@@ -199,7 +200,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
   );
 
   const draftWords = useMemo(() => countWords(draftContent), [draftContent]);
-  const draftEstTokens = useMemo(() => Math.round(draftContent.length / 3.5), [draftContent]);
+  const draftEstTokens = useMemo(() => estimateTokensAccurate(draftContent), [draftContent]);
   const maintenanceSlot = useMemo(() => resolveMaintenanceSlot(settings), [settings]);
 
   // Escape closes active overlay

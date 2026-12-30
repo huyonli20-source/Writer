@@ -1,3 +1,4 @@
+import { estimateTokensAccurate } from '../utils/tokenCounter';
 import type {
   ArcOutlineRecord,
   ChapterRecord,
@@ -53,8 +54,7 @@ export interface CompileContextInput {
 }
 
 function estimateTokens(text: string): number {
-  if (!text) return 0;
-  return Math.ceil(text.length / 3.2);
+  return estimateTokensAccurate(text);
 }
 
 function hashPrefix(group: PipelineCacheGroup, prefixText: string): string {

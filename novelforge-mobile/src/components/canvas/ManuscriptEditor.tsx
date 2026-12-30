@@ -44,13 +44,14 @@ interface ManuscriptEditorProps {
   onApplySingleFix: (match: LintMatch, replacement: string) => Promise<void>;
   onApplyAllDeterministicFixes: () => Promise<void>;
   onScrollDirectionChange: (hideTopBar: boolean) => void;
-  onVirtualKeyboardChange?: (open: boolean) => void;
   onOpenAgentSheet: () => void;
   onOpenReviewSheet: () => void;
   onOpenCodexRpg: () => void;
   onRenameChapter?: (chapterId: string, newTitle: string) => void | Promise<void>;
   onExtractDeltaFromDraft?: () => void | Promise<void>;
   isExtractingDelta?: boolean;
+  focusedLintMatchId?: string | null;
+  onClearFocusedLintMatch?: () => void;
 }
 
 const TONE_LABELS: Record<string, string> = {
@@ -94,13 +95,14 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   onApplySingleFix,
   onApplyAllDeterministicFixes,
   onScrollDirectionChange,
-  onVirtualKeyboardChange,
   onOpenAgentSheet,
   onOpenReviewSheet,
   onOpenCodexRpg,
   onRenameChapter,
   onExtractDeltaFromDraft,
   isExtractingDelta = false,
+  focusedLintMatchId,
+  onClearFocusedLintMatch,
 }) => {
   const [canvasMode, setCanvasMode] = useState<'lint' | 'write'>('lint');
   const [isTextareaFocused, setIsTextareaFocused] = useState(false);
@@ -110,6 +112,26 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const [ttsRate, setTtsRate] = useState<number>(1.2);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!focusedLintMatchId) return;
+    setCanvasMode('lint');
+    setSelectedMatchId(focusedLintMatchId);
+
+    const rafId = window.requestAnimationFrame(() => {
+      const escaped =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(focusedLintMatchId)
+          : focusedLintMatchId.replace(/"/g, '\\"');
+      const el = document.querySelector(`[data-lint-id="${escaped}"]`);
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      onClearFocusedLintMatch?.();
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [focusedLintMatchId, onClearFocusedLintMatch]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -160,21 +182,16 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   };
 
   useEffect(() => {
-    onVirtualKeyboardChange?.(isKeyboardOpen);
-  }, [isKeyboardOpen, onVirtualKeyboardChange]);
-
-  useEffect(() => {
     return () => {
       flushPendingDraft();
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
       }
-      onVirtualKeyboardChange?.(false);
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
     };
-  }, [onVirtualKeyboardChange]);
+  }, []);
 
   // Sync external updates (e.g. AI commit, 1-tap lint fix, undo hard patch) into localDraft
   useEffect(() => {
@@ -410,19 +427,58 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     speakNext();
   };
 
+  const lastTextLengthRef = useRef(0);
+  const lastResizeModeRef = useRef(canvasMode);
+  const lastResizeFontSizeRef = useRef(readerFontSize);
+  const lastResizeChapterIdRef = useRef(chapter.id);
+  const resizeRafRef = useRef<number | null>(null);
+
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    const scrollParent = el.closest('.overflow-y-auto') as HTMLElement | null;
-    const prevScrollTop = scrollParent?.scrollTop ?? window.scrollY;
-    el.style.height = 'auto';
-    el.style.height = `${Math.max(el.scrollHeight, Math.round(window.innerHeight * 0.72))}px`;
-    if (scrollParent) {
-      scrollParent.scrollTop = prevScrollTop;
-    } else {
-      window.scrollTo({ top: prevScrollTop });
+
+    const needsShrinkMeasure =
+      chapter.id !== lastResizeChapterIdRef.current ||
+      canvasMode !== lastResizeModeRef.current ||
+      readerFontSize !== lastResizeFontSizeRef.current ||
+      manuscriptText.length < lastTextLengthRef.current;
+
+    lastTextLengthRef.current = manuscriptText.length;
+    lastResizeModeRef.current = canvasMode;
+    lastResizeFontSizeRef.current = readerFontSize;
+    lastResizeChapterIdRef.current = chapter.id;
+
+    if (resizeRafRef.current !== null) {
+      cancelAnimationFrame(resizeRafRef.current);
     }
-  }, [manuscriptText, canvasMode, readerFontSize]);
+
+    resizeRafRef.current = requestAnimationFrame(() => {
+      resizeRafRef.current = null;
+      const target = textareaRef.current;
+      if (!target) return;
+      const minH = Math.round(window.innerHeight * 0.72);
+      if (needsShrinkMeasure) {
+        const scrollParent = target.closest('.overflow-y-auto') as HTMLElement | null;
+        const prevScrollTop = scrollParent?.scrollTop ?? window.scrollY;
+        target.style.height = 'auto';
+        target.style.height = `${Math.max(target.scrollHeight, minH)}px`;
+        if (scrollParent) {
+          scrollParent.scrollTop = prevScrollTop;
+        } else {
+          window.scrollTo({ top: prevScrollTop });
+        }
+      } else if (target.scrollHeight > target.clientHeight + 2 || target.clientHeight < minH) {
+        target.style.height = `${Math.max(target.scrollHeight, minH)}px`;
+      }
+    });
+
+    return () => {
+      if (resizeRafRef.current !== null) {
+        cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
+    };
+  }, [manuscriptText, chapter.id, canvasMode, readerFontSize]);
 
   const handleCopyPublish = async () => {
     flushPendingDraft();
@@ -827,6 +883,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                     <button
                       key={seg.key}
                       type="button"
+                      data-lint-id={seg.match.id}
                       onClick={() =>
                         setSelectedMatchId((prev) => (prev === seg.match.id ? null : seg.match.id))
                       }

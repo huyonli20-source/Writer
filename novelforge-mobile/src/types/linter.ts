@@ -59,6 +59,10 @@ export interface DeadlockIssue {
   sourceDocKey?: RuleDocKey;
   matchedText?: string;
   toneScope?: ToneKey;
+  sourceLine?: number;
+  sourceExcerpt?: string;
+  targetLine?: number;
+  targetExcerpt?: string;
   summary: string;
   recommendation: string;
 }

@@ -21,6 +21,7 @@ export interface StorageAdapter {
   // 1. Projects & Rule Docs
   getProjects(): Promise<ProjectRecord[]>;
   saveProject(project: ProjectRecord): Promise<void>;
+  deleteProject(projectId: string): Promise<void>;
   getRuleDocs(projectId: string): Promise<RuleDocRecord[]>;
   saveRuleDoc(doc: RuleDocRecord): Promise<void>;
 

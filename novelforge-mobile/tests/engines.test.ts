@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
+import { estimateTokensAccurate } from '../src/utils/tokenCounter';
 import {
   applyAllSoftFixCards,
   applyDeterministicPatches,
@@ -81,6 +82,7 @@ import {
   createPipelineRun,
   executePipelineStep,
   extractJsonFromOutput,
+  getStepSlot,
 } from '../src/engines/pipelineEngine';
 import {
   compileStructuredRulesForDoc,
@@ -931,6 +933,7 @@ describe('Malformed AI payload guards', () => {
       async init() {},
       async getProjects() { return seed.projects; },
       async saveProject() {},
+      async deleteProject() {},
       async getRuleDocs() { return seed.rule_docs; },
       async saveRuleDoc() {},
       async getCodexEntries() { return seed.codex_entries; },
@@ -1589,8 +1592,8 @@ describe('Deep technical audit regression guards', () => {
     } as never);
     assert.deepEqual(maintSlot, {
       provider: 'deepseek',
-      model: 'deepseek-reasoner',
-      thinkingLevel: 'on',
+      model: 'deepseek-flash',
+      thinkingLevel: 'high',
     });
 
     // Normal chapter/note names containing "Bước 3" or "step 2" mid-title must NOT be classified as skills
@@ -2021,15 +2024,19 @@ Kỹ Năng:
     assert.ok(!step5.layer1FrozenCachePrefix.includes('[00C'));
   });
 
-  it('defines DEEPSEEK_OPTIMAL_MATRIX with deepseek-chat (thinking off) for all steps', () => {
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.model, 'deepseek-chat');
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.thinking, 'off');
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step2_outline_audit.model, 'deepseek-chat');
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step4_logic_audit.model, 'deepseek-chat');
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step3_draft.model, 'deepseek-chat');
+  it('defines DEEPSEEK_OPTIMAL_MATRIX with deepseek-flash and tailored thinking levels per step', () => {
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.model, 'deepseek-flash');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step1_outline.thinking, 'high');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step2_outline_audit.model, 'deepseek-flash');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step2_outline_audit.thinking, 'low');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step4_logic_audit.model, 'deepseek-flash');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step4_logic_audit.thinking, 'high');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step3_draft.model, 'deepseek-flash');
     assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step3_draft.thinking, 'off');
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step5_style_audit.model, 'deepseek-chat');
-    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step7_lockin.model, 'deepseek-chat');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step5_style_audit.model, 'deepseek-flash');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step5_style_audit.thinking, 'low');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step7_lockin.model, 'deepseek-flash');
+    assert.equal(DEEPSEEK_OPTIMAL_MATRIX.step7_lockin.thinking, 'low');
   });
 });
 
@@ -4122,7 +4129,7 @@ describe('Hybrid Codex Ingestion', () => {
     assert.equal(unchanged.changedFields.length, 0);
   });
 
-  it('resolveCheapIngestionSlot returns deepseek-chat (off) or gemini-3.5-flash-lite (minimal)', () => {
+  it('resolveCheapIngestionSlot returns deepseek-flash (off) or gemini-3.5-flash-lite (minimal)', () => {
     const deepseekGlobal = {
       routingMode: 'global',
       aiProvider: 'deepseek',
@@ -4130,7 +4137,7 @@ describe('Hybrid Codex Ingestion', () => {
     } as unknown as import('../src/types/database').StudioSettings;
     assert.deepEqual(resolveCheapIngestionSlot(deepseekGlobal), {
       provider: 'deepseek',
-      model: 'deepseek-chat',
+      model: 'deepseek-flash',
       thinkingLevel: 'off',
     });
 
@@ -4149,12 +4156,12 @@ describe('Hybrid Codex Ingestion', () => {
       routingMode: 'per_stage',
       aiProvider: 'gemini',
       stepModelMatrix: {
-        step7_lockin: { provider: 'deepseek', model: 'deepseek-reasoner', thinking: 'on' },
+        step7_lockin: { provider: 'deepseek', model: 'deepseek-v4-pro', thinking: 'high' },
       },
     } as unknown as import('../src/types/database').StudioSettings;
     assert.deepEqual(resolveCheapIngestionSlot(perStageDeepSeek), {
       provider: 'deepseek',
-      model: 'deepseek-chat',
+      model: 'deepseek-flash',
       thinkingLevel: 'off',
     });
   });
@@ -4207,7 +4214,7 @@ describe('Hybrid Codex Ingestion', () => {
           text: '```json\n' + JSON.stringify(fakeResponseJson) + '\n```',
           telemetry: {
             provider: 'deepseek',
-            model: 'deepseek-chat',
+            model: 'deepseek-flash',
             thinkingLevel: 'off',
             inputTokens: 420,
             outputTokens: 210,
@@ -4237,7 +4244,7 @@ describe('Hybrid Codex Ingestion', () => {
       assert.ok(capturedBody);
       const body = capturedBody as Record<string, unknown>;
       assert.equal(body.stepKey, 'hybrid_codex_ingest');
-      assert.equal(body.model, 'deepseek-chat');
+      assert.equal(body.model, 'deepseek-flash');
       assert.equal(body.explicitCacheEnabled, false);
       const layer3 = String(body.layer3DynamicPayload ?? '');
       assert.ok(layer3.includes('CHAR_RYAN: Ryan Vance'));
@@ -4262,8 +4269,288 @@ describe('Hybrid Codex Ingestion', () => {
   });
 });
 
+describe('DeepSeek V4 API & Vietnamese tokenCounter', () => {
+  it('estimateTokensAccurate returns 0 for empty string and weights Vietnamese diacritics higher than English', () => {
+    assert.equal(estimateTokensAccurate(''), 0);
+    assert.equal(estimateTokensAccurate('', 'gemini'), 0);
 
+    const viText = 'Hắn bước nhẹ qua ngưỡng cửa gỗ cũ kỹ, ánh mắt lướt khắp căn phòng mờ tối.';
+    const enText = 'He stepped lightly across the old wooden threshold and scanned the dim room.';
+    // Trim/pad so both strings have the exact same character length
+    const minLen = Math.min(viText.length, enText.length);
+    const viSlice = viText.slice(0, minLen);
+    const enSlice = enText.slice(0, minLen);
 
+    const viDeepSeek = estimateTokensAccurate(viSlice, 'deepseek');
+    const enDeepSeek = estimateTokensAccurate(enSlice, 'deepseek');
+    const viGemini = estimateTokensAccurate(viSlice, 'gemini');
 
+    assert.ok(
+      viDeepSeek > enDeepSeek,
+      `Expected Vietnamese (${viDeepSeek}) > English (${enDeepSeek}) for ${minLen} chars`,
+    );
+    assert.ok(
+      viDeepSeek > viGemini,
+      `Expected DeepSeek Vietnamese (${viDeepSeek}) > Gemini Vietnamese (${viGemini})`,
+    );
+  });
 
+  it('getStepSlot keeps deepseek model and 4 thinking levels independent and migrates legacy reasoner', () => {
+    const baseSettings = {
+      routingMode: 'per_stage' as const,
+      aiProvider: 'deepseek' as const,
+      geminiModel: 'gemini-helium',
+      deepseekModel: 'deepseek-flash',
+      thinkingLevel: 'off' as const,
+      stepModelMatrix: {
+        step1_outline: { provider: 'deepseek' as const, model: 'deepseek-v4-pro', thinking: 'low' as const },
+        step4_logic_audit: { provider: 'deepseek' as const, model: 'deepseek-flash', thinking: 'max' as const },
+        step2_outline_audit: { provider: 'deepseek' as const, model: 'deepseek-reasoner', thinking: 'on' as const },
+        step5_style_audit: { provider: 'deepseek' as const, model: 'deepseek-reasoner', thinking: 'off' as const },
+      },
+    } as unknown as import('../src/types/database').StudioSettings;
+
+    assert.deepEqual(getStepSlot(baseSettings, 'step1_outline'), {
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+      thinking: 'low',
+    });
+    assert.deepEqual(getStepSlot(baseSettings, 'step4_logic_audit'), {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      thinking: 'max',
+    });
+    assert.deepEqual(getStepSlot(baseSettings, 'step2_outline_audit'), {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      thinking: 'high',
+    });
+    assert.deepEqual(getStepSlot(baseSettings, 'step5_style_audit'), {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      thinking: 'high',
+    });
+  });
+
+  it('executeAIProxy sends DeepSeek V4 thinking/reasoning_effort payloads and maps legacy deepseek-reasoner', async () => {
+    const originalFetch = globalThis.fetch;
+    const capturedPayloads: Array<Record<string, unknown>> = [];
+
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      capturedPayloads.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      const idx = capturedPayloads.length;
+      const includeUsage = idx !== 4;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Kết quả kiểm thử.' } }],
+          ...(includeUsage
+            ? {
+                usage: {
+                  prompt_tokens: 120,
+                  completion_tokens: 30,
+                  prompt_cache_hit_tokens: 60,
+                  total_tokens: 150,
+                },
+              }
+            : {}),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const env = { DEEPSEEK_API_KEY: 'test-key' };
+
+      // 1) thinkingLevel: 'off' -> deepseek-flash + thinking disabled, NO reasoning_effort
+      const resOff = await executeAIProxy(
+        {
+          provider: 'deepseek',
+          model: 'deepseek-chat',
+          thinkingLevel: 'off',
+          layer3DynamicPayload: 'Viết câu mở đầu.',
+        },
+        env,
+      );
+      const dataOff = (await resOff.json()) as { telemetry: Record<string, unknown> };
+      assert.equal(capturedPayloads[0].model, 'deepseek-flash');
+      assert.deepEqual(capturedPayloads[0].thinking, { type: 'disabled' });
+      assert.equal('reasoning_effort' in capturedPayloads[0], false);
+      assert.equal(capturedPayloads[0].max_tokens, 8192);
+      assert.equal(dataOff.telemetry.tokenSource, 'api');
+
+      // 2) deepseek-v4-pro + low | high | max
+      for (const effort of ['low', 'high', 'max'] as const) {
+        const res = await executeAIProxy(
+          {
+            provider: 'deepseek',
+            model: 'deepseek-v4-pro',
+            thinkingLevel: effort,
+            layer3DynamicPayload: 'Phân tích logic cảnh.',
+          },
+          env,
+        );
+        const data = (await res.json()) as { telemetry: Record<string, unknown> };
+        const sent = capturedPayloads[capturedPayloads.length - 1];
+        assert.equal(sent.model, 'deepseek-v4-pro');
+        assert.deepEqual(sent.thinking, { type: 'enabled' });
+        assert.equal(sent.reasoning_effort, effort);
+        assert.equal(sent.max_tokens, effort === 'max' ? 32768 : 16384);
+        assert.equal(data.telemetry.thinkingLevel, effort);
+      }
+
+      // 3) Legacy deepseek-reasoner (no thinkingLevel) -> deepseek-flash + thinking enabled (high)
+      const resLegacy = await executeAIProxy(
+        {
+          provider: 'deepseek',
+          model: 'deepseek-reasoner',
+          layer3DynamicPayload: 'Soi lỗi cũ.',
+        },
+        env,
+      );
+      const dataLegacy = (await resLegacy.json()) as { telemetry: Record<string, unknown> };
+      const sentLegacy = capturedPayloads[capturedPayloads.length - 1];
+      assert.equal(sentLegacy.model, 'deepseek-flash');
+      assert.deepEqual(sentLegacy.thinking, { type: 'enabled' });
+      assert.equal(sentLegacy.reasoning_effort, 'high');
+      assert.equal(dataLegacy.telemetry.model, 'deepseek-flash');
+      assert.equal(dataLegacy.telemetry.thinkingLevel, 'high');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('deadlockTester line metadata & allow-in-tone exceptions', () => {
+  it('returns accurate sourceLine, sourceExcerpt, targetLine, targetExcerpt for 00c_triggers_00d and tone_collision', () => {
+    const ruleDocs: RuleDocRecord[] = [
+      {
+        id: 'd00d',
+        project_id: 'p1',
+        doc_key: '00d',
+        title: '00d. Danh sách từ cấm',
+        content_md: '# 00d\nDòng mô tả\nCấm từ "nhíu mày sâu"',
+        structured_json: [
+          {
+            id: 'r_ban',
+            code: 'BAN_01',
+            label: 'nhíu mày sâu',
+            pattern: 'nhíu mày sâu',
+            flags: 'i',
+            severity: 'error',
+            note: 'Từ cấm',
+          },
+        ],
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'd00c',
+        project_id: 'p1',
+        doc_key: '00c',
+        title: '00c. Bảng từ thay thế',
+        content_md: '# 00c\n\nGợi ý thay: nhíu mày sâu',
+        structured_json: [
+          {
+            id: 'r_rep',
+            code: 'REP_01',
+            label: 'Biểu cảm',
+            pattern: 'cau mày',
+            replacements: ['nhíu mày sâu'],
+            note: 'Thay thế',
+          },
+        ],
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'dtone1',
+        project_id: 'p1',
+        doc_key: 'tone_1',
+        title: 'Tông 1 · Đời thường',
+        content_md: '# Tông 1\nVí dụ đời thường:\n“Hắn khẽ nhíu mày sâu rồi bật cười.”',
+        structured_json: null,
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+    ];
+
+    const report = runDeadlockTest(ruleDocs);
+    const crit = report.issues.find((i) => i.type === '00c_triggers_00d');
+    const tone = report.issues.find((i) => i.type === 'tone_collision');
+
+    assert.ok(crit, 'Expected 00c_triggers_00d conflict');
+    assert.equal(crit.sourceLine, 3);
+    assert.ok(crit.sourceExcerpt?.includes('nhíu mày sâu'));
+    assert.equal(crit.targetLine, 3);
+    assert.ok(crit.targetExcerpt?.includes('nhíu mày sâu'));
+
+    assert.ok(tone, 'Expected tone_collision warning');
+    assert.equal(tone.sourceLine, 3);
+    assert.ok(tone.sourceExcerpt?.includes('Hắn khẽ nhíu mày sâu rồi bật cười.'));
+    assert.equal(tone.targetLine, 3);
+    assert.ok(tone.targetExcerpt?.includes('nhíu mày sâu'));
+  });
+
+  it('ignores tone_collision listed in <!-- allow-in-tone: ... --> while keeping critical 00c_triggers_00d', () => {
+    const ruleDocs: RuleDocRecord[] = [
+      {
+        id: 'd00d',
+        project_id: 'p1',
+        doc_key: '00d',
+        title: '00d. Danh sách từ cấm',
+        content_md: '# 00d\nCấm "nhíu mày sâu"',
+        structured_json: [
+          {
+            id: 'r_ban',
+            code: 'BAN_01',
+            label: 'nhíu mày sâu',
+            pattern: 'nhíu mày sâu',
+            flags: 'i',
+            severity: 'error',
+            note: 'Từ cấm',
+          },
+        ],
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'd00c',
+        project_id: 'p1',
+        doc_key: '00c',
+        title: '00c. Bảng từ thay thế',
+        content_md: '# 00c\n<!-- allow-in-tone: nhíu mày sâu -->\nGợi ý: nhíu mày sâu',
+        structured_json: [
+          {
+            id: 'r_rep',
+            code: 'REP_01',
+            label: 'Biểu cảm',
+            pattern: 'cau mày',
+            replacements: ['nhíu mày sâu'],
+            note: 'Thay thế',
+          },
+        ],
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'dtone1',
+        project_id: 'p1',
+        doc_key: 'tone_1',
+        title: 'Tông 1 · Đời thường',
+        content_md:
+          '# Tông 1\n“Hắn khẽ nhíu mày sâu rồi bật cười.”\n<!-- allow-in-tone: Hắn khẽ nhíu mày sâu rồi bật cười. -->',
+        structured_json: null,
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+    ];
+
+    const report = runDeadlockTest(ruleDocs);
+    assert.equal(report.passed, false);
+    assert.equal(
+      report.issues.filter((i) => i.type === 'tone_collision').length,
+      0,
+      'Expected tone_collision to be ignored by allow-in-tone comment',
+    );
+    assert.equal(
+      report.issues.filter((i) => i.type === '00c_triggers_00d').length,
+      1,
+      'Expected critical 00c_triggers_00d to still be reported',
+    );
+  });
+});
 

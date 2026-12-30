@@ -65,6 +65,27 @@ interface SettingsModalProps {
 
 const GEMINI_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite'];
 const GEMINI_THINKING: ThinkingLevel[] = ['off', 'low', 'medium', 'high'];
+const DEEPSEEK_MODELS: Array<{ value: string; label: string; shortLabel: string }> = [
+  { value: 'deepseek-flash', label: 'V4.1 Flash · Rẻ & Nhanh', shortLabel: 'V4.1 Flash' },
+  { value: 'deepseek-v4-pro', label: 'V4 Pro · Lập luận mạnh', shortLabel: 'V4 Pro' },
+];
+const DEEPSEEK_THINKING_OPTIONS: Array<{ value: 'off' | 'low' | 'high' | 'max'; label: string }> = [
+  { value: 'off', label: 'Tắt · Nhanh' },
+  { value: 'low', label: 'Nhẹ · Low' },
+  { value: 'high', label: 'Cao · High' },
+  { value: 'max', label: 'Tối đa · Max' },
+];
+
+function normalizeDeepSeekModel(raw?: string): 'deepseek-flash' | 'deepseek-v4-pro' {
+  return raw === 'deepseek-v4-pro' ? 'deepseek-v4-pro' : 'deepseek-flash';
+}
+
+function normalizeDeepSeekThinking(raw?: ThinkingLevel): 'off' | 'low' | 'high' | 'max' {
+  if (raw === 'off') return 'off';
+  if (raw === 'minimal' || raw === 'low') return 'low';
+  if (raw === 'max') return 'max';
+  return 'high';
+}
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -299,15 +320,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#171717] border sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
                     {(
                       [
-                        { id: 'global', label: 'Global Default' },
-                        { id: 'per_stage', label: 'Per-Stage Matrix' },
+                        { id: 'global', label: 'Dùng chung' },
+                        { id: 'per_stage', label: 'Theo từng bước' },
                       ] as Array<{ id: RoutingMode; label: string }>
                     ).map((rm) => (
                       <button
                         key={rm.id}
                         type="button"
                         onClick={() => setDraft({ ...draft, routingMode: rm.id })}
-                        className={`min-h-[34px] px-3 rounded-lg text-[11px] font-medium cursor-pointer ${
+                        className={`min-h-[34px] px-3 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer ${
                           draft.routingMode === rm.id
                             ? 'sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#2E2E2E] text-neutral-950 dark:text-[#FFFFFF] shadow-xs'
                             : 'text-neutral-500 dark:text-[#A1A1AA]'
@@ -319,16 +340,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* 1-Tap 100% DeepSeek Optimal Preset */}
+                {/* 1-Tap 100% DeepSeek V4 Optimal Preset */}
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 flex flex-wrap items-center justify-between gap-2.5">
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
                       <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                      <span>Preset: Tối ưu 100% DeepSeek</span>
+                      <span>Preset: Tối ưu DeepSeek V4</span>
                     </div>
                     <p className="text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
-                      <span className="font-mono">reasoner</span> cho B1, B2, B4 (tư duy/logic) ·{' '}
-                      <span className="font-mono">chat</span> cho B3, B5, B7 (văn mượt &amp; JSON)
+                      <span className="font-mono">deepseek-flash</span>: Cao cho B1/B4 · Nhẹ cho B2/B5/B7 · Tắt cho B3 viết mượt
                     </p>
                   </div>
                   <button
@@ -338,7 +358,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ...draft,
                         routingMode: 'per_stage',
                         aiProvider: 'deepseek',
-                        deepseekModel: 'deepseek-chat',
+                        deepseekModel: 'deepseek-flash',
                         thinkingLevel: 'off',
                         stepModelMatrix: {
                           ...draft.stepModelMatrix,
@@ -348,7 +368,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setDraft(next);
                       await onSaveSettings(next);
                       setSavedNotice(
-                        'Đã áp dụng Preset 100% DeepSeek (Reasoner: B1/B2/B4 · Chat: B3/B5/B7).',
+                        'Đã áp dụng Preset DeepSeek V4 (Cao: B1/B4 · Nhẹ: B2/B5/B7 · Tắt: B3).',
                       );
                       setTimeout(() => setSavedNotice(null), 2600);
                     }}
@@ -361,7 +381,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Global Default Controls */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                   <label className="space-y-1">
-                    <span className="text-neutral-500">Provider</span>
+                    <span className="text-neutral-500">Nhà cung cấp</span>
                     <select
                       value={draft.aiProvider}
                       onChange={(e) => {
@@ -369,6 +389,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         setDraft({
                           ...draft,
                           aiProvider: nextProv,
+                          deepseekModel: normalizeDeepSeekModel(draft.deepseekModel),
                           thinkingLevel: nextProv === 'deepseek' ? 'off' : 'medium',
                         });
                       }}
@@ -394,29 +415,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ))}
                       </select>
                     ) : (
-                      <div className="min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 flex items-center font-mono text-[11px] text-neutral-600 dark:text-[#B4B4B4]">
-                        {draft.thinkingLevel === 'on' ? 'deepseek-reasoner' : 'deepseek-chat'}
-                      </div>
+                      <select
+                        value={normalizeDeepSeekModel(draft.deepseekModel)}
+                        onChange={(e) =>
+                          setDraft({ ...draft, deepseekModel: e.target.value })
+                        }
+                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-[11px]"
+                      >
+                        {DEEPSEEK_MODELS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
                     )}
                   </label>
 
                   <label className="space-y-1">
-                    <span className="text-neutral-500">Thinking</span>
+                    <span className="text-neutral-500">Mức tư duy</span>
                     {draft.aiProvider === 'deepseek' ? (
                       <select
-                        value={draft.thinkingLevel === 'on' ? 'on' : 'off'}
-                        onChange={(e) => {
-                          const lv = e.target.value as 'off' | 'on';
+                        value={normalizeDeepSeekThinking(draft.thinkingLevel)}
+                        onChange={(e) =>
                           setDraft({
                             ...draft,
-                            thinkingLevel: lv,
-                            deepseekModel: lv === 'on' ? 'deepseek-reasoner' : 'deepseek-chat',
-                          });
-                        }}
-                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5"
+                            thinkingLevel: e.target.value as ThinkingLevel,
+                          })
+                        }
+                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-[11px]"
                       >
-                        <option value="off">off (deepseek-chat)</option>
-                        <option value="on">on (deepseek-reasoner)</option>
+                        {DEEPSEEK_THINKING_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
                       </select>
                     ) : (
                       <select
@@ -446,7 +478,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {PIPELINE_STEPS_META.filter((s) => !s.isPureCode).map((step) => {
                       const slot = draft.stepModelMatrix[step.key] ?? {
                         provider: draft.aiProvider,
-                        model: draft.geminiModel,
+                        model:
+                          draft.aiProvider === 'deepseek'
+                            ? normalizeDeepSeekModel(draft.deepseekModel)
+                            : draft.geminiModel,
                         thinking: draft.thinkingLevel,
                       };
                       const isDeepSeek = slot.provider === 'deepseek';
@@ -469,7 +504,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     ...draft.stepModelMatrix,
                                     [step.key]: {
                                       provider: nextProv,
-                                      model: nextProv === 'deepseek' ? 'deepseek-chat' : GEMINI_MODELS[0],
+                                      model:
+                                        nextProv === 'deepseek' ? 'deepseek-flash' : GEMINI_MODELS[0],
                                       thinking: nextProv === 'deepseek' ? 'off' : 'medium',
                                     },
                                   },
@@ -481,11 +517,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <option value="deepseek">DeepSeek</option>
                             </select>
                           </div>
-                          <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-2">
+                          <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-2">
                             {isDeepSeek ? (
-                              <div className="min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2.5 flex items-center font-mono text-[11px] text-neutral-500 dark:text-[#9CA3AF] truncate">
-                                {slot.thinking === 'on' ? 'deepseek-reasoner' : 'deepseek-chat'}
-                              </div>
+                              <select
+                                value={normalizeDeepSeekModel(slot.model)}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    stepModelMatrix: {
+                                      ...draft.stepModelMatrix,
+                                      [step.key]: { ...slot, model: e.target.value },
+                                    },
+                                  })
+                                }
+                                className="min-h-[36px] min-w-0 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2 text-[11px]"
+                              >
+                                {DEEPSEEK_MODELS.map((m) => (
+                                  <option key={m.value} value={m.value}>
+                                    {m.shortLabel}
+                                  </option>
+                                ))}
+                              </select>
                             ) : (
                               <select
                                 value={slot.model}
@@ -498,7 +550,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     },
                                   })
                                 }
-                                className="min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2 font-mono text-[11px]"
+                                className="min-h-[36px] min-w-0 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2 font-mono text-[11px]"
                               >
                                 {GEMINI_MODELS.map((m) => (
                                   <option key={m} value={m}>
@@ -510,9 +562,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <select
                               value={
                                 isDeepSeek
-                                  ? slot.thinking === 'on'
-                                    ? 'on'
-                                    : 'off'
+                                  ? normalizeDeepSeekThinking(slot.thinking)
                                   : GEMINI_THINKING.includes(slot.thinking)
                                     ? slot.thinking
                                     : 'medium'
@@ -526,24 +576,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     [step.key]: {
                                       ...slot,
                                       thinking: lv,
-                                      model: isDeepSeek
-                                        ? lv === 'on'
-                                          ? 'deepseek-reasoner'
-                                          : 'deepseek-chat'
-                                        : slot.model,
                                     },
                                   },
                                 });
                               }}
-                              className="min-h-[36px] rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2 text-xs"
+                              className="min-h-[36px] min-w-0 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2 text-[11px]"
                             >
-                              {(isDeepSeek ? (['off', 'on'] as ThinkingLevel[]) : GEMINI_THINKING).map(
-                                (lv) => (
-                                  <option key={lv} value={lv}>
-                                    {lv}
-                                  </option>
-                                ),
-                              )}
+                              {isDeepSeek
+                                ? DEEPSEEK_THINKING_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))
+                                : GEMINI_THINKING.map((lv) => (
+                                    <option key={lv} value={lv}>
+                                      {lv}
+                                    </option>
+                                  ))}
                             </select>
                           </div>
                         </div>

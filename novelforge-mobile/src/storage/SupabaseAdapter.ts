@@ -100,6 +100,11 @@ export class SupabaseAdapter implements StorageAdapter {
     if (error) throw new Error(error.message);
   }
 
+  async deleteProject(projectId: string): Promise<void> {
+    const { error } = await this.client.from('projects').delete().eq('id', ensureUuid(projectId));
+    if (error) throw new Error(error.message);
+  }
+
   async getRuleDocs(projectId: string): Promise<RuleDocRecord[]> {
     const { data, error } = await this.client.from('rule_docs').select('*').eq('project_id', ensureUuid(projectId)).order('doc_key');
     if (error) throw new Error(error.message);

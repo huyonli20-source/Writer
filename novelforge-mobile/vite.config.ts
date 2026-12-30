@@ -47,12 +47,6 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: [
-            '**/SupabaseAdapter-*.js',
-            '**/driveSyncClient-*.js',
-            '**/DriveBatchSyncDrawer-*.js',
-            '**/DriveFilePickerPanel-*.js',
-          ],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {

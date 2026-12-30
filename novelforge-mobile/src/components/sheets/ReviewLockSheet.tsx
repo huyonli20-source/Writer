@@ -3,10 +3,8 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
-  CloudUpload,
   FileCode2,
   GitCompare,
-  Loader2,
   Lock,
   Save,
   ShieldAlert,
@@ -26,13 +24,12 @@ import { ALL_RULE_DOC_OPTIONS } from '../../storage/pipelineMeta';
 import { createUuid } from '../../utils/uuid';
 import { CollapsibleSection } from '../ui/MobilePrimitives';
 import { LockinDeltaReviewPanel } from '../ui/LockinDeltaReviewPanel';
+import { RuleFocusEditorModal } from '../ui/RuleFocusEditorModal';
 import type {
-  ArcOutlineRecord,
   ChapterDeltaItem,
   ChapterRecord,
   CodexEntry,
   HumanEditDiffRecord,
-  KnowledgeMatrixEntry,
   RuleDocKey,
   RuleDocRecord,
   StudioSettings,
@@ -47,10 +44,7 @@ import type {
 
 interface ReviewLockSheetProps {
   chapter: ChapterRecord;
-  allChapters?: ChapterRecord[];
-  activeArc?: ArcOutlineRecord | null;
   codexEntries?: CodexEntry[];
-  knowledgeMatrix?: KnowledgeMatrixEntry[];
   settings?: StudioSettings;
   ruleDocs: RuleDocRecord[];
   lintReport: Tier1LintReport;
@@ -69,8 +63,48 @@ interface ReviewLockSheetProps {
   onCommitLockinDelta: (delta: LockinDelta) => Promise<void>;
   onLockChapter: () => Promise<void>;
   onSaveRuleDoc: (doc: RuleDocRecord) => Promise<void>;
-  onPushBackupToDrive?: () => Promise<{ name: string; url?: string }>;
   onOpenSkillsHub?: () => void;
+  onJumpToLintMatch?: (matchId: string) => void;
+}
+
+function renderHighlightedSnippet(
+  text: string,
+  needle?: string,
+  tone: 'red' | 'amber' = 'red',
+): React.ReactNode {
+  const clean = (needle ?? '').trim();
+  if (!clean || !text) return text;
+  const idx = text.toLowerCase().indexOf(clean.toLowerCase());
+  if (idx < 0) return text;
+  const markClass =
+    tone === 'amber'
+      ? 'rounded px-0.5 bg-amber-500/20 text-amber-900 dark:bg-amber-500/28 dark:text-amber-100 font-semibold'
+      : 'rounded px-0.5 bg-red-500/20 text-red-800 dark:bg-red-500/28 dark:text-red-100 font-semibold';
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className={markClass}>{text.slice(idx, idx + clean.length)}</mark>
+      {text.slice(idx + clean.length)}
+    </>
+  );
+}
+
+function buildLintContextSnippet(
+  fullText: string,
+  start: number,
+  end: number,
+): { prefix: string; matched: string; suffix: string } {
+  const safeStart = Math.max(0, Math.min(fullText.length, start));
+  const safeEnd = Math.max(safeStart, Math.min(fullText.length, end));
+  const windowStart = Math.max(0, safeStart - 55);
+  const windowEnd = Math.min(fullText.length, safeEnd + 55);
+  const rawPrefix = fullText.slice(windowStart, safeStart).replace(/\r?\n/g, ' ');
+  const rawSuffix = fullText.slice(safeEnd, windowEnd).replace(/\r?\n/g, ' ');
+  return {
+    prefix: `${windowStart > 0 ? '…' : ''}${rawPrefix}`,
+    matched: fullText.slice(safeStart, safeEnd),
+    suffix: `${rawSuffix}${windowEnd < fullText.length ? '…' : ''}`,
+  };
 }
 
 export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
@@ -94,16 +128,21 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   onCommitLockinDelta,
   onLockChapter,
   onSaveRuleDoc,
-  onPushBackupToDrive,
   onOpenSkillsHub,
+  onJumpToLintMatch,
 }) => {
-  const [driveBackupBusy, setDriveBackupBusy] = useState(false);
-  const [driveBackupNotice, setDriveBackupNotice] = useState<{ ok: boolean; text: string } | null>(
-    null,
-  );
   const [subTab, setSubTab] = useState<'errors' | 'deadlock' | 'lockin' | 'evolution'>(
     initialSubTab,
   );
+  const [errorFilter, setErrorFilter] = useState<'all' | 'error' | 'warning' | 'soft'>('all');
+  const [deadlockFilter, setDeadlockFilter] = useState<'all' | 'critical' | 'warning'>('all');
+  const [focusEditorState, setFocusEditorState] = useState<{
+    open: boolean;
+    docKey: RuleDocKey;
+    focusNeedle?: string;
+    focusLine?: number;
+    issueSummary?: string;
+  }>({ open: false, docKey: '00d' });
   const [locking, setLocking] = useState(false);
   const [selectedRuleKey, setSelectedRuleKey] = useState<RuleDocKey>('00d');
   const [ruleDraft, setRuleDraft] = useState('');
@@ -331,16 +370,39 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
       {subTab === 'errors' && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] tabular-nums">
-              {lintReport.errorCount} lỗi đỏ · {lintReport.warningCount} cảnh báo · {pendingSoftCount} gợi ý mềm
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {(
+                [
+                  { id: 'all', label: `Tất cả (${lintReport.matches.length + pendingSoftCount})` },
+                  { id: 'error', label: `Lỗi đỏ (${lintReport.errorCount})` },
+                  {
+                    id: 'warning',
+                    label: `Cảnh báo (${lintReport.warningCount + lintReport.styleCount})`,
+                  },
+                  { id: 'soft', label: `Gợi ý mềm (${pendingSoftCount})` },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setErrorFilter(pill.id)}
+                  className={`min-h-[36px] px-3 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 border nf-tap cursor-pointer transition-colors ${
+                    errorFilter === pill.id
+                      ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/18 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD]'
+                      : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] dark:text-[#A1A1AA]'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
             </div>
             {lintReport.matches.length > 0 && (
               <button
                 type="button"
                 onClick={onApplyAllDeterministicFixes}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
               >
-                <Wand2 className="w-4 h-4" />
+                <Wand2 className="w-4 h-4 shrink-0" />
                 <span>Áp dụng sửa tất cả (0đ)</span>
               </button>
             )}
@@ -396,7 +458,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           )}
 
           {/* Gợi ý sửa mềm */}
-          {softCards.length > 0 && (
+          {softCards.length > 0 && (errorFilter === 'all' || errorFilter === 'soft') && (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#231B12] dark:text-[#F3F3F3]">
@@ -458,48 +520,98 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           )}
 
           {/* Tier-1 00d Matches */}
-          {lintReport.matches.length === 0 && pendingSoftCount === 0 ? (
-            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex items-center gap-2.5 text-xs text-emerald-700 dark:text-emerald-300">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>Bản thảo sạch từ cấm 00d và gợi ý sửa mềm. Sẵn sàng Khóa sổ chương!</span>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {lintReport.matches.map((m) => (
-                <div
-                  key={m.id}
-                  className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] p-4 space-y-2"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#60A5FA]">
-                      {m.ruleCode} · {m.label}
-                    </span>
-                    <span className="text-[#6F5F4B] dark:text-[#A1A1AA]">
-                      {severityViMap[m.severity] ?? m.severity}
-                    </span>
-                  </div>
-                  <div className="text-sm font-medium text-[#231B12] dark:text-[#F5F5F5]">
-                    “{m.matchedText}”
-                  </div>
-                  <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">{m.note}</p>
-                  {m.suggestions.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {m.suggestions.map((sug, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => onApplySingleFix(m, sug)}
-                          className="min-h-[44px] px-3.5 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-xs font-medium text-[#231B12] dark:text-[#F3F3F3] sepia:hover:bg-[#C89B54]/22 dark:hover:bg-[#3B82F6]/28 nf-tap cursor-pointer"
-                        >
-                          → {sug || '(Xóa bỏ cụm này)'}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+          {(() => {
+            const visibleMatches =
+              errorFilter === 'soft'
+                ? []
+                : lintReport.matches.filter((m) => {
+                    if (errorFilter === 'error') return m.severity === 'error';
+                    if (errorFilter === 'warning')
+                      return m.severity === 'warning' || m.severity === 'style';
+                    return true;
+                  });
+
+            if (lintReport.matches.length === 0 && pendingSoftCount === 0) {
+              return (
+                <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex items-center gap-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Bản thảo sạch từ cấm 00d và gợi ý sửa mềm. Sẵn sàng Khóa sổ chương!</span>
                 </div>
-              ))}
-            </div>
-          )}
+              );
+            }
+
+            if (errorFilter !== 'soft' && visibleMatches.length === 0) {
+              return (
+                <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] text-center py-6">
+                  Không có lỗi nào thuộc nhóm đã chọn.
+                </p>
+              );
+            }
+
+            if (errorFilter === 'soft' && softCards.length === 0) {
+              return (
+                <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] text-center py-6">
+                  Chưa có gợi ý sửa mềm nào cho chương này.
+                </p>
+              );
+            }
+
+            return (
+              <div className="space-y-2.5">
+                {visibleMatches.map((m) => {
+                  const ctx = buildLintContextSnippet(
+                    chapter.human_final_draft,
+                    m.start,
+                    m.end,
+                  );
+                  return (
+                    <div
+                      key={m.id}
+                      className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] p-4 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#60A5FA] min-w-0 truncate">
+                          {m.ruleCode} · {m.label}
+                        </span>
+                        <span className="text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap shrink-0">
+                          {severityViMap[m.severity] ?? m.severity}
+                        </span>
+                      </div>
+                      <div className="rounded-xl border sepia:border-[#E6DAC0] sepia:bg-[#F4ECD8]/70 dark:border-[#262626] dark:bg-[#141414] oled:border-[#222222] oled:bg-black px-3 py-2 text-xs leading-relaxed text-[#231B12] dark:text-[#E5E5E5]">
+                        <span>{ctx.prefix}</span>
+                        <mark className="rounded px-0.5 bg-red-500/20 text-red-800 dark:bg-red-500/28 dark:text-red-100 font-semibold">
+                          {ctx.matched || m.matchedText}
+                        </mark>
+                        <span>{ctx.suffix}</span>
+                      </div>
+                      <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">{m.note}</p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {onJumpToLintMatch && (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToLintMatch(m.id)}
+                            className="min-h-[40px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] sepia:bg-[#F1E8D2] dark:bg-[#232323] oled:bg-[#1B1B1B] text-xs font-semibold text-[#231B12] dark:text-[#E5E5E5] whitespace-nowrap nf-tap cursor-pointer"
+                          >
+                            Xem trong bản thảo →
+                          </button>
+                        )}
+                        {m.suggestions.map((sug, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => onApplySingleFix(m, sug)}
+                            className="min-h-[40px] px-3.5 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-xs font-medium text-[#231B12] dark:text-[#F3F3F3] sepia:hover:bg-[#C89B54]/22 dark:hover:bg-[#3B82F6]/28 nf-tap cursor-pointer"
+                          >
+                            → {sug || '(Xóa bỏ cụm này)'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -526,56 +638,154 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             </span>
           </div>
 
-          {deadlockReport.issues.map((issue) => {
-            const sourceDocKey: RuleDocKey =
-              issue.sourceDocKey ??
-              (issue.type === '00c_triggers_00d'
-                ? '00c'
-                : issue.type === 'tone_collision' && issue.toneScope
-                  ? issue.toneScope
-                  : '00d');
+          {deadlockReport.issues.length > 1 && (() => {
+            const criticalCount = deadlockReport.issues.filter(
+              (i) => i.severity === 'critical',
+            ).length;
+            const warningCount = deadlockReport.issues.filter(
+              (i) => i.severity === 'warning',
+            ).length;
             return (
-              <div
-                key={issue.id}
-                className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 space-y-2 text-xs"
-              >
-                <div className="flex items-center gap-2 font-mono text-[11px] text-amber-700 dark:text-[#60A5FA]">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {issue.sourceRule} ↔ {issue.targetRule}
-                  </span>
-                </div>
-                <p className="text-neutral-800 dark:text-[#F3F3F3]">{issue.summary}</p>
-                <p className="text-neutral-500 dark:text-[#A1A1AA]">{issue.recommendation}</p>
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {(
+                  [
+                    { id: 'all', label: `Tất cả (${deadlockReport.issues.length})` },
+                    { id: 'critical', label: `Nghiêm trọng (${criticalCount})` },
+                    { id: 'warning', label: `Cảnh báo (${warningCount})` },
+                  ] as const
+                ).map((pill) => (
                   <button
+                    key={pill.id}
                     type="button"
-                    onClick={() =>
-                      handleJumpToRuleConflict(sourceDocKey, [
-                        issue.matchedText ?? '',
-                        issue.sourceRule,
-                      ])
-                    }
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] text-xs font-semibold sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 nf-tap cursor-pointer"
+                    onClick={() => setDeadlockFilter(pill.id)}
+                    className={`min-h-[34px] px-3 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 border nf-tap cursor-pointer transition-colors ${
+                      deadlockFilter === pill.id
+                        ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/18 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD]'
+                        : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] dark:text-[#A1A1AA]'
+                    }`}
                   >
-                    <span>Sửa trong {issue.sourceRule} →</span>
+                    {pill.label}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleJumpToRuleConflict('00d', [
-                        issue.targetRule,
-                        issue.matchedText ?? '',
-                      ])
-                    }
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#242424] text-[#2A2117] dark:text-[#D4D4D8] text-xs font-semibold sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] nf-tap cursor-pointer"
-                  >
-                    <span>Xem luật {issue.targetRule} →</span>
-                  </button>
-                </div>
+                ))}
               </div>
             );
-          })}
+          })()}
+
+          {deadlockReport.issues
+            .filter((issue) => deadlockFilter === 'all' || issue.severity === deadlockFilter)
+            .map((issue) => {
+              const sourceDocKey: RuleDocKey =
+                issue.sourceDocKey ??
+                (issue.type === '00c_triggers_00d'
+                  ? '00c'
+                  : issue.type === 'tone_collision' && issue.toneScope
+                    ? issue.toneScope
+                    : '00d');
+              const isCritical = issue.severity === 'critical';
+              const handleIgnoreInTone = async () => {
+                if (!issue.matchedText || issue.type !== 'tone_collision') return;
+                const toneDoc = ruleDocs.find((d) => d.doc_key === sourceDocKey);
+                if (!toneDoc) return;
+                const trimmedTerm = issue.matchedText.trim();
+                const commentLine = `<!-- allow-in-tone: ${trimmedTerm} -->`;
+                const nextContent = toneDoc.content_md.includes(commentLine)
+                  ? toneDoc.content_md
+                  : `${toneDoc.content_md.trimEnd()}\n${commentLine}\n`;
+                await onSaveRuleDoc({
+                  ...toneDoc,
+                  content_md: nextContent,
+                  updated_at: new Date().toISOString(),
+                });
+                setRuleSavedMsg(`Đã bỏ qua “${trimmedTerm}” ở ${toneDoc.title}.`);
+                setTimeout(() => setRuleSavedMsg(null), 2200);
+              };
+
+              return (
+                <div
+                  key={issue.id}
+                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 space-y-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap ${
+                          isCritical
+                            ? 'bg-red-500/14 text-red-700 dark:text-red-300 border border-red-500/30'
+                            : 'bg-amber-500/14 text-amber-800 dark:text-amber-300 border border-amber-500/30'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>{isCritical ? 'Nghiêm trọng' : 'Cảnh báo'}</span>
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold sepia:text-[#8C5E1A] dark:text-[#60A5FA]">
+                        {issue.sourceRule} ↔ {issue.targetRule}
+                      </span>
+                    </div>
+                    {issue.sourceLine && (
+                      <span className="font-mono text-[10.5px] text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap">
+                        Dòng {issue.sourceLine}
+                      </span>
+                    )}
+                  </div>
+
+                  {issue.sourceExcerpt && (
+                    <div className="rounded-xl border sepia:border-[#E6DAC0] sepia:bg-[#F4ECD8]/70 dark:border-[#262626] dark:bg-[#141414] oled:border-[#222222] oled:bg-black px-3 py-2 font-mono text-[11px] leading-relaxed text-[#231B12] dark:text-[#E5E5E5] break-words">
+                      {renderHighlightedSnippet(
+                        issue.sourceExcerpt,
+                        issue.matchedText,
+                        isCritical ? 'red' : 'amber',
+                      )}
+                    </div>
+                  )}
+
+                  <p className="text-neutral-800 dark:text-[#F3F3F3] leading-relaxed">
+                    {issue.summary}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFocusEditorState({
+                          open: true,
+                          docKey: sourceDocKey,
+                          focusNeedle: issue.matchedText,
+                          focusLine: issue.sourceLine,
+                          issueSummary: issue.summary,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
+                    >
+                      <span>Sửa trong {issue.sourceRule}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFocusEditorState({
+                          open: true,
+                          docKey: '00d',
+                          focusNeedle: issue.matchedText || issue.targetRule,
+                          focusLine: issue.targetLine,
+                          issueSummary: issue.summary,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#242424] text-[#2A2117] dark:text-[#D4D4D8] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
+                    >
+                      <span>Xem luật {issue.targetRule}</span>
+                    </button>
+                    {issue.type === 'tone_collision' && issue.matchedText && (
+                      <button
+                        type="button"
+                        onClick={() => void handleIgnoreInTone()}
+                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-[11px] font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-[#231B12] dark:hover:text-white whitespace-nowrap nf-tap cursor-pointer"
+                      >
+                        <span>Bỏ qua ở Tông này</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
 
           {/* Embedded Kho luật & Tông Editor */}
           <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3">
@@ -673,10 +883,10 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   setRuleSavedMsg(`Đã lưu ${payload.title}`);
                   setTimeout(() => setRuleSavedMsg(null), 1800);
                 }}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Save className="w-3.5 h-3.5" />
-                <span>Lưu tài liệu luật</span>
+                <Save className="w-3.5 h-3.5 shrink-0" />
+                <span>Lưu luật</span>
               </button>
             </div>
           </div>
@@ -818,55 +1028,6 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               ))
             )}
           </div>
-
-          {onPushBackupToDrive && (
-            <button
-              type="button"
-              disabled={driveBackupBusy}
-              onClick={async () => {
-                setDriveBackupBusy(true);
-                setDriveBackupNotice(null);
-                try {
-                  const saved = await onPushBackupToDrive();
-                  setDriveBackupNotice({
-                    ok: true,
-                    text: `Đã đẩy bản sao lưu "${saved.name}" lên Google Drive.`,
-                  });
-                } catch (err) {
-                  setDriveBackupNotice({
-                    ok: false,
-                    text: err instanceof Error ? err.message : 'Đẩy bản sao lưu lên Drive thất bại.',
-                  });
-                } finally {
-                  setDriveBackupBusy(false);
-                }
-              }}
-              className="w-full min-h-[46px] rounded-2xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] text-xs font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 disabled:opacity-50 nf-tap cursor-pointer"
-            >
-              {driveBackupBusy ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <CloudUpload className="w-4 h-4" />
-              )}
-              <span>
-                {chapter.status === 'locked'
-                  ? `Chương ${chapter.chapter_num} đã khóa sổ · Đẩy bản sao lưu lên Drive`
-                  : 'Đẩy bản sao lưu đầy đủ (.json) lên Drive'}
-              </span>
-            </button>
-          )}
-
-          {driveBackupNotice && (
-            <div
-              className={`rounded-xl border px-3 py-2 text-xs ${
-                driveBackupNotice.ok
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300'
-              }`}
-            >
-              {driveBackupNotice.text}
-            </div>
-          )}
 
           {/* Static Khóa sổ chương CTA (only shown when no LockinDeltaReviewPanel is active) */}
           {!lockinDelta && (
@@ -1075,6 +1236,31 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           </div>
         </div>
       )}
+
+      <RuleFocusEditorModal
+        open={focusEditorState.open}
+        doc={ruleDocs.find((d) => d.doc_key === focusEditorState.docKey) ?? null}
+        focusNeedle={focusEditorState.focusNeedle}
+        focusLine={focusEditorState.focusLine}
+        issueSummary={focusEditorState.issueSummary}
+        onClose={() => setFocusEditorState((prev) => ({ ...prev, open: false }))}
+        onSave={async (updatedContentMd) => {
+          const target = ruleDocs.find((d) => d.doc_key === focusEditorState.docKey);
+          if (!target) return;
+          const payload: RuleDocRecord = {
+            ...target,
+            content_md: updatedContentMd,
+            structured_json: compileStructuredRulesForDoc(target.doc_key, updatedContentMd),
+            updated_at: new Date().toISOString(),
+          };
+          await onSaveRuleDoc(payload);
+          if (selectedRuleKey === target.doc_key) {
+            setRuleDraft(updatedContentMd);
+          }
+          setRuleSavedMsg(`Đã lưu ${target.title}`);
+          setTimeout(() => setRuleSavedMsg(null), 2000);
+        }}
+      />
     </div>
   );
 };

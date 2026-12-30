@@ -346,12 +346,21 @@ export function resolveMaintenanceSlot(settings: StudioSettings): {
 
   if (provider === 'deepseek') {
     const rawModel = matrixSlot?.model ?? settings.deepseekModel;
-    const isThinkingOn =
-      rawThinking === 'on' || rawThinking === 'high' || rawModel === 'deepseek-reasoner';
+    const model = rawModel === 'deepseek-v4-pro' ? 'deepseek-v4-pro' : 'deepseek-flash';
+    const thinkingLevel: StudioSettings['thinkingLevel'] =
+      rawThinking === 'off'
+        ? rawModel === 'deepseek-reasoner'
+          ? 'high'
+          : 'off'
+        : rawThinking === 'minimal' || rawThinking === 'low'
+          ? 'low'
+          : rawThinking === 'max'
+            ? 'max'
+            : 'high';
     return {
       provider: 'deepseek',
-      model: isThinkingOn ? 'deepseek-reasoner' : 'deepseek-chat',
-      thinkingLevel: isThinkingOn ? 'on' : 'off',
+      model,
+      thinkingLevel,
     };
   }
 

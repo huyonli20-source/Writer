@@ -62,7 +62,7 @@ const THEME_OPTIONS: Array<{
 
 const FONT_SIZES: ReaderFontSize[] = [17, 18, 19];
 
-export const TopMicroBar: React.FC<TopMicroBarProps> = ({
+export const TopMicroBar: React.FC<TopMicroBarProps> = React.memo(({
   project,
   chapter,
   wordCount,
@@ -329,4 +329,4 @@ export const TopMicroBar: React.FC<TopMicroBarProps> = ({
       </div>
     </header>
   );
-};
+});

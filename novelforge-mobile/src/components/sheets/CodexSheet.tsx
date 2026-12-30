@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArchiveRestore,
   BookOpen,
@@ -6,7 +6,6 @@ import {
   Clock,
   CloudUpload,
   EyeOff,
-  FileUp,
   History,
   Link2,
   Loader2,
@@ -32,7 +31,6 @@ import type {
   CodexTrackingMode,
   KnowledgeMatrixEntry,
   RpgStateRecord,
-  StudioSettings,
 } from '../../types/database';
 import { getCodexScanConfig } from '../../engines/codexScanner';
 import {
@@ -42,9 +40,6 @@ import {
   getCodexRelations,
 } from '../../engines/codexGraph';
 import {
-  parseHotProfile01Markdown,
-  type ParsedCodex01Item,
-  type ParsedHotProfile01,
   type ParsedRelationshipRow,
 } from '../../engines/codex01Parser';
 import {
@@ -55,7 +50,6 @@ import {
 } from '../../engines/ruleDocParser';
 import { createUuid } from '../../utils/uuid';
 import { HorizontalChipBar } from '../ui/MobilePrimitives';
-import { CodexImportDiffModal } from '../ui/CodexImportDiffModal';
 
 interface ExpandedCodexExtrasProps {
   entry: CodexEntry;
@@ -326,7 +320,6 @@ interface CodexSheetProps {
   externalSubTab?: 'active' | 'laws' | 'rpg' | 'archive' | 'vault';
   hideInternalTabBar?: boolean;
   doc00bContent?: string;
-  settings?: StudioSettings;
   onSaveCodexEntry: (entry: CodexEntry) => Promise<void>;
   onDeleteCodexEntry?: (entryId: string) => Promise<void>;
   onSaveKnowledgeEntry: (entry: KnowledgeMatrixEntry) => Promise<void>;
@@ -337,12 +330,6 @@ interface CodexSheetProps {
   onDeleteBackup?: (snapshotId: string) => Promise<void>;
   onClearOldBackups?: () => Promise<void>;
   onPushBackupToDrive?: () => Promise<{ name: string; url?: string }>;
-  onImportCodex01Items?: (
-    items: ParsedCodex01Item[],
-    sourceName: string,
-    parsedProfile?: ParsedHotProfile01,
-    options?: { createBackup?: boolean },
-  ) => Promise<number>;
   onImportLawCodexItems?: (
     items: ParsedLawCodexItem[],
     toArchiveCodes: string[],
@@ -360,6 +347,14 @@ const CATEGORIES: Array<{ value: CodexCategory; label: string }> = [
   { value: 'relationship', label: 'Quan hệ' },
 ];
 
+const STORY_CATEGORIES: Array<{ value: CodexCategory; label: string }> = [
+  { value: 'character', label: 'Nhân vật' },
+  { value: 'location', label: 'Địa điểm' },
+  { value: 'item', label: 'Vật phẩm' },
+  { value: 'foreshadowing', label: 'Phục bút' },
+  { value: 'faction', label: 'Thế lực' },
+];
+
 export const CodexSheet: React.FC<CodexSheetProps> = ({
   projectId,
   currentChapterNum,
@@ -374,7 +369,6 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   externalSubTab,
   hideInternalTabBar = false,
   doc00bContent,
-  settings,
   onSaveCodexEntry,
   onDeleteCodexEntry,
   onSaveKnowledgeEntry,
@@ -385,7 +379,6 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   onDeleteBackup,
   onClearOldBackups,
   onPushBackupToDrive,
-  onImportCodex01Items,
   onImportLawCodexItems,
 }) => {
   const [internalSubTab, setInternalSubTab] = useState<'active' | 'laws' | 'rpg' | 'archive' | 'vault'>(
@@ -393,7 +386,16 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   );
   const subTab = externalSubTab ?? internalSubTab;
   const setSubTab = setInternalSubTab;
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<
+    | 'all'
+    | 'character'
+    | 'location'
+    | 'item'
+    | 'foreshadowing'
+    | 'faction'
+    | '__relationships'
+    | '__knowledge'
+  >('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [lawSearchQuery, setLawSearchQuery] = useState('');
   const [expandedCodexIds, setExpandedCodexIds] = useState<Set<string>>(() => new Set());
@@ -411,7 +413,6 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     diff: LawCodexDiffPreview;
   } | null>(null);
   const [importingLawFile, setImportingLawFile] = useState(false);
-  const lawFileInputRef = useRef<HTMLInputElement | null>(null);
   const [editingEntry, setEditingEntry] = useState<CodexEntry | null>(null);
   const [editingAliasesText, setEditingAliasesText] = useState('');
   const [showScanSettings, setShowScanSettings] = useState(false);
@@ -431,14 +432,6 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   const [newUnknownTo, setNewUnknownTo] = useState('');
   const [driveBackupBusy, setDriveBackupBusy] = useState(false);
   const [driveBackupMsg, setDriveBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [importModalState, setImportModalState] = useState<{
-    open: boolean;
-    mode: 'file_01' | 'ai_freeform';
-    fileName?: string;
-    rawText?: string;
-    parsedProfile?: ParsedHotProfile01 | null;
-  }>({ open: false, mode: 'file_01' });
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Local editable RPG state draft synced from prop
   const [rpgDraft, setRpgDraft] = useState<RpgStateRecord | null>(rpgState);
@@ -483,36 +476,23 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
       });
   }, [relationshipEntry]);
 
-  const handleLocalFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const text = await file.text();
-    const parsed = parseHotProfile01Markdown(text);
-    setImportModalState({
-      open: true,
-      mode: 'file_01',
-      fileName: file.name,
-      rawText: text,
-      parsedProfile: parsed,
-    });
-  };
-
-  const handleConfirmDiffModalImport = async (
-    items: ParsedCodex01Item[],
-    sourceName: string,
-    parsedProfile: ParsedHotProfile01,
-  ) => {
-    if (!onImportCodex01Items) return;
-    await onImportCodex01Items(items, sourceName, parsedProfile, {
-      createBackup: true,
-    });
-  };
+  const storyEntityEntries = useMemo(
+    () =>
+      codexEntries.filter(
+        (e) =>
+          e.status !== 'archived' &&
+          e.category !== 'mechanic_law' &&
+          !/^LAW_/i.test(e.code.trim()) &&
+          e.category !== 'relationship' &&
+          e.code.trim().toUpperCase() !== 'REL_MATRIX',
+      ),
+    [codexEntries],
+  );
 
   const activeEntries = useMemo(() => {
+    if (categoryFilter === '__relationships' || categoryFilter === '__knowledge') return [];
     const q = searchQuery.trim().toLowerCase();
-    return codexEntries.filter((e) => {
-      if (e.status === 'archived') return false;
+    return storyEntityEntries.filter((e) => {
       if (categoryFilter !== 'all' && e.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -522,7 +502,18 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
         e.aliases.some((a) => a.toLowerCase().includes(q))
       );
     });
-  }, [codexEntries, categoryFilter, searchQuery]);
+  }, [storyEntityEntries, categoryFilter, searchQuery]);
+
+  const filteredKnowledgeMatrix = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return knowledgeMatrix;
+    return knowledgeMatrix.filter(
+      (km) =>
+        km.secret_code.toLowerCase().includes(q) ||
+        km.fact_summary.toLowerCase().includes(q) ||
+        km.unknown_to.some((u) => u.toLowerCase().includes(q)),
+    );
+  }, [knowledgeMatrix, searchQuery]);
 
   const archivedEntries = useMemo(
     () => codexEntries.filter((e) => e.status === 'archived'),
@@ -549,16 +540,6 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     const items = parse00bMarkdownToLawItems(doc00bContent);
     const diff = diffLawCodexImport(items, codexEntries);
     setPendingLawImport({ fileName: '00b. (hiện có trong ứng dụng)', items, diff });
-  };
-
-  const handleLawFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const text = await file.text();
-    const items = parse00bMarkdownToLawItems(text);
-    const diff = diffLawCodexImport(items, codexEntries);
-    setPendingLawImport({ fileName: file.name, items, diff });
   };
 
   const handleConfirmLawImport = async () => {
@@ -920,13 +901,13 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   : 'sepia:bg-[#EAE0C8]/60 sepia:text-[#6F5F4B] dark:bg-transparent dark:text-[#A1A1AA] hover:dark:text-white'
               }`}
             >
-              Tất cả ({codexEntries.filter((e) => e.status !== 'archived').length})
+              Tất cả ({storyEntityEntries.length})
             </button>
-            {CATEGORIES.map((c) => (
+            {STORY_CATEGORIES.map((c) => (
               <button
                 key={c.value}
                 type="button"
-                onClick={() => setCategoryFilter(c.value)}
+                onClick={() => setCategoryFilter(c.value as typeof categoryFilter)}
                 className={`min-h-[38px] px-4 rounded-full text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   categoryFilter === c.value
                     ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white'
@@ -936,76 +917,74 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 {c.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('__relationships')}
+              className={`min-h-[38px] px-4 rounded-full text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                categoryFilter === '__relationships'
+                  ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white'
+                  : 'sepia:bg-[#EAE0C8]/60 sepia:text-[#6F5F4B] dark:bg-transparent dark:text-[#A1A1AA] hover:dark:text-white'
+              }`}
+            >
+              Quan hệ ({relationshipRows.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('__knowledge')}
+              className={`min-h-[38px] px-4 rounded-full text-xs font-medium nf-tap whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                categoryFilter === '__knowledge'
+                  ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white'
+                  : 'sepia:bg-[#EAE0C8]/60 sepia:text-[#6F5F4B] dark:bg-transparent dark:text-[#A1A1AA] hover:dark:text-white'
+              }`}
+            >
+              Nhận thức ({knowledgeMatrix.length})
+            </button>
           </HorizontalChipBar>
 
-          {/* Local 01. Import + AI Freeform + New Entry Actions */}
-          <div className="space-y-2 sm:space-y-0 sm:flex sm:items-center sm:gap-2">
-            {onImportCodex01Items && (
-              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-1 sm:items-center sm:gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".md,.markdown,.txt"
-                  onChange={handleLocalFilePicked}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20 whitespace-nowrap nf-tap cursor-pointer sm:flex-1"
-                >
-                  <FileUp className="w-4 h-4 shrink-0" />
-                  <span>Nhập tệp 01.</span>
-                </button>
-                {settings && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setImportModalState({
-                        open: true,
-                        mode: 'ai_freeform',
-                      })
-                    }
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-full border sepia:border-[#C89B54]/55 sepia:bg-[#C89B54]/12 sepia:text-[#7A5114] dark:border-[#3B82F6]/50 dark:bg-[#3B82F6]/12 dark:text-[#93C5FD] text-xs font-semibold hover:opacity-90 whitespace-nowrap nf-tap cursor-pointer sm:flex-1"
-                  >
-                    <Sparkles className="w-4 h-4 shrink-0" />
-                    <span>AI Nhập tự do</span>
-                  </button>
-                )}
-              </div>
-            )}
+          {/* New Entry Action */}
+          {categoryFilter !== '__relationships' && categoryFilter !== '__knowledge' && (
             <button
               type="button"
               onClick={handleCreateCodex}
-              className="w-full sm:w-auto sm:flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span>Thêm hồ sơ</span>
             </button>
-          </div>
+          )}
 
-          {/* Search Pill */}
-          <div className="flex items-center gap-2.5 h-11 px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] focus-within:sepia:border-[#C89B54] focus-within:dark:border-[#4A4A4A]">
-            <Search className="w-4 h-4 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm theo tên, mã (CHAR_...), alias hoặc tóm tắt..."
-              aria-label="Tìm kiếm hồ sơ Codex"
-              className="flex-1 min-w-0 bg-transparent text-xs text-[#231B12] dark:text-white placeholder:text-[#8E7D67] dark:placeholder:text-[#9E9E9E] focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="p-1 rounded-full text-[#7D6C56] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
-                aria-label="Xóa tìm kiếm hồ sơ"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+          {/* Search Pill (shared for entity list & knowledge matrix) */}
+          {categoryFilter !== '__relationships' && (
+            <div className="flex items-center gap-2.5 h-11 px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] focus-within:sepia:border-[#C89B54] focus-within:dark:border-[#4A4A4A]">
+              <Search className="w-4 h-4 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  categoryFilter === '__knowledge'
+                    ? 'Tìm mã bí mật, tóm tắt hoặc nhân vật chưa biết...'
+                    : 'Tìm theo tên, mã (CHAR_...), alias hoặc tóm tắt...'
+                }
+                aria-label={
+                  categoryFilter === '__knowledge'
+                    ? 'Tìm kiếm ma trận nhận thức'
+                    : 'Tìm kiếm hồ sơ Codex'
+                }
+                className="flex-1 min-w-0 bg-transparent text-xs text-[#231B12] dark:text-white placeholder:text-[#8E7D67] dark:placeholder:text-[#9E9E9E] focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="p-1 rounded-full text-[#7D6C56] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  aria-label="Xóa tìm kiếm"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Inline Editor Form */}
           {editingEntry && (
@@ -1337,11 +1316,13 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
           )}
 
           {/* Active Entries List */}
-          {activeEntries.length === 0 ? (
-            <p className="text-xs text-neutral-500 dark:text-[#A1A1AA] text-center py-6">
-              Không tìm thấy hồ sơ Codex phù hợp.
-            </p>
-          ) : (
+          {categoryFilter !== '__relationships' &&
+            categoryFilter !== '__knowledge' &&
+            (activeEntries.length === 0 ? (
+              <p className="text-xs text-neutral-500 dark:text-[#A1A1AA] text-center py-6">
+                Không tìm thấy hồ sơ Codex phù hợp.
+              </p>
+            ) : (
             <div className="rounded-2xl border sepia:border-[#E2D6BC]/80 sepia:bg-[#FAF5E8]/80 dark:border-[#242424] dark:bg-[#1A1A1A]/70 oled:border-[#262626] oled:bg-[#141414] overflow-hidden divide-y sepia:divide-[#E2D6BC]/60 dark:divide-white/[0.06]">
               {activeEntries.map((entry) => {
                 const isExpanded = expandedCodexIds.has(entry.id);
@@ -1487,15 +1468,15 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 );
               })}
             </div>
-          )}
+          ))}
 
-          {/* Bảng Quan Hệ Đang Hoạt Động (00b. Mục III) */}
-          {relationshipEntry && relationshipRows.length > 0 && (
-            <section className="pt-3 border-t sepia:border-[#DFD2B6] dark:border-[#2E2E2E] space-y-2.5">
+          {/* Bảng Quan Hệ Đang Hoạt Động (chỉ hiện khi chọn pill Quan hệ) */}
+          {categoryFilter === '__relationships' && (
+            <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Users className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
-                  <div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Users className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                  <div className="min-w-0">
                     <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                       Bảng Quan Hệ Đang Hoạt Động ({relationshipRows.length})
                     </h3>
@@ -1504,160 +1485,188 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingEntry(relationshipEntry)}
-                  className="text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] hover:underline cursor-pointer shrink-0"
-                >
-                  Sửa bảng
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {relationshipRows.map((row, idx) => (
-                  <div
-                    key={`${row.pair}_${idx}`}
-                    className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-3 py-2 text-xs space-y-0.5"
+                {relationshipEntry && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingEntry(relationshipEntry)}
+                    className="text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] hover:underline whitespace-nowrap cursor-pointer shrink-0"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="font-semibold text-neutral-900 dark:text-[#F5F5F5]">
-                        {row.pair}
-                      </span>
-                      {row.level && (
-                        <span className="px-2 py-0.5 rounded-md sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-[#9A6B26] dark:text-[#60A5FA] text-[10px] font-medium">
-                          {row.level}
+                    Sửa bảng
+                  </button>
+                )}
+              </div>
+              {relationshipRows.length === 0 ? (
+                <div className="rounded-2xl border border-dashed sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8]/60 dark:bg-[#1A1A1A]/60 oled:bg-[#141414] p-6 text-center space-y-2">
+                  <p className="text-xs text-neutral-500 dark:text-[#A1A1AA]">
+                    Chưa có bảng quan hệ đang hoạt động.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleCreateCodex}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black text-xs font-semibold nf-tap cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Thêm hồ sơ quan hệ</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {relationshipRows.map((row, idx) => (
+                    <div
+                      key={`${row.pair}_${idx}`}
+                      className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-3 py-2 text-xs space-y-0.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="font-semibold text-neutral-900 dark:text-[#F5F5F5]">
+                          {row.pair}
                         </span>
+                        {row.level && (
+                          <span className="px-2 py-0.5 rounded-md sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-[#9A6B26] dark:text-[#60A5FA] text-[10px] font-medium">
+                            {row.level}
+                          </span>
+                        )}
+                      </div>
+                      {row.boundary && (
+                        <p className="text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
+                          {row.boundary}
+                        </p>
                       )}
                     </div>
-                    {row.boundary && (
-                      <p className="text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
-                        {row.boundary}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </section>
           )}
 
-          {/* Ma trận nhận thức Section */}
-          <section className="pt-3 border-t sepia:border-[#DFD2B6] dark:border-[#2E2E2E] space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Shield className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
-                <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
-                  Ma trận nhận thức (Ai biết / Chưa biết)
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAddKnowledge((v) => !v)}
-                className="whitespace-nowrap shrink-0 text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] hover:underline cursor-pointer"
-              >
-                {showAddKnowledge ? 'Đóng' : '+ Thêm bí mật'}
-              </button>
-            </div>
-
-            {showAddKnowledge && (
-              <form
-                onSubmit={handleAddKnowledge}
-                className="rounded-2xl border sepia:border-[#C89B54]/50 dark:border-[#3B82F6]/50 sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#212121] p-3.5 space-y-2.5"
-              >
-                <input
-                  value={newSecretCode}
-                  onChange={(e) => setNewSecretCode(e.target.value)}
-                  placeholder="Mã bí mật (vd: F-001 hoặc SEC_01)"
-                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono"
-                />
-                <textarea
-                  rows={2}
-                  value={newFactSummary}
-                  onChange={(e) => setNewFactSummary(e.target.value)}
-                  placeholder="Tóm tắt sự thật cần kiểm soát ranh giới Ai biết / Chưa biết"
-                  className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-2.5 text-xs"
-                />
-                <input
-                  value={newUnknownTo}
-                  onChange={(e) => setNewUnknownTo(e.target.value)}
-                  placeholder="Nhân vật chưa biết (cách nhau dấu phẩy, vd: CHAR_A, CHAR_B)"
-                  className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono"
-                />
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    className="min-h-[38px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Lưu rào chắn
-                  </button>
+          {/* Ma trận nhận thức Section (chỉ hiện khi chọn pill Nhận thức) */}
+          {categoryFilter === '__knowledge' && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Shield className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                  <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
+                    Ma trận nhận thức (Ai biết / Chưa biết)
+                  </h3>
                 </div>
-              </form>
-            )}
-
-            <div className="space-y-2">
-              {knowledgeMatrix.map((km) => (
-                <div
-                  key={km.id}
-                  className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 space-y-2"
+                <button
+                  type="button"
+                  onClick={() => setShowAddKnowledge((v) => !v)}
+                  className="whitespace-nowrap shrink-0 text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] hover:underline cursor-pointer"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="min-w-0 flex-1 font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#60A5FA] break-words">
-                      {km.secret_code}
-                    </span>
+                  {showAddKnowledge ? 'Đóng' : '+ Thêm bí mật'}
+                </button>
+              </div>
+
+              {showAddKnowledge && (
+                <form
+                  onSubmit={handleAddKnowledge}
+                  className="rounded-2xl border sepia:border-[#C89B54]/50 dark:border-[#3B82F6]/50 sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#212121] p-3.5 space-y-2.5"
+                >
+                  <input
+                    value={newSecretCode}
+                    onChange={(e) => setNewSecretCode(e.target.value)}
+                    placeholder="Mã bí mật (vd: F-001 hoặc SEC_01)"
+                    className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono"
+                  />
+                  <textarea
+                    rows={2}
+                    value={newFactSummary}
+                    onChange={(e) => setNewFactSummary(e.target.value)}
+                    placeholder="Tóm tắt sự thật cần kiểm soát ranh giới Ai biết / Chưa biết"
+                    className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-2.5 text-xs"
+                  />
+                  <input
+                    value={newUnknownTo}
+                    onChange={(e) => setNewUnknownTo(e.target.value)}
+                    placeholder="Nhân vật chưa biết (cách nhau dấu phẩy, vd: CHAR_A, CHAR_B)"
+                    className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs font-mono"
+                  />
+                  <div className="flex justify-end">
                     <button
-                      type="button"
-                      onClick={() =>
-                        onSaveKnowledgeEntry({
-                          ...km,
-                          hard_guardrail: !km.hard_guardrail,
-                          updated_at: new Date().toISOString(),
-                        })
-                      }
-                      className={`whitespace-nowrap shrink-0 min-h-[30px] px-2.5 rounded-lg border text-[11px] font-semibold nf-tap cursor-pointer ${
-                        km.hard_guardrail
-                          ? 'border-red-500/40 bg-red-500/12 text-red-700 dark:text-red-300'
-                          : 'sepia:border-[#DFD2B6] sepia:bg-[#EAE0C8]/70 dark:border-[#2E2E2E] dark:bg-[#262626] oled:border-[#2F2F2F] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#9CA3AF]'
-                      }`}
+                      type="submit"
+                      className="min-h-[38px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
                     >
-                      {km.hard_guardrail ? 'Khóa cứng' : 'Nhắc nhẹ'}
+                      Lưu rào chắn
                     </button>
                   </div>
-                  <p className="text-xs text-neutral-700 dark:text-[#D4D4D8] leading-relaxed">
-                    {km.fact_summary}
-                  </p>
-                  <div className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] space-y-0.5">
-                    <div>
-                      Đã biết:{' '}
-                      {km.known_by.length > 0
-                        ? km.known_by
-                            .map((k) => `${k.entity_code} (từ Ch.${k.since_chapter})`)
-                            .join(', ')
-                        : 'Chưa ai biết'}
-                    </div>
-                    <div className="text-amber-700 dark:text-[#60A5FA]">
-                      [CHƯA BIẾT / CẤM LỘ]: {km.unknown_to.join(', ') || '—'}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t sepia:border-[#E7DCC3] dark:border-[#242424] oled:border-[#262626]">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEditKnowledge(km)}
-                      className="min-h-[36px] px-3 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#2A2117] dark:text-[#B4B4B4] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] whitespace-nowrap nf-tap cursor-pointer"
+                </form>
+              )}
+
+              {filteredKnowledgeMatrix.length === 0 ? (
+                <p className="text-xs text-neutral-500 dark:text-[#A1A1AA] text-center py-6">
+                  {searchQuery.trim()
+                    ? 'Không tìm thấy bí mật phù hợp từ khóa.'
+                    : 'Chưa có bí mật nào trong ma trận nhận thức.'}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {filteredKnowledgeMatrix.map((km) => (
+                    <div
+                      key={km.id}
+                      className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 space-y-2"
                     >
-                      Sửa
-                    </button>
-                    {onDeleteKnowledgeEntry && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteKnowledgeEntry(km.id)}
-                        className="min-h-[36px] px-3 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:border-red-500/40 whitespace-nowrap nf-tap cursor-pointer"
-                      >
-                        Xóa
-                      </button>
-                    )}
-                  </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 flex-1 font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#60A5FA] break-words">
+                          {km.secret_code}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSaveKnowledgeEntry({
+                              ...km,
+                              hard_guardrail: !km.hard_guardrail,
+                              updated_at: new Date().toISOString(),
+                            })
+                          }
+                          className={`whitespace-nowrap shrink-0 min-h-[30px] px-2.5 rounded-lg border text-[11px] font-semibold nf-tap cursor-pointer ${
+                            km.hard_guardrail
+                              ? 'border-red-500/40 bg-red-500/12 text-red-700 dark:text-red-300'
+                              : 'sepia:border-[#DFD2B6] sepia:bg-[#EAE0C8]/70 dark:border-[#2E2E2E] dark:bg-[#262626] oled:border-[#2F2F2F] oled:bg-[#212121] text-[#6F5F4B] dark:text-[#9CA3AF]'
+                          }`}
+                        >
+                          {km.hard_guardrail ? 'Khóa cứng' : 'Nhắc nhẹ'}
+                        </button>
+                      </div>
+                      <p className="text-xs text-neutral-700 dark:text-[#D4D4D8] leading-relaxed">
+                        {km.fact_summary}
+                      </p>
+                      <div className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] space-y-0.5">
+                        <div>
+                          Đã biết:{' '}
+                          {km.known_by.length > 0
+                            ? km.known_by
+                                .map((k) => `${k.entity_code} (từ Ch.${k.since_chapter})`)
+                                .join(', ')
+                            : 'Chưa ai biết'}
+                        </div>
+                        <div className="text-amber-700 dark:text-[#60A5FA]">
+                          [CHƯA BIẾT / CẤM LỘ]: {km.unknown_to.join(', ') || '—'}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-end gap-2 pt-2 border-t sepia:border-[#E7DCC3] dark:border-[#242424] oled:border-[#262626]">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditKnowledge(km)}
+                          className="min-h-[36px] px-3 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#2A2117] dark:text-[#B4B4B4] sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] whitespace-nowrap nf-tap cursor-pointer"
+                        >
+                          Sửa
+                        </button>
+                        {onDeleteKnowledgeEntry && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteKnowledgeEntry(km.id)}
+                            className="min-h-[36px] px-3 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#333333] text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:border-red-500/40 whitespace-nowrap nf-tap cursor-pointer"
+                          >
+                            Xóa
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </section>
+              )}
+            </section>
+          )}
         </div>
       )}
 
@@ -1687,25 +1696,6 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Đồng bộ từ 00b.</span>
                 </button>
-              )}
-              {onImportLawCodexItems && (
-                <>
-                  <input
-                    ref={lawFileInputRef}
-                    type="file"
-                    accept=".md,.markdown,.txt"
-                    onChange={handleLawFilePicked}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => lawFileInputRef.current?.click()}
-                    className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] text-[#5D4E3B] dark:text-[#E4E4E7] text-xs font-semibold nf-tap cursor-pointer"
-                  >
-                    <FileUp className="w-3.5 h-3.5" />
-                    <span>Nhập tệp 00b.</span>
-                  </button>
-                </>
               )}
               <button
                 type="button"
@@ -2351,20 +2341,6 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
             ))}
           </div>
         </div>
-      )}
-
-      {onImportCodex01Items && settings && (
-        <CodexImportDiffModal
-          open={importModalState.open}
-          mode={importModalState.mode}
-          initialFileName={importModalState.fileName}
-          initialRawText={importModalState.rawText}
-          initialParsedProfile={importModalState.parsedProfile}
-          codexEntries={codexEntries}
-          settings={settings}
-          onClose={() => setImportModalState((prev) => ({ ...prev, open: false }))}
-          onConfirmImport={handleConfirmDiffModalImport}
-        />
       )}
     </div>
   );

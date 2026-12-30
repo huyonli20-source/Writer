@@ -200,6 +200,7 @@ export interface PipelineStepLog {
   cache_mode?: CacheHitMode;
   output_tokens: number;
   est_cost_usd: number;
+  token_source?: 'api' | 'estimated';
   duration_ms: number;
   completed_at: string;
 }

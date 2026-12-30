@@ -98,6 +98,21 @@ export class IndexedDBAdapter implements StorageAdapter {
     await db.put('projects', project);
   }
 
+  async deleteProject(projectId: string): Promise<void> {
+    const db = await this.getDb();
+    const tx = db.transaction([...ALL_STORES], 'readwrite');
+    await tx.objectStore('projects').delete(projectId);
+    const childStores = ALL_STORES.filter((s) => s !== 'projects');
+    for (const storeName of childStores) {
+      const store = tx.objectStore(storeName);
+      const keys = await store.index('by-project').getAllKeys(projectId);
+      for (const key of keys) {
+        await store.delete(key);
+      }
+    }
+    await tx.done;
+  }
+
   async getRuleDocs(projectId: string): Promise<RuleDocRecord[]> {
     const db = await this.getDb();
     const rows = await db.getAllFromIndex('rule_docs', 'by-project', projectId);
