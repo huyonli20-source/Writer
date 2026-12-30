@@ -8,6 +8,7 @@ import {
   ClipboardCopy,
   Loader2,
   MessageSquare,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import type { FreeChatMessage } from '../../../hooks/useFreeChat';
@@ -19,7 +20,9 @@ export interface FreeChatThreadProps {
   freeChatModel: string;
   includeStoryContext: boolean;
   expandedThinking: Record<string, boolean>;
+  isStreaming?: boolean;
   onToggleThinking: (msgId: string) => void;
+  onRetryMessage?: (assistantMsgId: string) => Promise<void>;
   onPushToChapterPremise?: (text: string, mode: 'append' | 'replace') => Promise<void>;
 }
 
@@ -30,7 +33,9 @@ export const FreeChatThread: React.FC<FreeChatThreadProps> = ({
   freeChatModel,
   includeStoryContext,
   expandedThinking,
+  isStreaming = false,
   onToggleThinking,
+  onRetryMessage,
   onPushToChapterPremise,
 }) => {
   const [copiedFreeChatMsgId, setCopiedFreeChatMsgId] = useState<string | null>(null);
@@ -170,9 +175,22 @@ export const FreeChatThread: React.FC<FreeChatThreadProps> = ({
               )}
 
               {msg.error ? (
-                <div className="text-xs text-red-600 dark:text-red-400 flex items-start gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>{msg.error}</span>
+                <div className="space-y-2">
+                  <div className="text-xs text-red-600 dark:text-red-400 flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span className="break-words min-w-0">{msg.error}</span>
+                  </div>
+                  {onRetryMessage && (
+                    <button
+                      type="button"
+                      disabled={isStreaming}
+                      onClick={() => void onRetryMessage(msg.id)}
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer disabled:opacity-45 transition-colors sepia:border-[#C89B54]/55 sepia:bg-[#C89B54]/12 sepia:text-[#8C5E1A] sepia:hover:bg-[#C89B54]/20 dark:border-[#3B82F6]/45 dark:bg-[#3B82F6]/12 dark:text-[#60A5FA] dark:hover:bg-[#3B82F6]/20 oled:border-[#3B82F6]/50 oled:bg-[#3B82F6]/15 oled:text-[#60A5FA]"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                      <span>Thử lại</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="whitespace-pre-wrap break-words text-[14px] leading-[1.7]">

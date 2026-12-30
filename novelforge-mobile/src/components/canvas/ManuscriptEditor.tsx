@@ -9,6 +9,7 @@ import {
   Minimize2,
   MoreHorizontal,
   Redo2,
+  Search,
   Sparkles,
   Square,
   Undo2,
@@ -16,10 +17,16 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { ChapterFindReplaceBar } from './ChapterFindReplaceBar';
 import { ChapterReferencePanel } from './ChapterReferencePanel';
 import { useVirtualKeyboardOpen } from '../../hooks/useVirtualKeyboardOpen';
 import { formatForPublish } from '../../utils/publishFormat';
-import { getWordGoalStatus } from '../../utils/editorHelpers';
+import {
+  findTextOccurrences,
+  getWordGoalStatus,
+  replaceAllOccurrences,
+  replaceOccurrenceAt,
+} from '../../utils/editorHelpers';
 import type {
   ArcOutlineRecord,
   ChapterRecord,
@@ -36,6 +43,12 @@ export { formatForPublish };
 const InlineLintPopup = lazy(() =>
   import('./InlineLintPopup').then((m) => ({ default: m.InlineLintPopup })),
 );
+
+interface AdjacentChapterLink {
+  id: string;
+  chapter_num: number;
+  title: string;
+}
 
 interface ManuscriptEditorProps {
   project: ProjectRecord;
@@ -58,6 +71,9 @@ interface ManuscriptEditorProps {
   isExtractingDelta?: boolean;
   focusedLintMatchId?: string | null;
   onClearFocusedLintMatch?: () => void;
+  prevChapter?: AdjacentChapterLink | null;
+  nextChapter?: AdjacentChapterLink | null;
+  onSelectChapter?: (chapterId: string) => void;
 }
 
 const TONE_LABELS: Record<string, string> = {
@@ -114,6 +130,9 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   isExtractingDelta = false,
   focusedLintMatchId,
   onClearFocusedLintMatch,
+  prevChapter,
+  nextChapter,
+  onSelectChapter,
 }) => {
   const [canvasMode, setCanvasMode] = useState<'lint' | 'write'>(readSavedEditorMode);
   const [focusMode, setFocusMode] = useState(false);
@@ -124,6 +143,13 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const [ttsSpeaking, setTtsSpeaking] = useState(false);
   const [ttsRate, setTtsRate] = useState<number>(1.2);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findReplacement, setFindReplacement] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const pendingScrollRestoreRef = useRef<number | null>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const onScrollDirectionChangeRef = useRef(onScrollDirectionChange);
   onScrollDirectionChangeRef.current = onScrollDirectionChange;
@@ -133,6 +159,9 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   );
 
   const selectCanvasMode = (nextMode: 'lint' | 'write') => {
+    if (nextMode !== canvasMode && scrollContainerRef.current) {
+      pendingScrollRestoreRef.current = scrollContainerRef.current.scrollTop;
+    }
     setCanvasMode(nextMode);
     try {
       localStorage.setItem(EDITOR_MODE_STORAGE_KEY, nextMode);
@@ -295,6 +324,8 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     setUndoStack([]);
     setRedoStack([]);
     setIsEditingTitle(false);
+    setActiveMatchIndex(0);
+    setFindOpen(false);
     lastUndoAtRef.current = 0;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -329,6 +360,93 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   };
 
   const manuscriptText = localDraft;
+
+  const findMatches = useMemo(
+    () => findTextOccurrences(manuscriptText, findQuery, { caseSensitive: findCaseSensitive }),
+    [manuscriptText, findQuery, findCaseSensitive],
+  );
+
+  useEffect(() => {
+    if (findMatches.length === 0) {
+      setActiveMatchIndex(0);
+    } else if (activeMatchIndex >= findMatches.length) {
+      setActiveMatchIndex(0);
+    }
+  }, [findMatches.length, activeMatchIndex]);
+
+  const openFindBar = () => {
+    setMoreMenuOpen(false);
+    setFindOpen(true);
+    if (canvasMode === 'lint') {
+      selectCanvasMode('write');
+      setSelectedMatchId(null);
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        openFindBar();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvasMode]);
+
+  const focusMatchInTextarea = (match: { start: number; end: number }) => {
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(match.start, match.end);
+      const container = scrollContainerRef.current;
+      if (container && manuscriptText.length > 0) {
+        const ratio = match.start / Math.max(1, manuscriptText.length);
+        const approxY = el.offsetTop + el.scrollHeight * ratio;
+        container.scrollTo({
+          top: Math.max(0, approxY - container.clientHeight * 0.35),
+          behavior: 'smooth',
+        });
+      }
+    });
+  };
+
+  const handleFindNext = () => {
+    if (findMatches.length === 0) return;
+    const nextIdx = (activeMatchIndex + 1) % findMatches.length;
+    setActiveMatchIndex(nextIdx);
+    focusMatchInTextarea(findMatches[nextIdx]);
+  };
+
+  const handleFindPrev = () => {
+    if (findMatches.length === 0) return;
+    const prevIdx = (activeMatchIndex - 1 + findMatches.length) % findMatches.length;
+    setActiveMatchIndex(prevIdx);
+    focusMatchInTextarea(findMatches[prevIdx]);
+  };
+
+  const handleReplaceCurrent = () => {
+    if (findMatches.length === 0) return;
+    const safeIdx = Math.min(activeMatchIndex, findMatches.length - 1);
+    const match = findMatches[safeIdx];
+    const nextText = replaceOccurrenceAt(manuscriptText, match, findReplacement);
+    if (nextText !== manuscriptText) {
+      handleEditorChange(nextText, true);
+    }
+  };
+
+  const handleReplaceAll = () => {
+    if (findMatches.length === 0 || !findQuery) return;
+    const res = replaceAllOccurrences(manuscriptText, findQuery, findReplacement, {
+      caseSensitive: findCaseSensitive,
+    });
+    if (res.count > 0 && res.text !== manuscriptText) {
+      handleEditorChange(res.text, true);
+      setActiveMatchIndex(0);
+    }
+  };
 
   const renderedSegments = useMemo(() => {
     const lintBaseText = chapter.human_final_draft || '';
@@ -511,7 +629,18 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
 
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el) {
+      if (pendingScrollRestoreRef.current !== null) {
+        const savedTop = pendingScrollRestoreRef.current;
+        pendingScrollRestoreRef.current = null;
+        requestAnimationFrame(() => {
+          if (scrollContainerRef.current) {
+            scrollContainerRef.current.scrollTop = savedTop;
+          }
+        });
+      }
+      return;
+    }
 
     const needsShrinkMeasure =
       chapter.id !== lastResizeChapterIdRef.current ||
@@ -534,8 +663,12 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
       if (!target) return;
       const minH = Math.round(window.innerHeight * 0.72);
       if (needsShrinkMeasure) {
-        const scrollParent = target.closest('.overflow-y-auto') as HTMLElement | null;
-        const prevScrollTop = scrollParent?.scrollTop ?? window.scrollY;
+        const scrollParent =
+          scrollContainerRef.current ??
+          (target.closest('.overflow-y-auto') as HTMLElement | null);
+        const prevScrollTop =
+          pendingScrollRestoreRef.current ?? scrollParent?.scrollTop ?? window.scrollY;
+        pendingScrollRestoreRef.current = null;
         target.style.height = 'auto';
         target.style.height = `${Math.max(target.scrollHeight, minH)}px`;
         if (scrollParent) {
@@ -545,6 +678,13 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
         }
       } else if (target.scrollHeight > target.clientHeight + 2 || target.clientHeight < minH) {
         target.style.height = `${Math.max(target.scrollHeight, minH)}px`;
+        if (pendingScrollRestoreRef.current !== null && scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = pendingScrollRestoreRef.current;
+          pendingScrollRestoreRef.current = null;
+        }
+      } else if (pendingScrollRestoreRef.current !== null && scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = pendingScrollRestoreRef.current;
+        pendingScrollRestoreRef.current = null;
       }
     });
 
@@ -575,8 +715,9 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
 
   return (
     <div
+      ref={scrollContainerRef}
       onScroll={handleScroll}
-      className={`h-screen overflow-y-auto px-4 sm:px-6 lg:px-10 ${
+      className={`h-[100dvh] overflow-y-auto px-4 sm:px-6 lg:px-10 ${
         focusMode ? '' : 'pt-14'
       } ${isKeyboardOpen ? 'pb-24' : 'pb-10'}`}
     >
@@ -834,6 +975,16 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                         <span className="whitespace-nowrap">Chế độ tập trung</span>
                       </button>
 
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={openFindBar}
+                        className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
+                      >
+                        <Search className="w-4 h-4 shrink-0 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
+                        <span className="whitespace-nowrap">Tìm &amp; thay thế</span>
+                      </button>
+
                       <div className="h-px sepia:bg-[#E7DCC3] dark:bg-[#2E2E2E] oled:bg-[#242424] my-1" />
 
                       <button
@@ -923,6 +1074,30 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
           {/* Manuscript Body */}
           {canvasMode === 'write' ? (
             <div className="space-y-3">
+              {findOpen && (
+                <ChapterFindReplaceBar
+                  query={findQuery}
+                  replacement={findReplacement}
+                  caseSensitive={findCaseSensitive}
+                  matchesCount={findMatches.length}
+                  activeIndex={activeMatchIndex}
+                  onQueryChange={(next) => {
+                    setFindQuery(next);
+                    setActiveMatchIndex(0);
+                  }}
+                  onReplacementChange={setFindReplacement}
+                  onToggleCaseSensitive={() => {
+                    setFindCaseSensitive((v) => !v);
+                    setActiveMatchIndex(0);
+                  }}
+                  onNext={handleFindNext}
+                  onPrev={handleFindPrev}
+                  onReplaceCurrent={handleReplaceCurrent}
+                  onReplaceAll={handleReplaceAll}
+                  onClose={() => setFindOpen(false)}
+                />
+              )}
+
               {/* Hairline Quick-Insert Bar when keyboard is closed; floats above keyboard when open */}
               <div
                 aria-label="Thanh chèn nhanh ký tự đặc thù"
@@ -1088,6 +1263,58 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 })}
               </div>
             </div>
+          )}
+
+          {/* Previous / Next Chapter Navigation Bar */}
+          {!focusMode && onSelectChapter && (prevChapter || nextChapter) && (
+            <nav
+              aria-label="Điều hướng chương liền kề"
+              className="grid grid-cols-2 gap-2.5 pt-6 mt-6 border-t sepia:border-[#E2D6BC]/80 dark:border-[#242424] oled:border-[#212121]"
+            >
+              {prevChapter ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    flushPendingDraft();
+                    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+                    onSelectChapter(prevChapter.id);
+                  }}
+                  className="min-h-[54px] rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2F2F2F] oled:bg-[#171717] px-3.5 py-2.5 text-left nf-tap cursor-pointer transition-colors hover:sepia:border-[#C89B54]/70 hover:dark:border-[#3B82F6]/60 min-w-0"
+                >
+                  <div className="text-[11px] font-medium text-[#6F5F4B] dark:text-[#9E9E9E] whitespace-nowrap">
+                    &larr; Chương trước
+                  </div>
+                  <div className="text-xs font-semibold text-[#2A2117] dark:text-[#F3F3F3] oled:text-white truncate mt-0.5">
+                    Ch.{prevChapter.chapter_num}
+                    {prevChapter.title?.trim() ? ` · ${prevChapter.title.trim()}` : ''}
+                  </div>
+                </button>
+              ) : (
+                <div aria-hidden="true" />
+              )}
+
+              {nextChapter ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    flushPendingDraft();
+                    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+                    onSelectChapter(nextChapter.id);
+                  }}
+                  className="min-h-[54px] rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2F2F2F] oled:bg-[#171717] px-3.5 py-2.5 text-right nf-tap cursor-pointer transition-colors hover:sepia:border-[#C89B54]/70 hover:dark:border-[#3B82F6]/60 min-w-0"
+                >
+                  <div className="text-[11px] font-medium text-[#6F5F4B] dark:text-[#9E9E9E] whitespace-nowrap">
+                    Chương sau &rarr;
+                  </div>
+                  <div className="text-xs font-semibold text-[#2A2117] dark:text-[#F3F3F3] oled:text-white truncate mt-0.5">
+                    Ch.{nextChapter.chapter_num}
+                    {nextChapter.title?.trim() ? ` · ${nextChapter.title.trim()}` : ''}
+                  </div>
+                </button>
+              ) : (
+                <div aria-hidden="true" />
+              )}
+            </nav>
           )}
         </article>
 

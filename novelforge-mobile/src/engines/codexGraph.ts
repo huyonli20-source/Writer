@@ -4,7 +4,7 @@ import type {
   CodexProgressionItem,
   CodexRelationLink,
 } from '../types/database';
-import { getCodexScanConfig, matchTermWithBoundaries } from './codexScanner';
+import { getCodexScanConfig } from './codexScanner';
 
 function normalizeCodeKey(raw: string): string {
   return raw.trim().toUpperCase();
@@ -179,9 +179,35 @@ export interface CodexMentionsReport {
   chapterList: CodexMentionChapter[];
 }
 
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasUnexcludedMatch(
+  text: string,
+  rx: RegExp,
+  excludedRanges: Array<[number, number]>,
+): boolean {
+  rx.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = rx.exec(text)) !== null) {
+    if (match[0].length === 0) {
+      rx.lastIndex += 1;
+      continue;
+    }
+    const start = match.index;
+    const end = start + match[0].length;
+    const isExcluded = excludedRanges.some(([exStart, exEnd]) => start >= exStart && end <= exEnd);
+    if (!isExcluded) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Pure 0-token mention scanner reusing codexScanner's Vietnamese word-boundary matcher.
- * Designed to be called lazily for expanded cards only.
+ * Pure 0-token mention scanner reusing codexScanner's Vietnamese word-boundary semantics.
+ * Pre-compiles regexes once outside the chapter loop for fast scanning on 200–500+ chapter books.
  */
 export function computeCodexMentions(
   entry: CodexEntry,
@@ -197,28 +223,103 @@ export function computeCodexMentions(
     .filter((t) => t.length >= 2);
   const code = entry.code.trim();
 
+  const termFlags = config.case_sensitive ? 'gu' : 'giu';
+  let codeRx: RegExp | null = null;
+  if (code.length > 0) {
+    try {
+      codeRx = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(code)}(?![\\p{L}\\p{N}])`, 'giu');
+    } catch {
+      codeRx = null;
+    }
+  }
+
+  const termRegexes: RegExp[] = [];
+  for (const term of terms) {
+    try {
+      termRegexes.push(
+        new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, termFlags),
+      );
+    } catch {
+      // Ignore malformed term pattern
+    }
+  }
+
+  // Note: matchTermWithBoundaries applies the caller's flags to excludeTerms too.
+  const codeExcludeRegexes: RegExp[] = [];
+  const termExcludeRegexes: RegExp[] = [];
+  for (const rawEx of config.exclude_terms) {
+    const ex = rawEx.trim();
+    if (!ex) continue;
+    const escaped = escapeRegExp(ex);
+    try {
+      codeExcludeRegexes.push(new RegExp(escaped, 'giu'));
+    } catch {
+      // Ignore malformed exclude pattern
+    }
+    try {
+      termExcludeRegexes.push(
+        config.case_sensitive ? new RegExp(escaped, 'gu') : new RegExp(escaped, 'giu'),
+      );
+    } catch {
+      // Ignore malformed exclude pattern
+    }
+  }
+
+  const computeExcludedRanges = (text: string, regexes: RegExp[]): Array<[number, number]> => {
+    const ranges: Array<[number, number]> = [];
+    for (const exRx of regexes) {
+      exRx.lastIndex = 0;
+      let exMatch: RegExpExecArray | null;
+      while ((exMatch = exRx.exec(text)) !== null) {
+        if (exMatch[0].length === 0) {
+          exRx.lastIndex += 1;
+          continue;
+        }
+        ranges.push([exMatch.index, exMatch.index + exMatch[0].length]);
+      }
+    }
+    return ranges;
+  };
+
   const chapterList: CodexMentionChapter[] = [];
   for (const ch of chapters) {
     const text = ch.human_final_draft || ch.ai_clean_draft || ch.summary_short || '';
     if (!text.trim()) continue;
 
-    const codeHit =
-      code.length > 0 &&
-      matchTermWithBoundaries(text, code, {
-        caseSensitive: false,
-        excludeTerms: config.exclude_terms,
-      });
+    let hit = false;
 
-    const termHit =
-      !codeHit &&
-      terms.some((term) =>
-        matchTermWithBoundaries(text, term, {
-          caseSensitive: config.case_sensitive,
-          excludeTerms: config.exclude_terms,
-        }),
-      );
+    if (codeRx) {
+      codeRx.lastIndex = 0;
+      if (codeRx.test(text)) {
+        if (codeExcludeRegexes.length === 0) {
+          hit = true;
+        } else {
+          const codeExcluded = computeExcludedRanges(text, codeExcludeRegexes);
+          hit = hasUnexcludedMatch(text, codeRx, codeExcluded);
+        }
+      }
+    }
 
-    if (codeHit || termHit) {
+    if (!hit && termRegexes.length > 0) {
+      let termExcluded: Array<[number, number]> | null = null;
+      for (const rx of termRegexes) {
+        rx.lastIndex = 0;
+        if (!rx.test(text)) continue;
+        if (termExcludeRegexes.length === 0) {
+          hit = true;
+          break;
+        }
+        if (termExcluded === null) {
+          termExcluded = computeExcludedRanges(text, termExcludeRegexes);
+        }
+        if (hasUnexcludedMatch(text, rx, termExcluded)) {
+          hit = true;
+          break;
+        }
+      }
+    }
+
+    if (hit) {
       chapterList.push({
         chapterId: ch.id,
         chapterNum: ch.chapter_num,

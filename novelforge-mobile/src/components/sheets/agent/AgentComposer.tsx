@@ -43,6 +43,8 @@ export interface AgentComposerProps {
   onDownloadPrompt: () => void;
   onPasteExternalOutput: (stepKey: PipelineStepKey, pastedText: string) => Promise<void>;
   onLockAutoScroll: () => void;
+  userNote?: string;
+  onUserNoteChange?: (next: string) => void;
 }
 
 export const AgentComposer: React.FC<AgentComposerProps> = ({
@@ -73,8 +75,12 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
   onDownloadPrompt,
   onPasteExternalOutput,
   onLockAutoScroll,
+  userNote: controlledUserNote,
+  onUserNoteChange,
 }) => {
-  const [userNote, setUserNote] = useState('');
+  const [internalUserNote, setInternalUserNote] = useState('');
+  const userNote = controlledUserNote ?? internalUserNote;
+  const setUserNote = onUserNoteChange ?? setInternalUserNote;
   const [showPlusMenu, setShowPlusMenu] = useState(false);
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pasteDraft, setPasteDraft] = useState('');

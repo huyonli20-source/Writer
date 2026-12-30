@@ -1,5 +1,6 @@
 import type { AIProvider, ExecutionMode, ThinkingLevel } from '../types/database';
 import type { CacheHitMode, PipelineStepKey, PipelineStepLog } from '../types/pipeline';
+import { estimateProxyCostUsd } from '../utils/aiProxyShared';
 import { estimateTokensAccurate } from '../utils/tokenCounter';
 
 export interface AICallParams {
@@ -29,13 +30,6 @@ export interface AICallResult {
   log: PipelineStepLog;
 }
 
-function isDeepSeekPeakUtc(now = new Date()): boolean {
-  const day = now.getUTCDay(); // 0 = Sun, 6 = Sat
-  if (day === 0 || day === 6) return false;
-  const h = now.getUTCHours();
-  return (h >= 1 && h < 4) || (h >= 6 && h < 10);
-}
-
 export function estimateStepCostUsd(params: {
   provider: AIProvider;
   model: string;
@@ -43,27 +37,13 @@ export function estimateStepCostUsd(params: {
   outputTokens: number;
   cachedTokens: number;
 }): number {
-  const uncachedInput = Math.max(0, params.inputTokens - params.cachedTokens);
-  const peak = isDeepSeekPeakUtc();
-  const rates =
-    params.provider === 'deepseek'
-      ? params.model === 'deepseek-v4-pro'
-        ? peak
-          ? { input: 1.32, cached: 0.044, output: 3.96 }
-          : { input: 0.66, cached: 0.022, output: 1.98 }
-        : peak
-          ? { input: 0.3, cached: 0.006, output: 1.2 }
-          : { input: 0.15, cached: 0.003, output: 0.6 }
-      : params.model === 'gemini-3.5-flash-lite'
-        ? { input: 0.075, cached: 0.018, output: 0.3 }
-        : { input: 0.15, cached: 0.0375, output: 0.6 };
-
-  const usd =
-    (uncachedInput * rates.input +
-      params.cachedTokens * rates.cached +
-      params.outputTokens * rates.output) /
-    1_000_000;
-  return Number(usd.toFixed(6));
+  return estimateProxyCostUsd(
+    params.provider,
+    params.model,
+    params.inputTokens,
+    params.outputTokens,
+    params.cachedTokens,
+  );
 }
 
 export const USD_TO_VND_RATE = 25_400;

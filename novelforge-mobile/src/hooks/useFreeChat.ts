@@ -154,9 +154,59 @@ export function loadProjectFreeChat(projectId: string): StoredProjectFreeChat {
   );
 }
 
+/**
+ * Removes stored Free Chat history for a single deleted project.
+ * Removes the localStorage key entirely when no projects remain.
+ */
+export function removeProjectFreeChat(projectId: string): void {
+  if (!projectId) return;
+  try {
+    const store = readFreeChatStore();
+    if (!(projectId in store.byProject)) return;
+    delete store.byProject[projectId];
+    if (Object.keys(store.byProject).length === 0) {
+      localStorage.removeItem(FREE_CHAT_STORAGE_KEY);
+    } else {
+      localStorage.setItem(FREE_CHAT_STORAGE_KEY, JSON.stringify(store));
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+/**
+ * Finds the failed assistant message and its immediately preceding user prompt
+ * so a 1-tap retry can re-run the request without duplicating the user bubble.
+ */
+export function resolveRetryTarget(
+  messages: FreeChatMessage[],
+  failedAssistantId: string,
+): {
+  prompt: string;
+  priorHistory: FreeChatMessage[];
+  cleanedMessages: FreeChatMessage[];
+} | null {
+  const errIdx = messages.findIndex((m) => m.id === failedAssistantId && m.role === 'assistant');
+  if (errIdx < 0) return null;
+
+  let userIdx = -1;
+  for (let i = errIdx - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user' && messages[i].text.trim().length > 0) {
+      userIdx = i;
+      break;
+    }
+  }
+  if (userIdx < 0) return null;
+
+  const prompt = messages[userIdx].text.trim();
+  const priorHistory = messages.slice(0, userIdx).slice(-10);
+  const cleanedMessages = messages.filter((m) => m.id !== failedAssistantId);
+  return { prompt, priorHistory, cleanedMessages };
+}
+
 export interface UseFreeChatParams {
-  project: ProjectRecord;
-  chapter: ChapterRecord;
+  project: ProjectRecord | null;
+  chapter: ChapterRecord | null;
   activeArc: ArcOutlineRecord | null;
   ruleDocs: RuleDocRecord[];
   codexEntries: CodexEntry[];
@@ -173,9 +223,12 @@ export function useFreeChat({
   settings,
   onStreamTick,
 }: UseFreeChatParams) {
+  const projectId = project?.id ?? '';
   const initialRef = useRef<StoredProjectFreeChat | null>(null);
   if (initialRef.current === null) {
-    initialRef.current = loadProjectFreeChat(project.id);
+    initialRef.current = projectId
+      ? loadProjectFreeChat(projectId)
+      : { includeStoryContext: false, messages: [], updatedAt: Date.now() };
   }
 
   const [freeChatMessages, setFreeChatMessages] = useState<FreeChatMessage[]>(
@@ -188,31 +241,32 @@ export function useFreeChat({
   const [isFreeChatStreaming, setIsFreeChatStreaming] = useState(false);
   const [expandedFreeThinking, setExpandedFreeThinking] = useState<Record<string, boolean>>({});
   const freeChatAbortRef = useRef<AbortController | null>(null);
-  const activeProjectIdRef = useRef<string>(project.id);
-  const hydratedProjectIdRef = useRef<string>(project.id);
+  const activeProjectIdRef = useRef<string>(projectId);
+  const hydratedProjectIdRef = useRef<string>(projectId);
   const onStreamTickRef = useRef(onStreamTick);
   onStreamTickRef.current = onStreamTick;
 
   // Switch project: abort active SSE stream and hydrate the target project's chat history
   useEffect(() => {
-    if (activeProjectIdRef.current === project.id) return;
+    if (!projectId) return;
+    if (activeProjectIdRef.current === projectId) return;
     freeChatAbortRef.current?.abort();
     freeChatAbortRef.current = null;
     setIsFreeChatStreaming(false);
-    activeProjectIdRef.current = project.id;
-    hydratedProjectIdRef.current = project.id;
-    const loaded = loadProjectFreeChat(project.id);
+    activeProjectIdRef.current = projectId;
+    hydratedProjectIdRef.current = projectId;
+    const loaded = loadProjectFreeChat(projectId);
     setFreeChatMessages(loaded.messages);
     setIncludeStoryContext(loaded.includeStoryContext);
     setFreeChatInput('');
     setExpandedFreeThinking({});
-  }, [project.id]);
+  }, [projectId]);
 
   // Persist history & context toggle whenever settled state changes for the active project
   useEffect(() => {
-    if (hydratedProjectIdRef.current !== project.id) return;
-    writeProjectFreeChat(project.id, includeStoryContext, freeChatMessages);
-  }, [project.id, includeStoryContext, freeChatMessages]);
+    if (!projectId || hydratedProjectIdRef.current !== projectId) return;
+    writeProjectFreeChat(projectId, includeStoryContext, freeChatMessages);
+  }, [projectId, includeStoryContext, freeChatMessages]);
 
   // Abort any in-flight SSE stream on unmount to prevent leaking requests
   useEffect(() => {
@@ -247,169 +301,213 @@ export function useFreeChat({
     setExpandedFreeThinking({});
   }, [isFreeChatStreaming, handleStopFreeChat]);
 
-  const handleSendFreeChat = useCallback(async () => {
-    if (isFreeChatStreaming) {
-      handleStopFreeChat();
-      return;
-    }
-    const prompt = freeChatInput.trim();
-    if (!prompt) return;
+  const executeFreeChatRequest = useCallback(
+    async (
+      prompt: string,
+      priorHistory: FreeChatMessage[],
+      baseMessages: FreeChatMessage[],
+      options?: { appendUserMessage?: boolean },
+    ) => {
+      if (!project || !chapter) return;
 
-    const userMsgId = `fc_u_${createUuid().slice(0, 8)}`;
-    const assistantMsgId = `fc_a_${createUuid().slice(0, 8)}`;
-    const nowIso = new Date().toISOString();
+      const userMsgId = `fc_u_${createUuid().slice(0, 8)}`;
+      const assistantMsgId = `fc_a_${createUuid().slice(0, 8)}`;
+      const nowIso = new Date().toISOString();
 
-    const priorHistory = freeChatMessages.slice(-10);
-    const userMsg: FreeChatMessage = {
-      id: userMsgId,
-      role: 'user',
-      text: prompt,
-      createdAt: nowIso,
-    };
-    const placeholderAssistant: FreeChatMessage = {
-      id: assistantMsgId,
-      role: 'assistant',
-      text: '',
-      thinking: '',
-      model: freeChatModel,
-      isStreaming: true,
-      createdAt: nowIso,
-    };
-
-    setFreeChatInput('');
-    setFreeChatMessages((prev) => [...prev, userMsg, placeholderAssistant]);
-    setIsFreeChatStreaming(true);
-
-    const controller = new AbortController();
-    freeChatAbortRef.current = controller;
-
-    window.setTimeout(() => {
-      onStreamTickRef.current?.();
-    }, 30);
-
-    try {
-      const doc00a = ruleDocs.find((d) => d.doc_key === '00a');
-      const layer1FrozenPrefix =
-        includeStoryContext && doc00a
-          ? `[00A · ${doc00a.title}]\n${doc00a.content_md}`
-          : '';
-
-      let layer2RoleTone =
-        'Bạn là trợ lý sáng tác tiểu thuyết thông minh, súc tích, trả lời bằng tiếng Việt tự nhiên. Không tự ý viết lại bản thảo chương trừ khi tác giả yêu cầu rõ.';
-
-      if (includeStoryContext) {
-        const arcSummary = activeArc
-          ? `${activeArc.arc_code ? `${activeArc.arc_code} ` : ''}${activeArc.title}` +
-            (activeArc.parsed_sections.map_summary
-              ? `\nTóm tắt: ${activeArc.parsed_sections.map_summary.slice(0, 260)}`
-              : '')
-          : 'Chưa chọn chặng.';
-        const activeChars = codexEntries
-          .filter((e) => e.category === 'character' && e.status === 'active')
-          .slice(0, 30)
-          .map(
-            (e) =>
-              `- ${e.code} (${e.name}): ${(e.one_line_index || e.public_layer || '').slice(0, 90)}`,
-          )
-          .join('\n');
-        layer2RoleTone += `\n\n[NGỮ CẢNH NGẮN · CHẶNG ĐANG CHẠY]\n${arcSummary}\nChương đang mở: Ch.${chapter.chapter_num} · ${chapter.title}`;
-        if (activeChars) {
-          layer2RoleTone += `\n\n[CHỈ MỤC 1 DÒNG NHÂN VẬT]\n${activeChars}`;
-        }
-      }
-
-      const historyBlock =
-        priorHistory.length > 0
-          ? `[LỊCH SỬ HỘI THOẠI GẦN NHẤT (${priorHistory.length} tin)]\n` +
-            priorHistory
-              .map((m) => `${m.role === 'user' ? 'Tác giả' : 'Trợ lý'}: ${m.text}`)
-              .join('\n\n') +
-            '\n\n'
-          : '';
-
-      const layer3DynamicPayload = `${historyBlock}[CÂU HỎI MỚI CỦA TÁC GIẢ]\n${prompt}`;
-
-      const res = await invokeAIProxy({
-        provider: freeChatProvider,
+      const placeholderAssistant: FreeChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        text: '',
+        thinking: '',
         model: freeChatModel,
-        thinkingLevel: settings.thinkingLevel ?? 'low',
-        executionMode: settings.executionMode,
-        layer1FrozenPrefix,
-        layer2RoleTone,
-        layer3DynamicPayload,
-        prefixCacheKey:
-          includeStoryContext && doc00a
-            ? `freechat_00a_${project.id}_${doc00a.updated_at}`
-            : undefined,
-        explicitCacheEnabled: false,
-        stepKey: 'free_chat',
-        signal: controller.signal,
-        onChunk: (chunk) => {
-          setFreeChatMessages((prev) =>
-            prev.map((m) => {
-              if (m.id !== assistantMsgId) return m;
-              if (chunk.type === 'thinking') {
-                return { ...m, thinking: (m.thinking || '') + chunk.delta };
-              }
-              return { ...m, text: m.text + chunk.delta };
-            }),
-          );
-          onStreamTickRef.current?.();
-        },
-      });
+        isStreaming: true,
+        createdAt: nowIso,
+      };
 
-      setFreeChatMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantMsgId
-            ? {
-                ...m,
-                text: res.text || m.text,
-                thinking: m.thinking || res.thinking || undefined,
-                isStreaming: false,
-              }
-            : m,
-        ),
-      );
-    } catch (err) {
-      const aborted = controller.signal.aborted;
-      const errMsg = aborted
-        ? undefined
-        : err instanceof Error
-          ? err.message
-          : 'Không thể nhận phản hồi từ AI.';
-      setFreeChatMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantMsgId
-            ? {
-                ...m,
-                isStreaming: false,
-                error: errMsg,
-                text: m.text || (aborted ? 'Đã dừng phản hồi.' : ''),
-              }
-            : m,
-        ),
-      );
-    } finally {
-      setIsFreeChatStreaming(false);
-      freeChatAbortRef.current = null;
-    }
-  }, [
-    isFreeChatStreaming,
-    handleStopFreeChat,
-    freeChatInput,
-    freeChatMessages,
-    freeChatModel,
-    freeChatProvider,
-    ruleDocs,
-    includeStoryContext,
-    activeArc,
-    codexEntries,
-    chapter.chapter_num,
-    chapter.title,
-    settings.thinkingLevel,
-    settings.executionMode,
-    project.id,
-  ]);
+      const nextMessages =
+        options?.appendUserMessage === false
+          ? [...baseMessages, placeholderAssistant]
+          : [
+              ...baseMessages,
+              {
+                id: userMsgId,
+                role: 'user' as const,
+                text: prompt,
+                createdAt: nowIso,
+              },
+              placeholderAssistant,
+            ];
+
+      setFreeChatMessages(nextMessages);
+      setIsFreeChatStreaming(true);
+
+      const controller = new AbortController();
+      freeChatAbortRef.current = controller;
+
+      window.setTimeout(() => {
+        onStreamTickRef.current?.();
+      }, 30);
+
+      try {
+        const doc00a = ruleDocs.find((d) => d.doc_key === '00a');
+        const layer1FrozenPrefix =
+          includeStoryContext && doc00a
+            ? `[00A · ${doc00a.title}]\n${doc00a.content_md}`
+            : '';
+
+        let layer2RoleTone =
+          'Bạn là trợ lý sáng tác tiểu thuyết thông minh, súc tích, trả lời bằng tiếng Việt tự nhiên. Không tự ý viết lại bản thảo chương trừ khi tác giả yêu cầu rõ.';
+
+        if (includeStoryContext) {
+          const arcSummary = activeArc
+            ? `${activeArc.arc_code ? `${activeArc.arc_code} ` : ''}${activeArc.title}` +
+              (activeArc.parsed_sections.map_summary
+                ? `\nTóm tắt: ${activeArc.parsed_sections.map_summary.slice(0, 260)}`
+                : '')
+            : 'Chưa chọn chặng.';
+          const activeChars = codexEntries
+            .filter((e) => e.category === 'character' && e.status === 'active')
+            .slice(0, 30)
+            .map(
+              (e) =>
+                `- ${e.code} (${e.name}): ${(e.one_line_index || e.public_layer || '').slice(0, 90)}`,
+            )
+            .join('\n');
+          layer2RoleTone += `\n\n[NGỮ CẢNH NGẮN · CHẶNG ĐANG CHẠY]\n${arcSummary}\nChương đang mở: Ch.${chapter.chapter_num} · ${chapter.title}`;
+          if (activeChars) {
+            layer2RoleTone += `\n\n[CHỈ MỤC 1 DÒNG NHÂN VẬT]\n${activeChars}`;
+          }
+        }
+
+        const historyBlock =
+          priorHistory.length > 0
+            ? `[LỊCH SỬ HỘI THOẠI GẦN NHẤT (${priorHistory.length} tin)]\n` +
+              priorHistory
+                .map((m) => `${m.role === 'user' ? 'Tác giả' : 'Trợ lý'}: ${m.text}`)
+                .join('\n\n') +
+              '\n\n'
+            : '';
+
+        const layer3DynamicPayload = `${historyBlock}[CÂU HỎI MỚI CỦA TÁC GIẢ]\n${prompt}`;
+
+        const res = await invokeAIProxy({
+          provider: freeChatProvider,
+          model: freeChatModel,
+          thinkingLevel: settings.thinkingLevel ?? 'low',
+          executionMode: settings.executionMode,
+          layer1FrozenPrefix,
+          layer2RoleTone,
+          layer3DynamicPayload,
+          prefixCacheKey:
+            includeStoryContext && doc00a
+              ? `freechat_00a_${project.id}_${doc00a.updated_at}`
+              : undefined,
+          explicitCacheEnabled: false,
+          stepKey: 'free_chat',
+          signal: controller.signal,
+          onChunk: (chunk) => {
+            setFreeChatMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantMsgId) return m;
+                if (chunk.type === 'thinking') {
+                  return { ...m, thinking: (m.thinking || '') + chunk.delta };
+                }
+                return { ...m, text: m.text + chunk.delta };
+              }),
+            );
+            onStreamTickRef.current?.();
+          },
+        });
+
+        setFreeChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  text: res.text || m.text,
+                  thinking: m.thinking || res.thinking || undefined,
+                  isStreaming: false,
+                }
+              : m,
+          ),
+        );
+      } catch (err) {
+        const aborted = controller.signal.aborted;
+        const errMsg = aborted
+          ? undefined
+          : err instanceof Error
+            ? err.message
+            : 'Không thể nhận phản hồi từ AI.';
+        setFreeChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  isStreaming: false,
+                  error: errMsg,
+                  text: m.text || (aborted ? 'Đã dừng phản hồi.' : ''),
+                }
+              : m,
+          ),
+        );
+      } finally {
+        setIsFreeChatStreaming(false);
+        freeChatAbortRef.current = null;
+      }
+    },
+    [
+      project,
+      chapter,
+      freeChatModel,
+      freeChatProvider,
+      ruleDocs,
+      includeStoryContext,
+      activeArc,
+      codexEntries,
+      settings.thinkingLevel,
+      settings.executionMode,
+    ],
+  );
+
+  const handleSendFreeChat = useCallback(
+    async (overridePrompt?: string) => {
+      if (isFreeChatStreaming) {
+        handleStopFreeChat();
+        return;
+      }
+      if (!project || !chapter) return;
+      const isOverride = typeof overridePrompt === 'string';
+      const prompt = (isOverride ? overridePrompt : freeChatInput).trim();
+      if (!prompt) return;
+      if (!isOverride) {
+        setFreeChatInput('');
+      }
+      await executeFreeChatRequest(prompt, freeChatMessages.slice(-10), freeChatMessages, {
+        appendUserMessage: true,
+      });
+    },
+    [
+      isFreeChatStreaming,
+      handleStopFreeChat,
+      project,
+      chapter,
+      freeChatInput,
+      freeChatMessages,
+      executeFreeChatRequest,
+    ],
+  );
+
+  const handleRetryFreeChat = useCallback(
+    async (assistantMsgId: string) => {
+      if (isFreeChatStreaming || !project || !chapter) return;
+      const target = resolveRetryTarget(freeChatMessages, assistantMsgId);
+      if (!target) return;
+      await executeFreeChatRequest(target.prompt, target.priorHistory, target.cleanedMessages, {
+        appendUserMessage: false,
+      });
+    },
+    [isFreeChatStreaming, project, chapter, freeChatMessages, executeFreeChatRequest],
+  );
 
   return {
     freeChatMessages,
@@ -425,5 +523,8 @@ export function useFreeChat({
     handleStopFreeChat,
     handleClearFreeChat,
     handleSendFreeChat,
+    handleRetryFreeChat,
   };
 }
+
+export type UseFreeChatResult = ReturnType<typeof useFreeChat>;

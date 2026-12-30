@@ -299,8 +299,7 @@ export class SupabaseAdapter implements StorageAdapter {
 
   async exportAll(): Promise<StudioDatabaseDump> {
     const projects = await this.getProjects();
-    const pid = projects[0]?.id;
-    if (!pid) {
+    if (projects.length === 0) {
       return {
         projects: [],
         rule_docs: [],
@@ -316,41 +315,34 @@ export class SupabaseAdapter implements StorageAdapter {
         exported_at: new Date().toISOString(),
       };
     }
-    const [
-      rule_docs,
-      codex_entries,
-      knowledge_matrix,
-      rpg_state,
-      arc_outlines,
-      chapters,
-      codex_history,
-      human_edit_diffs,
-      backup_snapshots,
-      pipeline_runs,
-    ] = await Promise.all([
-      this.getRuleDocs(pid),
-      this.getCodexEntries(pid),
-      this.getKnowledgeMatrix(pid),
-      this.getRpgStates(pid),
-      this.getArcOutlines(pid),
-      this.getChapters(pid),
-      this.getCodexHistory(pid),
-      this.getHumanEditDiffs(pid),
-      this.getBackupSnapshots(pid),
-      this.getPipelineRuns(pid),
-    ]);
+    const perProject = await Promise.all(
+      projects.map((p) =>
+        Promise.all([
+          this.getRuleDocs(p.id),
+          this.getCodexEntries(p.id),
+          this.getKnowledgeMatrix(p.id),
+          this.getRpgStates(p.id),
+          this.getArcOutlines(p.id),
+          this.getChapters(p.id),
+          this.getCodexHistory(p.id),
+          this.getHumanEditDiffs(p.id),
+          this.getBackupSnapshots(p.id),
+          this.getPipelineRuns(p.id),
+        ]),
+      ),
+    );
     return {
       projects,
-      rule_docs,
-      codex_entries,
-      knowledge_matrix,
-      rpg_state,
-      arc_outlines,
-      chapters,
-      codex_history,
-      human_edit_diffs,
-      backup_snapshots,
-      pipeline_runs,
+      rule_docs: perProject.flatMap((x) => x[0]),
+      codex_entries: perProject.flatMap((x) => x[1]),
+      knowledge_matrix: perProject.flatMap((x) => x[2]),
+      rpg_state: perProject.flatMap((x) => x[3]),
+      arc_outlines: perProject.flatMap((x) => x[4]),
+      chapters: perProject.flatMap((x) => x[5]),
+      codex_history: perProject.flatMap((x) => x[6]),
+      human_edit_diffs: perProject.flatMap((x) => x[7]),
+      backup_snapshots: perProject.flatMap((x) => x[8]),
+      pipeline_runs: perProject.flatMap((x) => x[9]),
       exported_at: new Date().toISOString(),
     };
   }
@@ -425,6 +417,7 @@ export class SupabaseAdapter implements StorageAdapter {
       {
         name: 'arc_outlines',
         count: dump.arc_outlines.length,
+        onConflict: 'project_id,arc_code',
         rows: dump.arc_outlines.map((x) => ({
           ...x,
           id: ensureUuid(x.id),
@@ -435,6 +428,7 @@ export class SupabaseAdapter implements StorageAdapter {
       {
         name: 'chapters',
         count: dump.chapters.length,
+        onConflict: 'project_id,chapter_num',
         rows: dump.chapters.map((x) => ({
           ...x,
           id: ensureUuid(x.id),

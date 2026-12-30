@@ -145,7 +145,15 @@ interface FrequencyTermEntry {
   regex: RegExp;
 }
 
+let cachedFreqDoc00d: RuleDocRecord | undefined;
+let cachedFreqEntries: FrequencyTermEntry[] = [];
+
 function buildFrequencyRegexes(ruleDocs: RuleDocRecord[]): FrequencyTermEntry[] {
+  const doc00d = ruleDocs.find((d) => d.doc_key === '00d');
+  if (doc00d === cachedFreqDoc00d && cachedFreqEntries.length > 0) {
+    return cachedFreqEntries;
+  }
+
   const seen = new Set<string>();
   const entries: FrequencyTermEntry[] = [];
 
@@ -173,6 +181,8 @@ function buildFrequencyRegexes(ruleDocs: RuleDocRecord[]): FrequencyTermEntry[] 
   }
 
   entries.push({ term: 'gốc gọn', regex: new RegExp(GOC_GON_RX.source, 'giu') });
+  cachedFreqDoc00d = doc00d;
+  cachedFreqEntries = entries;
   return entries;
 }
 
@@ -315,7 +325,7 @@ function scanPerSceneCliches(
   return { sceneClicheAlerts, adjacentRepeatAlerts };
 }
 
-function collectDeterministicFormatMatches(text: string, toneKey?: string): LintMatch[] {
+function collectDeterministicFormatMatches(text: string): LintMatch[] {
   const out: LintMatch[] = [];
 
   // 1. Backticks inside prose (00d Sec 7)

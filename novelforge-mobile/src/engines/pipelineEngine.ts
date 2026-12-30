@@ -372,7 +372,11 @@ function applyParsedArtifactsToCheckpoint(
     }
   } else if (stepKey === 'step7_lockin') {
     const parsed = extractJsonFromOutput<LockinDelta>(outputText);
-    const humanText = ctx.chapter.human_final_draft || ctx.chapter.ai_clean_draft || '';
+    const humanText = ctx.chapter.human_final_draft?.trim()
+      ? ctx.chapter.human_final_draft
+      : ctx.chapter.ai_clean_draft?.trim()
+        ? ctx.chapter.ai_clean_draft
+        : cp.step_outputs.step3_draft || '';
     const codeBridge = computeBridgeExcerpt(humanText);
 
     const normalizedDelta: LockinDelta = {
@@ -594,7 +598,15 @@ export async function executePipelineStep(
 
     if (stepKey === 'step3_draft' && shouldSplitScenes) {
       const slot = getStepSlot(ctx.settings, stepKey);
-      const sceneDrafts: Record<number, string> = { ...(runningRun.checkpoint_data.scene_drafts ?? {}) };
+      let sceneDrafts: Record<number, string> = { ...(runningRun.checkpoint_data.scene_drafts ?? {}) };
+      const allScenesAlreadyDrafted =
+        outlineSpec.scenes.length > 0 &&
+        outlineSpec.scenes.every(
+          (sc) => typeof sceneDrafts[sc.scene_no] === 'string' && sceneDrafts[sc.scene_no].trim().length > 0,
+        );
+      if (run.checkpoint_data.step_statuses.step3_draft === 'completed' || allScenesAlreadyDrafted) {
+        sceneDrafts = {};
+      }
       const noteBlock = ctx.userNote?.trim()
         ? `\n\n[Ghi chú bổ sung từ tác giả cho bước này]\n${ctx.userNote.trim()}`
         : '';
@@ -730,6 +742,8 @@ export async function executePipelineStep(
         checkpoint_data: {
           ...runningRun.checkpoint_data,
           scene_drafts: sceneDrafts,
+          pre_patch_draft: undefined,
+          pre_patch_spans: [],
           step_outputs: { ...runningRun.checkpoint_data.step_outputs, step3_draft: outputText },
           step_statuses: { ...runningRun.checkpoint_data.step_statuses, step3_draft: 'completed' },
           ...(stepThinking
@@ -769,10 +783,7 @@ export async function executePipelineStep(
           runningRun.checkpoint_data = {
             ...runningRun.checkpoint_data,
             pre_patch_draft: runningRun.checkpoint_data.pre_patch_draft ?? rawDraft,
-            pre_patch_spans: [
-              ...(runningRun.checkpoint_data.pre_patch_spans ?? []),
-              ...prePatch.appliedSpans,
-            ],
+            pre_patch_spans: prePatch.appliedSpans,
             step_outputs: {
               ...runningRun.checkpoint_data.step_outputs,
               step3_draft: prePatch.patchedText,
@@ -898,6 +909,9 @@ export async function executePipelineStep(
       parsedRes.checkpoint.active_scene_no = nextPendingSceneNo;
       parsedRes.pauseAtCheckpoint = null;
       parsedRes.checkpoint.awaiting_checkpoint = null;
+    } else if (stepKey === 'step3_draft') {
+      parsedRes.checkpoint.pre_patch_draft = undefined;
+      parsedRes.checkpoint.pre_patch_spans = [];
     }
 
     const step2Skipped =

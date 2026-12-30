@@ -91,3 +91,70 @@ export function mergeChapterPremise(
 
   return `${cleanCurrent}\n\n${cleanIncoming}`;
 }
+
+export interface TextMatchRange {
+  start: number;
+  end: number;
+}
+
+/**
+ * Finds all non-overlapping literal occurrences of `query` inside `text`.
+ * Avoids RegExp so special characters like `[`, `(`, `*` are matched safely verbatim.
+ */
+export function findTextOccurrences(
+  text: string,
+  query: string,
+  options?: { caseSensitive?: boolean },
+): TextMatchRange[] {
+  if (!text || query.length === 0) return [];
+  const caseSensitive = Boolean(options?.caseSensitive);
+  const haystack = caseSensitive ? text : text.toLowerCase();
+  const needle = caseSensitive ? query : query.toLowerCase();
+  if (needle.length === 0) return [];
+
+  const matches: TextMatchRange[] = [];
+  let pos = 0;
+  while (pos <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, pos);
+    if (idx === -1) break;
+    matches.push({ start: idx, end: idx + query.length });
+    pos = idx + query.length;
+  }
+  return matches;
+}
+
+export function replaceOccurrenceAt(
+  text: string,
+  match: TextMatchRange,
+  replacement: string,
+): string {
+  if (match.start < 0 || match.end > text.length || match.start >= match.end) {
+    return text;
+  }
+  return `${text.slice(0, match.start)}${replacement}${text.slice(match.end)}`;
+}
+
+/**
+ * Replaces all literal occurrences in a single left-to-right pass so a replacement
+ * containing `query` (e.g. "An" -> "An Nhiên") can never cause an infinite loop.
+ */
+export function replaceAllOccurrences(
+  text: string,
+  query: string,
+  replacement: string,
+  options?: { caseSensitive?: boolean },
+): { text: string; count: number } {
+  const matches = findTextOccurrences(text, query, options);
+  if (matches.length === 0) {
+    return { text, count: 0 };
+  }
+  let out = '';
+  let cursor = 0;
+  for (const m of matches) {
+    out += text.slice(cursor, m.start);
+    out += replacement;
+    cursor = m.end;
+  }
+  out += text.slice(cursor);
+  return { text: out, count: matches.length };
+}

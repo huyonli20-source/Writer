@@ -278,13 +278,14 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   const lockinDelta = activeRun?.checkpoint_data.lockin_delta ?? null;
 
   const handleLock = async () => {
+    flushPendingMetaSave(chapter.id);
     setLocking(true);
     try {
       if (lockinDelta) {
         await onCommitLockinDelta({
           ...lockinDelta,
-          summary_short: chapter.summary_short || lockinDelta.summary_short,
-          no_repeat_checklist: chapter.no_repeat_checklist || lockinDelta.no_repeat_checklist,
+          summary_short: summaryDraft.trim() || lockinDelta.summary_short,
+          no_repeat_checklist: noRepeatDraft.trim() || lockinDelta.no_repeat_checklist,
           bridge_excerpt: liveBridge,
         });
       } else {
@@ -971,6 +972,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               codexEntries={codexEntries}
               committing={locking}
               onCommit={async (filteredDelta) => {
+                flushPendingMetaSave(chapter.id);
                 setLocking(true);
                 try {
                   const hasMeta = Boolean(
@@ -979,11 +981,12 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   await onCommitLockinDelta({
                     ...filteredDelta,
                     summary_short: hasMeta
-                      ? chapter.summary_short || filteredDelta.summary_short
+                      ? summaryDraft.trim() || filteredDelta.summary_short
                       : filteredDelta.summary_short,
                     no_repeat_checklist: hasMeta
-                      ? chapter.no_repeat_checklist || filteredDelta.no_repeat_checklist
+                      ? noRepeatDraft.trim() || filteredDelta.no_repeat_checklist
                       : filteredDelta.no_repeat_checklist,
+                    bridge_excerpt: liveBridge || filteredDelta.bridge_excerpt,
                   });
                 } finally {
                   setLocking(false);

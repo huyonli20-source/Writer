@@ -1035,7 +1035,13 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   const hasImportedLawCards = hotCodex.some((c) => c.category === 'mechanic_law');
 
   const chapterDraftForShared =
-    priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft || '';
+    stepKey === 'step7_lockin'
+      ? chapter.human_final_draft?.trim()
+        ? chapter.human_final_draft
+        : chapter.ai_clean_draft?.trim()
+          ? chapter.ai_clean_draft
+          : priorStepOutputs.step3_draft || ''
+      : priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft || '';
   const buildAuditLockinSharedPrefix = (): string => {
     const sharedParts: string[] = [];
     if (compactRpgLine) {

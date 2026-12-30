@@ -8,8 +8,7 @@ import {
   fetchProxyHealth,
   PIN_REQUIRED_EVENT,
 } from './engines/aiClient';
-import type { DriveDocMarkdownResult } from './engines/driveSyncClient';
-import type { ParsedCodex01Item, ParsedHotProfile01 } from './engines/codex01Parser';
+import type { ParsedHotProfile01 } from './engines/codex01Parser';
 import { compileStructuredRulesForDoc } from './engines/ruleDocParser';
 import { createUuid } from './utils/uuid';
 import { mergeChapterPremise } from './utils/editorHelpers';
@@ -20,12 +19,14 @@ import {
   runTier1Lint,
 } from './engines/tier1Linter';
 import { useChapterAutoSave } from './hooks/useChapterAutoSave';
+import { useFreeChat } from './hooks/useFreeChat';
 import { usePipelineController } from './hooks/usePipelineController';
+import { useProjectManager } from './hooks/useProjectManager';
+import { useVaultCrudHandlers } from './hooks/useVaultCrudHandlers';
+import { useWorkspaceImportHandlers } from './hooks/useWorkspaceImportHandlers';
 import type { IndexedDBAdapter } from './storage/IndexedDBAdapter';
 import type { StorageAdapter } from './storage/StorageAdapter';
 import type {
-  ArcEra,
-  ArcMapMode,
   ArcOutlineRecord,
   BackupSnapshotRecord,
   ChapterDeltaItem,
@@ -38,11 +39,9 @@ import type {
   ProjectRecord,
   RpgStateRecord,
   RuleDocRecord,
-  StructuredRuleItem,
   StudioSettings,
   SyncProgress,
 } from './types/database';
-import type { QuickBanEntry } from './components/ui/QuickBanModal';
 import type { LintMatch } from './types/linter';
 import type {
   LockinDelta,
@@ -73,7 +72,6 @@ const DriveBatchSyncDrawer = lazy(() =>
 const PinLockScreen = lazy(() =>
   import('./components/PinLockScreen').then((m) => ({ default: m.PinLockScreen })),
 );
-import type { ProjectDashboardStats } from './components/sheets/ProjectsView';
 const ProjectsView = lazy(() =>
   import('./components/sheets/ProjectsView').then((m) => ({ default: m.ProjectsView })),
 );
@@ -253,9 +251,6 @@ export default function App() {
     parsedProfile?: ParsedHotProfile01 | null;
   }>({ open: false, mode: 'file_01' });
   const [driveBatchConfig, setDriveBatchConfig] = useState<DriveBridgeConfig | null>(null);
-  const [otherProjectsStats, setOtherProjectsStats] = useState<
-    Record<string, ProjectDashboardStats>
-  >({});
   const [focusedLintMatchId, setFocusedLintMatchId] = useState<string | null>(null);
   const [hideTopBar, setHideTopBar] = useState(false);
   const [pinChecked, setPinChecked] = useState<boolean>(() => {
@@ -476,106 +471,18 @@ export default function App() {
     return arcs.find((a) => a.arc_code === activeChapter.arc_code) ?? arcs[0] ?? null;
   }, [arcs, activeChapter]);
 
-  const activeProjectStats = useMemo<ProjectDashboardStats>(() => {
-    const coreRuleKeys = new Set(['00a', '00b', '00c', '00d']);
-    const coreRuleCount = ruleDocs.filter(
-      (d) => coreRuleKeys.has(d.doc_key) && d.content_md.trim().length > 0,
-    ).length;
-    const skillCount = ruleDocs.filter(
-      (d) => d.doc_key.startsWith('skill_') && d.content_md.trim().length > 0,
-    ).length;
-    const codexCount = codexEntries.filter(
-      (e) =>
-        e.status !== 'archived' &&
-        e.category !== 'mechanic_law' &&
-        !/^LAW_/i.test(e.code.trim()) &&
-        e.category !== 'relationship' &&
-        e.code.trim().toUpperCase() !== 'REL_MATRIX',
-    ).length;
-    const lawCount = codexEntries.filter(
-      (e) =>
-        e.status !== 'archived' &&
-        (e.category === 'mechanic_law' || /^LAW_/i.test(e.code.trim())),
-    ).length;
-    const totalWords = chapters.reduce((sum, ch) => sum + (ch.word_count || 0), 0);
+  const adjacentChapters = useMemo(() => {
+    if (!activeChapter) return { prevChapter: null, nextChapter: null };
+    const sorted = [...chapters].sort((a, b) => a.chapter_num - b.chapter_num);
+    const idx = sorted.findIndex((c) => c.id === activeChapter.id);
+    if (idx < 0) return { prevChapter: null, nextChapter: null };
+    const prev = idx > 0 ? sorted[idx - 1] : null;
+    const next = idx < sorted.length - 1 ? sorted[idx + 1] : null;
     return {
-      chapterCount: chapters.length,
-      totalWords,
-      codexCount,
-      lawCount,
-      arcCount: arcs.length,
-      activeArcTitle: activeArc?.title || undefined,
-      activeChapterNum: activeChapter?.chapter_num ?? project?.current_chapter ?? 1,
-      coreRuleCount,
-      skillCount,
+      prevChapter: prev ? { id: prev.id, chapter_num: prev.chapter_num, title: prev.title } : null,
+      nextChapter: next ? { id: next.id, chapter_num: next.chapter_num, title: next.title } : null,
     };
-  }, [ruleDocs, codexEntries, chapters, arcs, activeArc, activeChapter, project?.current_chapter]);
-
-  const projectStatsMap = useMemo<Record<string, ProjectDashboardStats>>(() => {
-    if (!project) return otherProjectsStats;
-    return {
-      ...otherProjectsStats,
-      [project.id]: activeProjectStats,
-    };
-  }, [otherProjectsStats, project, activeProjectStats]);
-
-  useEffect(() => {
-    if (activeSheet !== 'projects' || !project || !adapterRef.current) return;
-    const others = projects.filter((p) => p.id !== project.id);
-    if (others.length === 0) return;
-    let cancelled = false;
-    const adapter = adapterRef.current;
-
-    void (async () => {
-      const next: Record<string, ProjectDashboardStats> = {};
-      for (const p of others) {
-        try {
-          const [pChapters, pCodex, pRules, pArcs] = await Promise.all([
-            adapter.getChapters(p.id),
-            adapter.getCodexEntries(p.id),
-            adapter.getRuleDocs(p.id),
-            adapter.getArcOutlines(p.id),
-          ]);
-          const coreRuleKeys = new Set(['00a', '00b', '00c', '00d']);
-          next[p.id] = {
-            chapterCount: pChapters.length,
-            totalWords: pChapters.reduce((sum, ch) => sum + (ch.word_count || 0), 0),
-            codexCount: pCodex.filter(
-              (e) =>
-                e.status !== 'archived' &&
-                e.category !== 'mechanic_law' &&
-                !/^LAW_/i.test(e.code.trim()) &&
-                e.category !== 'relationship' &&
-                e.code.trim().toUpperCase() !== 'REL_MATRIX',
-            ).length,
-            lawCount: pCodex.filter(
-              (e) =>
-                e.status !== 'archived' &&
-                (e.category === 'mechanic_law' || /^LAW_/i.test(e.code.trim())),
-            ).length,
-            arcCount: pArcs.length,
-            activeArcTitle: pArcs[0]?.title || undefined,
-            activeChapterNum: pChapters[0]?.chapter_num ?? p.current_chapter ?? 1,
-            coreRuleCount: pRules.filter(
-              (d) => coreRuleKeys.has(d.doc_key) && d.content_md.trim().length > 0,
-            ).length,
-            skillCount: pRules.filter(
-              (d) => d.doc_key.startsWith('skill_') && d.content_md.trim().length > 0,
-            ).length,
-          };
-        } catch {
-          // Skip unavailable project stats without blocking UI
-        }
-      }
-      if (!cancelled) {
-        setOtherProjectsStats(next);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSheet, projects, project]);
+  }, [chapters, activeChapter]);
 
   const activeRpgState = useMemo(
     () => rpgStates.find((r) => r.is_current) ?? rpgStates[0] ?? null,
@@ -620,6 +527,52 @@ export default function App() {
     setPipelineRuns,
     setChapters,
     persistChapter,
+    showToast,
+  });
+
+  const freeChat = useFreeChat({
+    project,
+    chapter: activeChapter,
+    activeArc,
+    ruleDocs,
+    codexEntries,
+    settings,
+  });
+
+  const [agentStudioMode, setAgentStudioMode] = useState<'pipeline' | 'free_chat'>('pipeline');
+  const [agentPipelineNote, setAgentPipelineNote] = useState<string>('');
+
+  useEffect(() => {
+    setAgentPipelineNote('');
+  }, [activeChapterId]);
+
+  const isAnyAgentBusy = isPipelineRunning || freeChat.isFreeChatStreaming;
+
+  const {
+    activeProjectStats,
+    projectStatsMap,
+    handleSelectProject,
+    handleCreateProject,
+    handleRenameProject,
+    handleDeleteProject,
+  } = useProjectManager({
+    adapterRef,
+    activeSheet,
+    projects,
+    project,
+    ruleDocs,
+    codexEntries,
+    chapters,
+    arcs,
+    activeArc,
+    activeChapter,
+    setProjects,
+    setProject,
+    setActiveSheet,
+    flushPendingChapterSaves,
+    abortActivePipeline,
+    stopFreeChat: freeChat.handleStopFreeChat,
+    loadProjectData,
     showToast,
   });
 
@@ -697,357 +650,47 @@ export default function App() {
     showToast,
   ]);
 
-  // ArcSheet handlers
-  const handleCreateChapter = useCallback(
-    async (arcCode: string, customTitle?: string) => {
-      if (!project || !adapterRef.current) return;
-      const maxNum = chapters.reduce((acc, c) => Math.max(acc, c.chapter_num), 0);
-      const nextNum = maxNum + 1;
-      const cleanedTitle = (customTitle ?? '').trim().replace(/^chương\s*\d+\s*[:.\-—]?\s*/i, '').trim();
-      const created: ChapterRecord = {
-        id: createUuid(),
-        project_id: project.id,
-        arc_code: arcCode,
-        chapter_num: nextNum,
-        title: cleanedTitle || 'Chưa đặt tên',
-        status: 'outlining',
-        outline_json: {
-          pov_code: '',
-          tone: 'tone_1',
-          premise: 'Khởi tạo nhịp mới từ đề cương.',
-          cliffhanger_goal: 'Mở móc xích sang chương kế tiếp.',
-          scene_cards: [],
-        },
-        scenes_json: [],
-        ai_clean_draft: '',
-        human_final_draft: '',
-        summary_short: '',
-        no_repeat_checklist: '',
-        bridge_excerpt: '',
-        delta_log: [],
-        word_count: 0,
-        locked_at: null,
-      };
-      await adapterRef.current.saveChapter(created);
-      setChapters((prev) => [...prev, created]);
-      setActiveChapterId(created.id);
-      setActiveSheet('write');
-      showToast(`Đã tạo Chương ${nextNum}.`);
-    },
-    [project, chapters, showToast],
-  );
-
-  const handleRenameChapter = useCallback(
-    async (chapterId: string, newTitle: string) => {
-      const target = chapters.find((c) => c.id === chapterId);
-      if (!target || !adapterRef.current) return;
-      const cleaned = newTitle.trim().replace(/^chương\s*\d+\s*[:.\-—]?\s*/i, '').trim() || 'Chưa đặt tên';
-      if (cleaned === target.title) return;
-      const updated: ChapterRecord = { ...target, title: cleaned };
-      await adapterRef.current.saveChapter(updated);
-      setChapters((prev) => prev.map((c) => (c.id === chapterId ? updated : c)));
-      showToast(`Đã đổi tên Chương ${target.chapter_num}: ${cleaned}`);
-    },
-    [chapters, showToast],
-  );
-
-  const handleDeleteChapter = useCallback(
-    async (chapterId: string) => {
-      if (chapters.length <= 1) {
-        showToast('Không thể xóa chương duy nhất còn lại.');
-        return;
-      }
-      const target = chapters.find((c) => c.id === chapterId);
-      if (!target || !adapterRef.current) return;
-      await adapterRef.current.deleteChapter(chapterId);
-      const remaining = chapters.filter((c) => c.id !== chapterId);
-      setChapters(remaining);
-      if (activeChapterId === chapterId) {
-        const idx = chapters.findIndex((c) => c.id === chapterId);
-        const fallback = remaining[Math.max(0, Math.min(idx, remaining.length - 1))];
-        if (fallback) setActiveChapterId(fallback.id);
-      }
-      showToast(`Đã xóa Chương ${target.chapter_num}.`);
-    },
-    [chapters, activeChapterId, showToast],
-  );
-
-  const handleUploadArcMarkdown = useCallback(
-    async (updatedArc: ArcOutlineRecord, _parsedWarnings: string[]) => {
-      if (!project || !adapterRef.current) return;
-      const prevArc = arcs.find((a) => a.id === updatedArc.id) ?? activeArc;
-      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
-      const snap = await createAtomicBackupSnapshot(adapterRef.current, {
-        projectId: project.id,
-        triggerReason: `pre_upload_${updatedArc.arc_code}`,
-        chapterNum: activeChapter?.chapter_num ?? null,
-        codexEntries,
-        knowledgeMatrix,
-        rpgStates,
-        activeArcOutline: prevArc,
-        chapter: activeChapter,
-      });
-      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
-      await adapterRef.current.saveArcOutline(updatedArc);
-      setArcs((prev) => prev.map((a) => (a.id === updatedArc.id ? updatedArc : a)));
-      showToast(`Đã sao lưu pre_upload_${updatedArc.arc_code} & cập nhật raw_md.`);
-    },
-    [project, arcs, activeArc, activeChapter, codexEntries, knowledgeMatrix, rpgStates, showToast],
-  );
-
-  const handleSyncSection1ToCodex = useCallback(
-    async (arc: ArcOutlineRecord) => {
-      if (!project || !adapterRef.current) {
-        return { codexCount: 0, knowledgeCount: 0 };
-      }
-      const { buildSection1SyncPayload } = await import('./engines/markdownArcParser');
-      const { codexToUpsert, knowledgeToUpsert } = buildSection1SyncPayload({
-        arc,
-        projectId: project.id,
-        existingCodex: codexEntries,
-        existingKnowledge: knowledgeMatrix,
-      });
-
-      for (const entry of codexToUpsert) {
-        await adapterRef.current.saveCodexEntry(entry);
-      }
-      for (const km of knowledgeToUpsert) {
-        await adapterRef.current.saveKnowledgeEntry(km);
-      }
-
-      if (codexToUpsert.length > 0) {
-        setCodexEntries((prev) => {
-          const next = [...prev];
-          for (const entry of codexToUpsert) {
-            const idx = next.findIndex((c) => c.id === entry.id || c.code === entry.code);
-            if (idx >= 0) next[idx] = entry;
-            else next.unshift(entry);
-          }
-          return next;
-        });
-      }
-
-      if (knowledgeToUpsert.length > 0) {
-        setKnowledgeMatrix((prev) => {
-          const next = [...prev];
-          for (const km of knowledgeToUpsert) {
-            const idx = next.findIndex(
-              (k) => k.id === km.id || k.secret_code === km.secret_code,
-            );
-            if (idx >= 0) next[idx] = km;
-            else next.unshift(km);
-          }
-          return next;
-        });
-      }
-
-      showToast(
-        `Đồng bộ Section I (${arc.arc_code}): +${codexToUpsert.length} Codex · +${knowledgeToUpsert.length} Knowledge Matrix.`,
-      );
-      return {
-        codexCount: codexToUpsert.length,
-        knowledgeCount: knowledgeToUpsert.length,
-      };
-    },
-    [project, codexEntries, knowledgeMatrix, showToast],
-  );
-
-  const handleCreateArc = useCallback(
-    async (input: {
-      arc_code: string;
-      title: string;
-      era: ArcEra;
-      map_mode: ArcMapMode;
-    }): Promise<ArcOutlineRecord | null> => {
-      if (!project || !adapterRef.current) return null;
-      const templateMd = `# ${input.arc_code} ${input.title}
-Era: ${input.era}
-MapMode: ${input.map_mode}
-
-## I. Phục bút & Ma trận Tri thức (Foreshadowing & Knowledge Matrix)
-### Bảng Phục Bút (F-xxx)
-| Mã | Nội dung Phục bút | Trạng thái | Điểm nổ dự kiến |
-| :--- | :--- | :--- | :--- |
-| F-101 | Phục bút mở đầu cho ${input.title}. | open | Ch.TBD |
-
-### Ma Trận Tri Thức (ĐÃ BIẾT / CHƯA BIẾT)
-| Mã bí mật | Sự thật cốt lõi | ĐÃ BIẾT | CHƯA BIẾT (CẤM LỘ) |
-| :--- | :--- | :--- | :--- |
-| SEC_NEW | Ghi chú sự thật cốt lõi của chặng. | CHAR_SUPPORT (Ch.1) | CHAR_POV |
-
-## II. Biến động nhân vật (Character Delta)
-- CHAR_POV: Trạng thái mục tiêu mới tại ${input.title}.
-
-## III. Cụm diễn biến (Beat Clusters)
-| Cụm | Nhịp & Diễn biến cốt lõi | Tông | Hook & Điểm mù POV |
-| :--- | :--- | :--- | :--- |
-| Cụm 1 | [»] Mở màn chặng ${input.arc_code}. | T2 | Hook: Mồi câu cuối cụm 1. |
-
-## IV. Bản đồ & Quy luật đặc thù (Map Summary & Exclusive Laws)
-Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
-- [W1] Quy Luật Đặc Thù 1 — Ràng buộc cứng của bản đồ mới.`;
-
-      const { parseV2ArcMarkdown } = await import('./engines/markdownArcParser');
-      const parsed = parseV2ArcMarkdown(templateMd, input);
-      const created: ArcOutlineRecord = {
-        id: createUuid(),
-        project_id: project.id,
-        era: input.era,
-        arc_code: input.arc_code,
-        title: input.title,
-        map_mode: input.map_mode,
-        status: 'upcoming',
-        raw_md: templateMd,
-        parsed_sections: parsed.parsed_sections,
-        updated_at: new Date().toISOString(),
-      };
-      await adapterRef.current.saveArcOutline(created);
-      setArcs((prev) => [...prev, created]);
-      showToast(`Đã tạo Sub-Arc độc lập ${created.arc_code}.`);
-      return created;
-    },
-    [project, showToast],
-  );
-
-  // Codex / Knowledge / RPG / Vault handlers
-  const handleSaveCodexEntry = useCallback(
-    async (entry: CodexEntry) => {
-      if (!adapterRef.current) return;
-      await adapterRef.current.saveCodexEntry(entry);
-      setCodexEntries((prev) => {
-        const exists = prev.some((c) => c.id === entry.id);
-        return exists ? prev.map((c) => (c.id === entry.id ? entry : c)) : [entry, ...prev];
-      });
-      showToast(`Đã lưu Codex ${entry.code}.`);
-    },
-    [showToast],
-  );
-
-  const handleDeleteCodexEntry = useCallback(
-    async (entryId: string) => {
-      if (!adapterRef.current) return;
-      await adapterRef.current.deleteCodexEntry(entryId);
-      setCodexEntries((prev) => prev.filter((c) => c.id !== entryId));
-      showToast('Đã xóa hồ sơ Codex.');
-    },
-    [showToast],
-  );
-
-  const handleSaveKnowledgeEntry = useCallback(
-    async (entry: KnowledgeMatrixEntry) => {
-      if (!adapterRef.current) return;
-      await adapterRef.current.saveKnowledgeEntry(entry);
-      setKnowledgeMatrix((prev) => {
-        const exists = prev.some((k) => k.id === entry.id);
-        return exists ? prev.map((k) => (k.id === entry.id ? entry : k)) : [entry, ...prev];
-      });
-      showToast(`Đã cập nhật Knowledge Matrix ${entry.secret_code}.`);
-    },
-    [showToast],
-  );
-
-  const handleDeleteKnowledgeEntry = useCallback(
-    async (entryId: string) => {
-      if (!adapterRef.current) return;
-      await adapterRef.current.deleteKnowledgeEntry(entryId);
-      setKnowledgeMatrix((prev) => prev.filter((k) => k.id !== entryId));
-      showToast('Đã xóa mục Ma trận nhận thức.');
-    },
-    [showToast],
-  );
-
-  const handleSaveRpgState = useCallback(
-    async (state: RpgStateRecord) => {
-      if (!adapterRef.current) return;
-      await adapterRef.current.saveRpgState(state);
-      setRpgStates((prev) => {
-        const exists = prev.some((r) => r.id === state.id || (r.entity_code === state.entity_code && r.chapter_num === state.chapter_num));
-        return exists
-          ? prev.map((r) =>
-              r.id === state.id || (r.entity_code === state.entity_code && r.chapter_num === state.chapter_num)
-                ? state
-                : r,
-            )
-          : [...prev, state];
-      });
-      showToast(`Đã lưu chỉ số ${state.entity_code}.`);
-    },
-    [showToast],
-  );
-
-  const handleCreateManualBackup = useCallback(async () => {
-    if (!project || !adapterRef.current) return;
-    const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
-    const snap = await createAtomicBackupSnapshot(adapterRef.current, {
-      projectId: project.id,
-      triggerReason: `manual_backup_ch${activeChapter?.chapter_num ?? project.current_chapter}`,
-      chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
-      codexEntries,
-      knowledgeMatrix,
-      rpgStates,
-      activeArcOutline: activeArc,
-      chapter: activeChapter,
-      ruleDocs,
-    });
-    setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
-    showToast('Đã chụp Backup Vault thành công.');
-  }, [
+  const {
+    handleCreateChapter,
+    handleRenameChapter,
+    handleDeleteChapter,
+    handleAssignChapterArc,
+    handleUploadArcMarkdown,
+    handleSyncSection1ToCodex,
+    handleCreateArc,
+    handleSaveCodexEntry,
+    handleDeleteCodexEntry,
+    handleSaveKnowledgeEntry,
+    handleDeleteKnowledgeEntry,
+    handleSaveRpgState,
+    handleCreateManualBackup,
+    handleRestoreBackup,
+    handleDeleteBackup,
+    handleClearOldBackups,
+  } = useVaultCrudHandlers({
+    adapterRef,
     project,
     activeChapter,
+    activeChapterId,
+    chapters,
+    arcs,
+    activeArc,
     codexEntries,
     knowledgeMatrix,
     rpgStates,
-    activeArc,
     ruleDocs,
+    backupSnapshots,
+    setChapters,
+    setActiveChapterId,
+    setActiveSheet,
+    setArcs,
+    setCodexEntries,
+    setKnowledgeMatrix,
+    setRpgStates,
+    setRuleDocs,
+    setBackupSnapshots,
     showToast,
-  ]);
-
-  const handleRestoreBackup = useCallback(
-    async (snapshot: BackupSnapshotRecord) => {
-      if (!adapterRef.current) return;
-      const { restoreBackupSnapshot } = await import('./engines/backupVault');
-      const restored = await restoreBackupSnapshot(adapterRef.current, snapshot);
-      setCodexEntries(restored.codexEntries);
-      setKnowledgeMatrix(restored.knowledgeMatrix);
-      setRpgStates(restored.rpgStates);
-      if (restored.activeArcOutline) {
-        const arc = restored.activeArcOutline;
-        setArcs((prev) => prev.map((a) => (a.id === arc.id ? arc : a)));
-      }
-      if (restored.chapter) {
-        const ch = restored.chapter;
-        setChapters((prev) => prev.map((c) => (c.id === ch.id ? ch : c)));
-      }
-      if (restored.ruleDocs && restored.ruleDocs.length > 0) {
-        setRuleDocs(restored.ruleDocs);
-      }
-      showToast(`Đã khôi phục toàn bộ trạng thái từ ${snapshot.trigger_reason}.`);
-    },
-    [showToast],
-  );
-
-  const handleDeleteBackup = useCallback(
-    async (snapshotId: string) => {
-      if (!adapterRef.current) return;
-      await adapterRef.current.deleteBackupSnapshot(snapshotId);
-      setBackupSnapshots((prev) => prev.filter((s) => s.id !== snapshotId));
-      showToast('Đã xóa bản sao lưu.');
-    },
-    [showToast],
-  );
-
-  const handleClearOldBackups = useCallback(async () => {
-    if (!adapterRef.current) return;
-    const sorted = [...backupSnapshots].sort(
-      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-    );
-    const keepIds = new Set(sorted.slice(0, 3).map((s) => s.id));
-    const toDelete = sorted.slice(3);
-    if (toDelete.length === 0) return;
-    await Promise.all(toDelete.map((s) => adapterRef.current!.deleteBackupSnapshot(s.id)));
-    setBackupSnapshots((prev) => prev.filter((s) => keepIds.has(s.id)));
-    showToast(`Đã dọn ${toDelete.length} bản sao lưu cũ (giữ 3 bản mới nhất).`);
-  }, [backupSnapshots, showToast]);
+  });
 
   // ReviewLockSheet handlers
   const handleApplyDeltaItem = useCallback(
@@ -1293,95 +936,34 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     [activeChapter, persistChapter, showToast],
   );
 
-  const handleQuickAddBannedPhrase = useCallback(
-    async (entry: QuickBanEntry) => {
-      if (!project || !adapterRef.current) return;
-      const phrase = entry.phrase.trim();
-      if (!phrase) return;
-
-      const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const existing00d = ruleDocs.find((d) => d.doc_key === '00d');
-      const baseStructured: StructuredRuleItem[] = Array.isArray(existing00d?.structured_json)
-        ? [...existing00d.structured_json]
-        : existing00d
-          ? [...(compileStructuredRulesForDoc('00d', existing00d.content_md) ?? [])]
-          : [];
-
-      const phraseLower = phrase.toLowerCase();
-      const replacements =
-        entry.mode === 'delete'
-          ? ['']
-          : entry.replacement
-              .split('/')
-              .map((s) => s.trim())
-              .filter(Boolean);
-
-      const nextUserRuleIndex = baseStructured.filter((r) => r.code.startsWith('00d.U')).length + 1;
-      const newRule: StructuredRuleItem = {
-        id: `manual_ban_${createUuid().slice(0, 8)}`,
-        code: `00d.U${nextUserRuleIndex}`,
-        label: phrase,
-        pattern: escapeRx(phrase),
-        flags: 'giu',
-        severity: 'error',
-        replacements,
-        note:
-          entry.note?.trim() ||
-          (entry.mode === 'delete'
-            ? 'Tự động xóa bỏ cụm từ cấm (thêm nhanh)'
-            : `Thay bằng: ${replacements.join(' / ')}`),
-      };
-
-      const dupIdx = baseStructured.findIndex(
-        (r) => r.label.trim().toLowerCase() === phraseLower || r.pattern === newRule.pattern,
-      );
-      const nextStructured =
-        dupIdx >= 0
-          ? baseStructured.map((r, i) => (i === dupIdx ? { ...r, ...newRule, id: r.id, code: r.code } : r))
-          : [...baseStructured, newRule];
-
-      const mdLine =
-        entry.mode === 'delete'
-          ? `- "${phrase}" → "" (tự động xóa bỏ)`
-          : `- "${phrase}" → "${replacements.join(' / ')}"`;
-
-      const prevMd = existing00d?.content_md ?? '# 00d. Danh sách từ cấm';
-      const nextMd = prevMd.includes('### Cụm từ cấm thêm nhanh')
-        ? `${prevMd.trimEnd()}\n${mdLine}`
-        : `${prevMd.trimEnd()}\n\n### Cụm từ cấm thêm nhanh\n${mdLine}`;
-
-      const updatedDoc: RuleDocRecord = existing00d
-        ? {
-            ...existing00d,
-            content_md: nextMd,
-            structured_json: nextStructured,
-            updated_at: new Date().toISOString(),
-          }
-        : {
-            id: createUuid(),
-            project_id: project.id,
-            doc_key: '00d',
-            title: '00d. Danh sách từ cấm',
-            content_md: nextMd,
-            structured_json: nextStructured,
-            updated_at: new Date().toISOString(),
-          };
-
-      await adapterRef.current.saveRuleDoc(updatedDoc);
-      setRuleDocs((prev) => {
-        const idx = prev.findIndex((d) => d.id === updatedDoc.id || d.doc_key === '00d');
-        const next =
-          idx >= 0 ? prev.map((d, i) => (i === idx ? updatedDoc : d)) : [...prev, updatedDoc];
-        return next.sort((a, b) => a.doc_key.localeCompare(b.doc_key));
-      });
-      showToast(
-        entry.mode === 'delete'
-          ? `Đã thêm "${phrase}" (tự động xóa bỏ) vào 00d.`
-          : `Đã thêm "${phrase}" → "${replacements.join(' / ')}" vào 00d.`,
-      );
-    },
-    [project, ruleDocs, showToast],
-  );
+  const {
+    handleQuickAddBannedPhrase,
+    handleSeedDefaultSkills,
+    handleImportRuleDocFromDrive,
+    handlePushBackupToDrive,
+    handleCommitBatchDocs,
+    handleImportCodex01Items,
+    handleImportLawCodexItems,
+  } = useWorkspaceImportHandlers({
+    adapterRef,
+    project,
+    activeChapter,
+    chapters,
+    ruleDocs,
+    codexEntries,
+    knowledgeMatrix,
+    rpgStates,
+    arcs,
+    activeArc,
+    setRuleDocs,
+    setCodexEntries,
+    setKnowledgeMatrix,
+    setRpgStates,
+    setArcs,
+    setChapters,
+    setBackupSnapshots,
+    showToast,
+  });
 
   const handleSaveSettings = useCallback(
     async (next: StudioSettings) => {
@@ -1417,576 +999,6 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     });
   }, []);
 
-  const handleSeedDefaultSkills = useCallback(
-    async (overwrite = false): Promise<number> => {
-      if (!project || !adapterRef.current) return 0;
-      const { buildDefaultSkillRuleDocs } = await import('./storage/defaultAppSkills');
-      const toSave = buildDefaultSkillRuleDocs(project.id, ruleDocs, overwrite);
-      if (toSave.length === 0) return 0;
-      const nextRules = [...ruleDocs];
-      for (const doc of toSave) {
-        await adapterRef.current.saveRuleDoc(doc);
-        const idx = nextRules.findIndex((d) => d.doc_key === doc.doc_key);
-        if (idx >= 0) nextRules[idx] = doc;
-        else nextRules.push(doc);
-      }
-      setRuleDocs(nextRules.sort((a, b) => a.doc_key.localeCompare(b.doc_key)));
-      showToast(`Đã nạp ${toSave.length} Skill mẫu vào Tài liệu luật (sửa tự do không cần sửa code).`);
-      return toSave.length;
-    },
-    [project, ruleDocs, showToast],
-  );
-
-  const handleImportRuleDocFromDrive = useCallback(
-    async (doc: RuleDocRecord, sourceName: string) => {
-      if (!project || !adapterRef.current) return;
-      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
-      const snap = await createAtomicBackupSnapshot(adapterRef.current, {
-        projectId: project.id,
-        triggerReason: `pre_drive_rule_${doc.doc_key}`,
-        chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
-        codexEntries,
-        knowledgeMatrix,
-        rpgStates,
-        activeArcOutline: activeArc,
-        chapter: activeChapter,
-        ruleDocs,
-      });
-      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
-      const compiled = compileStructuredRulesForDoc(doc.doc_key, doc.content_md);
-      const normalizedDoc: RuleDocRecord = {
-        ...doc,
-        structured_json: compiled ?? doc.structured_json,
-      };
-      await adapterRef.current.saveRuleDoc(normalizedDoc);
-      setRuleDocs((prev) => {
-        const idx = prev.findIndex(
-          (d) => d.id === normalizedDoc.id || d.doc_key === normalizedDoc.doc_key,
-        );
-        const next =
-          idx >= 0 ? prev.map((d, i) => (i === idx ? normalizedDoc : d)) : [...prev, normalizedDoc];
-        return next.sort((a, b) => a.doc_key.localeCompare(b.doc_key));
-      });
-      showToast(
-        `Đã chụp Vault (pre_drive_rule_${doc.doc_key}) & nạp "${sourceName}" vào ${doc.doc_key.toUpperCase()}.`,
-      );
-    },
-    [
-      project,
-      activeChapter,
-      codexEntries,
-      knowledgeMatrix,
-      rpgStates,
-      activeArc,
-      ruleDocs,
-      showToast,
-    ],
-  );
-
-  const handlePushBackupToDrive = useCallback(
-    async (config: DriveBridgeConfig) => {
-      if (!adapterRef.current || !activeChapter) {
-        throw new Error('Workspace chưa sẵn sàng để sao lưu.');
-      }
-      const dump = await adapterRef.current.exportAll();
-      const { saveDriveBackup } = await import('./engines/driveSyncClient');
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const filename = `novelforge-backup-ch${activeChapter.chapter_num}-${stamp}.json`;
-      const res = await saveDriveBackup(config, {
-        filename,
-        content: JSON.stringify(dump, null, 2),
-        mimeType: 'application/json',
-      });
-      showToast(`Đã lưu backup "${res.name}" lên Google Drive.`);
-      return { name: res.name, url: res.url };
-    },
-    [activeChapter, showToast],
-  );
-
-  const handleCommitBatchDocs = useCallback(
-    async (docs: DriveDocMarkdownResult[]) => {
-      if (!project || !adapterRef.current) {
-        throw new Error('Workspace chưa sẵn sàng.');
-      }
-
-      const snapshotReason = `pre_drive_batch_ch${activeChapter?.chapter_num ?? project.current_chapter}`;
-      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
-      const snap = await createAtomicBackupSnapshot(adapterRef.current, {
-        projectId: project.id,
-        triggerReason: snapshotReason,
-        chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
-        codexEntries,
-        knowledgeMatrix,
-        rpgStates,
-        activeArcOutline: activeArc,
-        chapter: activeChapter,
-        ruleDocs,
-      });
-      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
-
-      let updatedRules = 0;
-      let updatedArcs = 0;
-      const codexDocs: typeof docs = [];
-      const nextRules = [...ruleDocs];
-      const nextArcs = [...arcs];
-
-      for (const doc of docs) {
-        if (doc.docType === 'rule_doc' && doc.suggestedKey) {
-          const docKey = doc.suggestedKey as RuleDocRecord['doc_key'];
-          const idx = nextRules.findIndex((r) => r.doc_key === docKey);
-          const now = new Date().toISOString();
-          const compiled = compileStructuredRulesForDoc(docKey, doc.markdown);
-          if (idx >= 0) {
-            const updated: RuleDocRecord = {
-              ...nextRules[idx],
-              content_md: doc.markdown,
-              structured_json: compiled ?? nextRules[idx].structured_json,
-              updated_at: now,
-            };
-            await adapterRef.current.saveRuleDoc(updated);
-            nextRules[idx] = updated;
-          } else {
-            const created: RuleDocRecord = {
-              id: createUuid(),
-              project_id: project.id,
-              doc_key: docKey,
-              title: doc.name,
-              content_md: doc.markdown,
-              structured_json: compiled,
-              updated_at: now,
-            };
-            await adapterRef.current.saveRuleDoc(created);
-            nextRules.push(created);
-          }
-          updatedRules += 1;
-        } else if (doc.docType === 'arc_outline') {
-          const { parseV2ArcMarkdown } = await import('./engines/markdownArcParser');
-          const key = doc.suggestedKey || '03.';
-          const existingIdx = nextArcs.findIndex((a) => a.arc_code === key);
-          const fallbackMeta =
-            existingIdx >= 0
-              ? {
-                  title: nextArcs[existingIdx].title,
-                  arc_code: nextArcs[existingIdx].arc_code,
-                  era: nextArcs[existingIdx].era,
-                  map_mode: nextArcs[existingIdx].map_mode,
-                }
-              : {
-                  title: doc.name.replace(/\.(md|markdown|txt)$/i, ''),
-                  arc_code: key,
-                  era: 'Kỷ Nguyên II' as ArcEra,
-                  map_mode: 'SAME_MAP' as ArcMapMode,
-                };
-          const parsed = parseV2ArcMarkdown(doc.markdown, fallbackMeta);
-          const savedArc: ArcOutlineRecord =
-            existingIdx >= 0
-              ? {
-                  ...nextArcs[existingIdx],
-                  title: parsed.title,
-                  arc_code: parsed.arc_code,
-                  era: parsed.era,
-                  map_mode: parsed.map_mode,
-                  raw_md: doc.markdown,
-                  parsed_sections: parsed.parsed_sections,
-                  updated_at: new Date().toISOString(),
-                }
-              : {
-                  id: createUuid(),
-                  project_id: project.id,
-                  title: parsed.title,
-                  arc_code: parsed.arc_code,
-                  era: parsed.era,
-                  map_mode: parsed.map_mode,
-                  status: 'upcoming',
-                  raw_md: doc.markdown,
-                  parsed_sections: parsed.parsed_sections,
-                  updated_at: new Date().toISOString(),
-                };
-          await adapterRef.current.saveArcOutline(savedArc);
-          if (existingIdx >= 0) nextArcs[existingIdx] = savedArc;
-          else nextArcs.push(savedArc);
-          updatedArcs += 1;
-        } else if (doc.docType === 'codex_01') {
-          codexDocs.push(doc);
-        }
-      }
-
-      if (updatedRules > 0) setRuleDocs(nextRules);
-      if (updatedArcs > 0) setArcs(nextArcs);
-      showToast(
-        `Đồng bộ Drive xong: ${updatedRules} Rule Docs · ${updatedArcs} Sub-Arc (đã chụp ${snapshotReason}).`,
-      );
-      return { updatedRules, updatedArcs, codexDocs, snapshotReason };
-    },
-    [
-      project,
-      activeChapter,
-      codexEntries,
-      knowledgeMatrix,
-      rpgStates,
-      activeArc,
-      ruleDocs,
-      arcs,
-      showToast,
-    ],
-  );
-
-  const handleImportCodex01Items = useCallback(
-    async (
-      items: ParsedCodex01Item[],
-      sourceName: string,
-      parsedProfile?: ParsedHotProfile01,
-      options?: { createBackup?: boolean },
-    ) => {
-      if (!project || !adapterRef.current) return 0;
-
-      if (options?.createBackup) {
-        const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
-        const snap = await createAtomicBackupSnapshot(adapterRef.current, {
-          projectId: project.id,
-          triggerReason: `pre_import_01_ch${activeChapter?.chapter_num ?? project.current_chapter}`,
-          chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
-          codexEntries,
-          knowledgeMatrix,
-          rpgStates,
-          activeArcOutline: activeArc,
-          chapter: activeChapter,
-          ruleDocs,
-        });
-        setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
-      }
-
-      const nextCodex = [...codexEntries];
-      const now = new Date().toISOString();
-      let count = 0;
-
-      for (const it of items) {
-        const idx = nextCodex.findIndex((c) => c.code.toUpperCase() === it.code.toUpperCase());
-        if (idx >= 0) {
-          const prev = nextCodex[idx];
-          const updated: CodexEntry = {
-            ...prev,
-            name: it.name || prev.name,
-            category: it.category || prev.category,
-            status: it.status || prev.status,
-            one_line_index: it.one_line_index || prev.one_line_index,
-            public_layer: it.public_layer || prev.public_layer,
-            secret_layer: it.secret_layer || prev.secret_layer,
-            voice_speech: it.voice_speech || prev.voice_speech,
-            current_state: it.current_state || prev.current_state,
-            aliases: it.aliases?.length
-              ? Array.from(new Set([...prev.aliases, ...it.aliases]))
-              : prev.aliases,
-            metadata: it.metadata
-              ? { ...prev.metadata, ...it.metadata, source: sourceName }
-              : { ...prev.metadata, source: sourceName },
-            updated_at: now,
-          };
-          await adapterRef.current.saveCodexEntry(updated);
-          nextCodex[idx] = updated;
-        } else {
-          const category: CodexEntry['category'] =
-            it.category ??
-            (it.code === 'REL_MATRIX' || it.code.startsWith('REL_')
-              ? 'relationship'
-              : it.code.startsWith('LOC_')
-                ? 'location'
-                : it.code.startsWith('ITEM_')
-                  ? 'item'
-                  : it.code.startsWith('LAW_') || it.code.startsWith('W')
-                    ? 'mechanic_law'
-                    : it.code.startsWith('F-')
-                      ? 'foreshadowing'
-                      : it.code.startsWith('FAC_')
-                        ? 'faction'
-                        : 'character');
-          const created: CodexEntry = {
-            id: createUuid(),
-            project_id: project.id,
-            code: it.code,
-            category,
-            name: it.name || it.code,
-            aliases: it.aliases ?? [it.name || it.code],
-            status: it.status ?? 'active',
-            one_line_index: (it.one_line_index || it.current_state || it.name).slice(0, 115),
-            public_layer: it.public_layer || it.current_state || '',
-            secret_layer: it.secret_layer || '',
-            voice_speech: it.voice_speech || '',
-            current_state: it.current_state || '',
-            metadata: { ...(it.metadata ?? {}), source: sourceName },
-            updated_at: now,
-          };
-          await adapterRef.current.saveCodexEntry(created);
-          nextCodex.unshift(created);
-        }
-        count += 1;
-      }
-      if (count > 0) setCodexEntries(nextCodex);
-
-      // Import Mục II RPG stats, skills, currency, and inventory into rpg_state
-      if (parsedProfile?.rpgProfile) {
-        const rp = parsedProfile.rpgProfile;
-        const targetChapter = rp.chapter_num ?? activeChapter?.chapter_num ?? project.current_chapter;
-        const existingRpg =
-          rpgStates.find((r) => r.is_current && r.entity_code === rp.entity_code) ??
-          rpgStates.find((r) => r.is_current) ??
-          rpgStates[0] ??
-          null;
-
-        const nextRpg: RpgStateRecord = existingRpg
-          ? {
-              ...existingRpg,
-              entity_code: rp.entity_code || existingRpg.entity_code,
-              chapter_num: targetChapter,
-              is_current: true,
-              age: rp.age ?? existingRpg.age,
-              realm: rp.realm ?? existingRpg.realm,
-              stats: rp.stats
-                ? {
-                    ...rp.stats,
-                    hidden_decimals: existingRpg.stats.hidden_decimals ?? {},
-                  }
-                : existingRpg.stats,
-              stat_caps: rp.stat_caps ?? existingRpg.stat_caps,
-              lilith_tier: rp.lilith_tier ?? existingRpg.lilith_tier,
-              skills: rp.skills && rp.skills.length > 0 ? rp.skills : existingRpg.skills,
-              techniques: rp.techniques && rp.techniques.length > 0 ? rp.techniques : existingRpg.techniques,
-              traits: rp.traits && rp.traits.length > 0 ? rp.traits : existingRpg.traits,
-              currency: rp.currency ?? existingRpg.currency,
-              inventory: rp.inventory && rp.inventory.length > 0 ? rp.inventory : existingRpg.inventory,
-            }
-          : {
-              id: createUuid(),
-              project_id: project.id,
-              entity_code: rp.entity_code || 'CHAR_MC',
-              chapter_num: targetChapter,
-              is_current: true,
-              age: rp.age ?? 20,
-              realm: rp.realm ?? '',
-              stats: {
-                str: rp.stats?.str ?? 10,
-                con: rp.stats?.con ?? 10,
-                agi: rp.stats?.agi ?? 10,
-                spi: rp.stats?.spi ?? 10,
-                hidden_decimals: {},
-              },
-              stat_caps: rp.stat_caps ?? { cap_bonus_pct: 0, current_cap: 40 },
-              lilith_tier: rp.lilith_tier ?? 0,
-              skills: rp.skills ?? [],
-              techniques: rp.techniques ?? [],
-              traits: rp.traits ?? [],
-              currency: rp.currency ?? { gold: 0, silver: 0, copper: 0, contribution: 0 },
-              inventory: rp.inventory ?? [],
-              created_at: now,
-            };
-
-        await adapterRef.current.saveRpgState(nextRpg);
-        setRpgStates((prev) => {
-          const exists = prev.some((r) => r.id === nextRpg.id);
-          return exists ? prev.map((r) => (r.id === nextRpg.id ? nextRpg : r)) : [nextRpg, ...prev];
-        });
-        count += 1;
-      }
-
-      // Import Mục I guardrails into knowledge_matrix (preserving entity bindings!)
-      if (parsedProfile?.guardrails?.length) {
-        const targetChNum =
-          parsedProfile.rpgProfile?.chapter_num ?? activeChapter?.chapter_num ?? project.current_chapter;
-        const nextKm = [...knowledgeMatrix];
-        for (const g of parsedProfile.guardrails) {
-          const mappedKnown = (g.known_by ?? []).map((entityCode) => ({
-            entity_code: entityCode.trim().toUpperCase(),
-            since_chapter: targetChNum,
-            note: `Nhập từ ${sourceName}`,
-          }));
-          const mappedUnknown = (g.unknown_to ?? []).map((u) => u.trim().toUpperCase());
-
-          const existIdx = nextKm.findIndex(
-            (k) =>
-              k.secret_code.trim().toUpperCase() === g.secret_code.trim().toUpperCase() ||
-              k.fact_summary.toLowerCase() === g.fact_summary.toLowerCase(),
-          );
-          if (existIdx >= 0) {
-            const prev = nextKm[existIdx];
-            const needsBindingUpdate =
-              (prev.known_by.length === 0 && mappedKnown.length > 0) ||
-              (prev.unknown_to.length === 0 && mappedUnknown.length > 0) ||
-              prev.fact_summary !== g.fact_summary;
-            if (needsBindingUpdate) {
-              const updatedKm: KnowledgeMatrixEntry = {
-                ...prev,
-                fact_summary: g.fact_summary,
-                known_by: prev.known_by.length > 0 ? prev.known_by : mappedKnown,
-                unknown_to: prev.unknown_to.length > 0 ? prev.unknown_to : mappedUnknown,
-                hard_guardrail: prev.hard_guardrail || g.hard_guardrail,
-                updated_at: now,
-              };
-              await adapterRef.current.saveKnowledgeEntry(updatedKm);
-              nextKm[existIdx] = updatedKm;
-              count += 1;
-            }
-          } else {
-            const entry: KnowledgeMatrixEntry = {
-              id: createUuid(),
-              project_id: project.id,
-              secret_code: g.secret_code,
-              fact_summary: g.fact_summary,
-              known_by: mappedKnown,
-              unknown_to: mappedUnknown,
-              hard_guardrail: g.hard_guardrail,
-              updated_at: now,
-            };
-            await adapterRef.current.saveKnowledgeEntry(entry);
-            nextKm.push(entry);
-            count += 1;
-          }
-        }
-        setKnowledgeMatrix(nextKm);
-      }
-
-      // Import Mục VI no_repeat_checklist & bridge_excerpt onto the latest chapter before activeChapter (or activeChapter if Ch.1)
-      if (parsedProfile && (parsedProfile.noRepeatChecklist || parsedProfile.bridgeExcerpt)) {
-        const prevChapters = chapters
-          .filter((c) => activeChapter && c.chapter_num < activeChapter.chapter_num)
-          .sort((a, b) => b.chapter_num - a.chapter_num);
-        const targetCh = prevChapters[0] ?? activeChapter;
-        if (targetCh) {
-          const updatedCh: ChapterRecord = {
-            ...targetCh,
-            no_repeat_checklist: parsedProfile.noRepeatChecklist || targetCh.no_repeat_checklist,
-            bridge_excerpt: parsedProfile.bridgeExcerpt || targetCh.bridge_excerpt,
-            summary_short: parsedProfile.latestChapterSummary || targetCh.summary_short,
-          };
-          await adapterRef.current.saveChapter(updatedCh);
-          setChapters((prev) => prev.map((c) => (c.id === updatedCh.id ? updatedCh : c)));
-        }
-      }
-
-      showToast(`Đã nạp ${count} mục từ "${sourceName}" vào Hồ sơ.`);
-      return count;
-    },
-    [
-      project,
-      codexEntries,
-      knowledgeMatrix,
-      rpgStates,
-      activeArc,
-      ruleDocs,
-      chapters,
-      activeChapter,
-      showToast,
-    ],
-  );
-
-  const handleImportLawCodexItems = useCallback(
-    async (
-      items: Array<{
-        code: string;
-        name: string;
-        aliases: string[];
-        one_line_index: string;
-        public_layer: string;
-        current_state: string;
-        section_heading: string;
-        source: '00b';
-      }>,
-      toArchiveCodes: string[],
-      sourceName: string,
-    ) => {
-      if (!project || !adapterRef.current) return 0;
-
-      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
-      const snap = await createAtomicBackupSnapshot(adapterRef.current, {
-        projectId: project.id,
-        triggerReason: `pre_import_00b_laws_ch${activeChapter?.chapter_num ?? project.current_chapter}`,
-        chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
-        codexEntries,
-        knowledgeMatrix,
-        rpgStates,
-        activeArcOutline: activeArc,
-        chapter: activeChapter,
-        ruleDocs,
-      });
-      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
-
-      const nextCodex = [...codexEntries];
-      const now = new Date().toISOString();
-      let count = 0;
-
-      for (const it of items) {
-        const idx = nextCodex.findIndex(
-          (c) => c.code.trim().toUpperCase() === it.code.trim().toUpperCase(),
-        );
-        if (idx >= 0) {
-          const prev = nextCodex[idx];
-          const updated: CodexEntry = {
-            ...prev,
-            category: 'mechanic_law',
-            name: it.name,
-            aliases: Array.from(new Set([...(prev.aliases ?? []), ...it.aliases])),
-            status: 'active',
-            one_line_index: it.one_line_index,
-            public_layer: it.public_layer,
-            current_state: it.current_state,
-            metadata: {
-              ...(prev.metadata ?? {}),
-              source: '00b',
-              section_heading: it.section_heading,
-              last_import_source: sourceName,
-            },
-            updated_at: now,
-          };
-          await adapterRef.current.saveCodexEntry(updated);
-          nextCodex[idx] = updated;
-        } else {
-          const created: CodexEntry = {
-            id: createUuid(),
-            project_id: project.id,
-            code: it.code,
-            category: 'mechanic_law',
-            name: it.name,
-            aliases: it.aliases,
-            status: 'active',
-            one_line_index: it.one_line_index,
-            public_layer: it.public_layer,
-            secret_layer: '',
-            voice_speech: '',
-            current_state: it.current_state,
-            metadata: {
-              source: '00b',
-              section_heading: it.section_heading,
-              last_import_source: sourceName,
-            },
-            updated_at: now,
-          };
-          await adapterRef.current.saveCodexEntry(created);
-          nextCodex.push(created);
-        }
-        count += 1;
-      }
-
-      const archiveSet = new Set(toArchiveCodes.map((c) => c.trim().toUpperCase()));
-      for (let i = 0; i < nextCodex.length; i += 1) {
-        if (archiveSet.has(nextCodex[i].code.trim().toUpperCase())) {
-          const archived: CodexEntry = {
-            ...nextCodex[i],
-            status: 'archived',
-            updated_at: now,
-          };
-          await adapterRef.current.saveCodexEntry(archived);
-          nextCodex[i] = archived;
-        }
-      }
-
-      setCodexEntries(nextCodex);
-      showToast(
-        `Đã đồng bộ ${count} thẻ Luật (LAW_*)${toArchiveCodes.length ? `, lưu trữ ${toArchiveCodes.length} thẻ cũ` : ''}.`,
-      );
-      return count;
-    },
-    [project, codexEntries, knowledgeMatrix, rpgStates, activeArc, ruleDocs, activeChapter, showToast],
-  );
-
   const handleSyncLocalToCloud = useCallback(async (url: string, anonKey: string) => {
     if (!localAdapterRef.current) return;
     const { SupabaseAdapter } = await import('./storage/SupabaseAdapter');
@@ -1997,7 +1009,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
   if (loading || !pinChecked) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8F7F4] dark:bg-[#141414] text-neutral-600 dark:text-[#A6ADB9] text-sm font-display">
+      <div className="min-h-[100dvh] flex items-center justify-center nf-canvas-bg text-[#6F5F4B] dark:text-[#A6ADB9] oled:text-[#A1A1AA] text-sm font-display">
         Đang khởi tạo không gian viết...
       </div>
     );
@@ -2013,163 +1025,18 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
   if (loadError || !project || !activeChapter) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F8F7F4] dark:bg-[#141414] text-center">
+      <div className="min-h-[100dvh] flex items-center justify-center p-6 nf-canvas-bg text-center">
         <div className="max-w-sm space-y-3">
-          <h1 className="font-display text-lg font-semibold text-neutral-900 dark:text-[#F5F5F5]">
+          <h1 className="font-display text-lg font-semibold text-[#2A2117] dark:text-[#F5F5F5] oled:text-white">
             Không thể mở NovelForge
           </h1>
-          <p className="text-xs text-neutral-500 dark:text-[#A1A1AA]">
+          <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] oled:text-[#A1A1AA]">
             {loadError || 'Thiếu dữ liệu khởi tạo.'}
           </p>
         </div>
       </div>
     );
   }
-
-  const handleSelectProject = async (targetProjectId: string) => {
-    const adapter = adapterRef.current;
-    if (!adapter) return;
-    if (project && project.id === targetProjectId) {
-      setActiveSheet('write');
-      return;
-    }
-    const target = projects.find((p) => p.id === targetProjectId);
-    if (!target) return;
-    await flushPendingChapterSaves();
-    abortActivePipeline();
-    await loadProjectData(adapter, target);
-    setActiveSheet('write');
-    window.scrollTo({ top: 0, behavior: 'auto' });
-    showToast(`Đã chuyển sang dự án "${target.title}".`);
-  };
-
-  const handleCreateProject = async (payload: {
-    title: string;
-    inworldDate: string;
-    inheritSkills: boolean;
-  }) => {
-    const adapter = adapterRef.current;
-    if (!adapter) return;
-    await flushPendingChapterSaves();
-    abortActivePipeline();
-
-    const now = new Date().toISOString();
-    const newProject: ProjectRecord = {
-      id: createUuid(),
-      title: payload.title.trim(),
-      current_chapter: 1,
-      current_inworld_date: payload.inworldDate.trim() || 'Chưa thiết lập mốc thời gian',
-      settings: {},
-      created_at: now,
-    };
-    await adapter.saveProject(newProject);
-
-    const starterChapter: ChapterRecord = {
-      id: createUuid(),
-      project_id: newProject.id,
-      arc_code: '01.',
-      chapter_num: 1,
-      title: 'Chương 1',
-      status: 'drafting',
-      outline_json: {
-        pov_code: '',
-        tone: 'tone_1',
-        premise: '',
-        cliffhanger_goal: '',
-        scene_cards: [],
-      },
-      scenes_json: [],
-      ai_clean_draft: '',
-      human_final_draft: '',
-      summary_short: '',
-      no_repeat_checklist: '',
-      bridge_excerpt: '',
-      delta_log: [],
-      word_count: 0,
-      locked_at: null,
-    };
-    await adapter.saveChapter(starterChapter);
-
-    if (payload.inheritSkills) {
-      const currentSkills = ruleDocs.filter(
-        (d) => d.doc_key.startsWith('skill_') && d.content_md.trim().length > 0,
-      );
-      if (currentSkills.length > 0) {
-        await Promise.all(
-          currentSkills.map((sk) =>
-            adapter.saveRuleDoc({
-              ...sk,
-              id: createUuid(),
-              project_id: newProject.id,
-              updated_at: now,
-            }),
-          ),
-        );
-      } else {
-        const { buildDefaultSkillRuleDocs } = await import('./storage/defaultAppSkills');
-        const defaultSkills = buildDefaultSkillRuleDocs(newProject.id, [], false);
-        await Promise.all(defaultSkills.map((sk) => adapter.saveRuleDoc(sk)));
-      }
-    }
-
-    setProjects((prev) => [newProject, ...prev]);
-    await loadProjectData(adapter, newProject);
-    setActiveSheet('write');
-    window.scrollTo({ top: 0, behavior: 'auto' });
-    showToast(`Đã tạo dự án "${newProject.title}".`);
-  };
-
-  const handleRenameProject = async (
-    projectId: string,
-    nextTitle: string,
-    nextInworldDate?: string,
-  ) => {
-    const adapter = adapterRef.current;
-    const target = projects.find((p) => p.id === projectId);
-    if (!adapter || !target) return;
-    const updated: ProjectRecord = {
-      ...target,
-      title: nextTitle.trim(),
-      current_inworld_date:
-        nextInworldDate !== undefined
-          ? nextInworldDate.trim() || 'Chưa thiết lập mốc thời gian'
-          : target.current_inworld_date,
-    };
-    await adapter.saveProject(updated);
-    setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
-    if (project.id === projectId) {
-      setProject(updated);
-    }
-    showToast(`Đã cập nhật dự án "${updated.title}".`);
-  };
-
-  const handleDeleteProject = async (projectId: string) => {
-    const adapter = adapterRef.current;
-    if (!adapter) return;
-    if (projects.length <= 1) {
-      showToast('Cần giữ lại ít nhất 1 dự án.');
-      return;
-    }
-    const target = projects.find((p) => p.id === projectId);
-    if (!target) return;
-
-    const remaining = projects.filter((p) => p.id !== projectId);
-    if (project && project.id === projectId) {
-      await flushPendingChapterSaves();
-      abortActivePipeline();
-      const fallback = remaining[0];
-      await loadProjectData(adapter, fallback);
-    }
-
-    await adapter.deleteProject(projectId);
-    setProjects(remaining);
-    setOtherProjectsStats((prev) => {
-      const next = { ...prev };
-      delete next[projectId];
-      return next;
-    });
-    showToast(`Đã xóa dự án "${target.title}".`);
-  };
 
   const screenMeta: Record<'vault' | 'review', { title: string; subtitle: string }> = {
     vault: {
@@ -2235,7 +1102,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             title="Mở Trợ lý AI"
           >
             <Bot className="w-[18px] h-[18px]" />
-            {isPipelineRunning && (
+            {isAnyAgentBusy && (
               <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full sepia:bg-[#C89B54] dark:bg-[#3B82F6] animate-pulse" />
             )}
           </button>
@@ -2269,7 +1136,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             lintIssueCount={lintReport.matches.length}
             saveState={saveState}
             storageMode={settings.storageMode}
-            isPipelineRunning={isPipelineRunning}
+            isPipelineRunning={isAnyAgentBusy}
             hidden={hideTopBar}
             theme={settings.theme}
             readerFont={settings.readerFont}
@@ -2325,6 +1192,12 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                 setActiveSheet('vault');
               }}
               onRenameChapter={handleRenameChapter}
+              prevChapter={adjacentChapters.prevChapter}
+              nextChapter={adjacentChapters.nextChapter}
+              onSelectChapter={(chapterId) => {
+                void flushPendingChapterSaves();
+                setActiveChapterId(chapterId);
+              }}
             />
           </main>
         </>
@@ -2346,6 +1219,11 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             activeRun={activeRun}
             isRunning={isPipelineRunning}
             streamingState={streamingState}
+            freeChat={freeChat}
+            studioMode={agentStudioMode}
+            onChangeStudioMode={setAgentStudioMode}
+            pipelineNote={agentPipelineNote}
+            onChangePipelineNote={setAgentPipelineNote}
             onOpenSidebar={() => setSidebarOpen(true)}
             onSwitchToWrite={() => setActiveSheet('write')}
             onChangeMode={async (mode: PipelineRunMode) => {
@@ -2435,6 +1313,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                   onCreateChapter={handleCreateChapter}
                   onRenameChapter={handleRenameChapter}
                   onDeleteChapter={handleDeleteChapter}
+                  onAssignChapterArc={handleAssignChapterArc}
                   onUploadArcMarkdown={handleUploadArcMarkdown}
                   onSyncSection1ToCodex={handleSyncSection1ToCodex}
                   onCreateArc={handleCreateArc}
@@ -2585,7 +1464,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
         activeChapterId={activeChapter.id}
         skillCount={skillCount}
         lintCount={lintReport.matches.length}
-        isPipelineRunning={isPipelineRunning}
+        isPipelineRunning={isAnyAgentBusy}
         onClose={() => setSidebarOpen(false)}
         onSelectView={(view) => {
           if (view === 'review') setReviewInitialTab('errors');

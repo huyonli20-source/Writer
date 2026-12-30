@@ -15,12 +15,12 @@ Tài liệu chuẩn bắt buộc tuân thủ cho mọi phiên làm việc trên 
 - **Cấu trúc thư mục chính (`src/`):**
   - `src/App.tsx`: shell chính, hydrate dual-storage, **điều phối 6 view toàn màn hình** (`write | agent | vault | review | projects | skills`) + các modal/drawer lazy-loaded, **debounce lưu 2 tầng** (`250ms` ở `ManuscriptEditor.tsx` + `500ms` ở `useChapterAutoSave.ts`) và cứu hộ bản thảo khẩn cấp `novelforge_draft_rescue_v1`.
   - `src/components/`: `AppErrorBoundary.tsx`, `PinLockScreen.tsx`, `PWAInstallButton.tsx`.
-  - `src/components/canvas/`: `ManuscriptEditor.tsx`, `ChapterReferencePanel.tsx`, `TopMicroBar.tsx`, `InlineLintPopup.tsx`.
+  - `src/components/canvas/`: `ManuscriptEditor.tsx`, `ChapterFindReplaceBar.tsx`, `ChapterReferencePanel.tsx`, `TopMicroBar.tsx`, `InlineLintPopup.tsx`.
   - `src/components/navigation/`: `AppSidebar.tsx` (ngăn kéo điều hướng chính; `BottomPill.tsx` và `BottomSheet.tsx` đã được gỡ bỏ).
   - `src/components/sheets/`: `AgentStudioView.tsx` (kèm `agent/`: `FreeChatThread.tsx`, `PipelineStepThread.tsx`, `AgentComposer.tsx`), `AgentSettingsSheet.tsx`, `PromptInspectorModal.tsx`, `ArcSheet.tsx`, `CodexSheet.tsx` (kèm `codex/`: `ExpandedCodexExtras.tsx`, `CodexEntryForm.tsx`, `CodexActiveTab.tsx`, `CodexLawsTab.tsx`, `CodexRpgTab.tsx`, `CodexArchiveTab.tsx`, `CodexVaultTab.tsx`), `DriveBatchSyncDrawer.tsx`, `DriveFilePickerPanel.tsx`, `ProjectsView.tsx`, `ReviewLockSheet.tsx`, `SettingsModal.tsx`, `SkillsHubView.tsx`, `UnifiedImportHubModal.tsx`.
   - `src/components/ui/`: `CodexImportDiffModal.tsx`, `LockinDeltaReviewPanel.tsx`, `MobilePrimitives.tsx`, `QuickBanModal.tsx`, `RuleFocusEditorModal.tsx`.
   - `src/engines/`: `aiClient.ts`, `backupVault.ts`, `codePatcher.ts`, `codex01Parser.ts`, `codexGraph.ts`, `codexScanner.ts`, `contextCompiler.ts`, `deadlockTester.ts`, `driveSyncClient.ts`, `extractionVerifier.ts`, `hybridIngestion.ts`, `maintenanceEngine.ts`, `markdownArcParser.ts`, `pipelineEngine.ts`, `ruleDocParser.ts`, `tier1Linter.ts`.
-  - `src/hooks/`: `useChapterAutoSave.ts`, `usePipelineController.ts`, `useFreeChat.ts`, `usePWAInstall.ts`, `useVirtualKeyboardOpen.ts`.
+  - `src/hooks/`: `useChapterAutoSave.ts`, `usePipelineController.ts`, `useFreeChat.ts`, `useWorkspaceImportHandlers.ts`, `useProjectManager.ts`, `useVaultCrudHandlers.ts`, `usePWAInstall.ts`, `useVirtualKeyboardOpen.ts`.
   - `src/storage/`: `StorageAdapter.ts`, `IndexedDBAdapter.ts`, `SupabaseAdapter.ts`, `emptyWorkspace.ts`, `defaultAppSkills.ts`, `pipelineMeta.ts`.
   - `src/types/`: `database.ts`, `pipeline.ts`, `linter.ts`.
   - `src/utils/`: `aiProxyShared.ts`, `editorHelpers.ts`, `publishFormat.ts`, `tokenCounter.ts`, `uuid.ts`.

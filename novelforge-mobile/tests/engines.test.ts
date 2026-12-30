@@ -41,7 +41,8 @@ import {
   extractCodexWithAI,
   resolveCheapIngestionSlot,
 } from '../src/engines/hybridIngestion';
-import { formatVnd, invokeAIProxy } from '../src/engines/aiClient';
+import { estimateStepCostUsd, formatVnd, invokeAIProxy } from '../src/engines/aiClient';
+import { estimateProxyCostUsd } from '../src/utils/aiProxyShared';
 import {
   classifyDriveFileName,
   extractDriveFolderId,
@@ -117,14 +118,19 @@ import {
   MAX_MESSAGES_PER_PROJECT,
   loadProjectFreeChat,
   readFreeChatStore,
+  removeProjectFreeChat,
+  resolveRetryTarget,
   sanitizeMessagesForStorage,
   writeProjectFreeChat,
   type FreeChatMessage,
 } from '../src/hooks/useFreeChat';
 import {
   DEFAULT_CHAPTER_PREMISE,
+  findTextOccurrences,
   getWordGoalStatus,
   mergeChapterPremise,
+  replaceAllOccurrences,
+  replaceOccurrenceAt,
 } from '../src/utils/editorHelpers';
 
 function cloneSeed() {
@@ -5114,6 +5120,473 @@ describe('editorHelpers word goal & chapter premise merge', () => {
     assert.equal(
       mergeChapterPremise('Giữ nguyên premise cũ.', '   ', 'replace'),
       'Giữ nguyên premise cũ.',
+    );
+  });
+});
+
+describe('Regression tests: 5 core data & pipeline audit fixes', () => {
+  const makeTestSettings = () => ({
+    storageMode: 'local' as const,
+    routingMode: 'global' as const,
+    aiProvider: 'deepseek' as const,
+    geminiModel: 'gemini-helium' as const,
+    deepseekModel: 'deepseek-flash' as const,
+    thinkingLevel: 'off' as const,
+    executionMode: 'client' as const,
+    pipelineMode: 'scene_by_scene' as const,
+    checkpoint1PauseEnabled: false,
+    fogOfWarEnabled: true,
+    explicitGeminiCacheEnabled: false,
+    explicitCacheTtlMinutes: 45,
+    stepModelMatrix: {},
+    supabase: { url: '', anonKey: '' },
+    driveBridge: { bridgeUrl: '', bridgeSecret: '', folderId: '' },
+    theme: 'dark' as const,
+    readerFont: 'serif' as const,
+    readerFontSize: 18 as const,
+  });
+
+  it('step7_lockin prioritizes chapter.human_final_draft over priorStepOutputs.step3_draft and verifies quotes on human edits', async () => {
+    const seed = cloneSeed();
+    const rawStep3Draft = 'Ryan đứng im trong căn hầm cũ kỹ và không nói gì.';
+    const authorEditedDraft = 'Ryan rút chiếc nhẫn đồng đen ra khỏi túi áo và đặt lên bàn đá lạnh.';
+    const editedChapter = {
+      ...seed.chapters[0],
+      human_final_draft: authorEditedDraft,
+      ai_clean_draft: rawStep3Draft,
+    };
+
+    const compiled = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: editedChapter,
+      allChapters: [editedChapter, ...seed.chapters.slice(1)],
+      stepKey: 'step7_lockin',
+      fogOfWarEnabled: true,
+      priorStepOutputs: { step3_draft: rawStep3Draft },
+    });
+
+    assert.ok(
+      compiled.sharedContextPrefix.includes(authorEditedDraft),
+      'step7_lockin sharedContextPrefix must include human_final_draft',
+    );
+    assert.ok(
+      !compiled.sharedContextPrefix.includes(rawStep3Draft),
+      'step7_lockin sharedContextPrefix must not fall back to stale step3_draft when human_final_draft exists',
+    );
+
+    const run = createPipelineRun(seed.projects[0].id, editedChapter.chapter_num, 'scene_by_scene');
+    run.checkpoint_data.step_outputs.step3_draft = rawStep3Draft;
+    const mockAdapter = {
+      savePipelineRun: async () => undefined,
+    } as unknown as StorageAdapter;
+
+    const lockinJson = JSON.stringify({
+      summary_short: 'Ryan lấy nhẫn đồng đen.',
+      no_repeat_checklist: 'Đã đặt nhẫn lên bàn.',
+      rpg_delta: {},
+      codex_updates: [
+        {
+          code: 'CHAR_RYAN',
+          action: 'update',
+          current_state: 'Đặt nhẫn đồng đen lên bàn đá',
+          evidence_quote: 'đặt lên bàn đá lạnh',
+        },
+      ],
+      knowledge_updates: [],
+      foreshadowing_updates: [],
+      arc_03_marks: [],
+      milestone_alerts: [],
+    });
+
+    const updated = await commitExternalStepOutput(run, 'step7_lockin', lockinJson, {
+      adapter: mockAdapter,
+      project: seed.projects[0],
+      settings: makeTestSettings(),
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: editedChapter,
+      allChapters: [editedChapter, ...seed.chapters.slice(1)],
+    });
+
+    assert.equal(updated.checkpoint_data.lockin_delta?.codex_updates.length, 1);
+    assert.equal(updated.checkpoint_data.lockin_delta?.codex_updates[0].verified_in_draft, true);
+    assert.ok(updated.checkpoint_data.lockin_delta?.bridge_excerpt.includes('bàn đá lạnh'));
+  });
+
+  it('step3_draft rerun resets scene_drafts when already completed or all scenes drafted, and clears stale pre_patch_spans', async () => {
+    const seed = cloneSeed();
+    const originalFetch = globalThis.fetch;
+    let callCount = 0;
+
+    globalThis.fetch = (async () => {
+      callCount += 1;
+      return new Response(
+        JSON.stringify({
+          text: `Bản thảo mới cảnh ${callCount}.`,
+          usage: { input_tokens: 10, cached_tokens: 0, output_tokens: 5 },
+          cache_mode: 'none',
+          est_cost_usd: 0,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const mockAdapter = {
+        savePipelineRun: async () => undefined,
+        saveChapter: async () => undefined,
+      } as unknown as StorageAdapter;
+
+      const run = createPipelineRun(seed.projects[0].id, seed.chapters[0].chapter_num, 'scene_by_scene');
+      run.checkpoint_data.step_statuses.step3_draft = 'completed';
+      run.checkpoint_data.scene_drafts = {
+        1: 'Cảnh 1 cũ.',
+        2: 'Cảnh 2 cũ.',
+      };
+      run.checkpoint_data.pre_patch_draft = 'Bản cũ trước vá.';
+      run.checkpoint_data.pre_patch_spans = [
+        {
+          id: 'old-span',
+          source: 'tier1_00d',
+          ruleCode: '00d.01',
+          before: 'cũ',
+          after: 'mới',
+          start: 0,
+          end: 2,
+          undone: false,
+        },
+      ];
+      run.checkpoint_data.outline_spec = {
+        chapter_goal: 'Chạy lại toàn bộ bước 3',
+        guardrails: [],
+        chapter_laws: [],
+        scenes: [
+          {
+            scene_no: 1,
+            tone_key: 'tone_1',
+            pov_code: 'CHAR_RYAN',
+            codex_codes: ['CHAR_RYAN'],
+            law_codes: [],
+            beats: [{ speed: 'Trọng tâm', text: 'Beat 1' }],
+            scene_end_hook: 'H1',
+          },
+          {
+            scene_no: 2,
+            tone_key: 'tone_2',
+            pov_code: 'CHAR_RYAN',
+            codex_codes: ['CHAR_RYAN'],
+            law_codes: [],
+            beats: [{ speed: 'Vừa', text: 'Beat 2' }],
+            scene_end_hook: 'H2',
+          },
+        ],
+      };
+
+      const res = await executePipelineStep(run, 'step3_draft', {
+        adapter: mockAdapter,
+        project: seed.projects[0],
+        settings: makeTestSettings(),
+        ruleDocs: seed.rule_docs,
+        codexEntries: seed.codex_entries,
+        knowledgeMatrix: seed.knowledge_matrix,
+        rpgState: seed.rpg_state[0] ?? null,
+        activeArc: seed.arc_outlines[0] ?? null,
+        chapter: seed.chapters[0],
+        allChapters: seed.chapters,
+      });
+
+      assert.equal(callCount, 2, 'must re-invoke AI for both scenes when step3_draft was completed');
+      assert.equal(res.run.checkpoint_data.scene_drafts?.[1], 'Bản thảo mới cảnh 1.');
+      assert.equal(res.run.checkpoint_data.scene_drafts?.[2], 'Bản thảo mới cảnh 2.');
+      assert.equal(res.outputText, 'Bản thảo mới cảnh 1.\n\nBản thảo mới cảnh 2.');
+      assert.equal(res.run.checkpoint_data.pre_patch_draft, undefined);
+      assert.deepEqual(res.run.checkpoint_data.pre_patch_spans, []);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('step4_logic_audit rerun does not accumulate duplicate pre_patch_spans', async () => {
+    const seed = cloneSeed();
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async () => {
+      return new Response(
+        JSON.stringify({
+          text: '{"logic_cards":[],"style_cards":[]}',
+          usage: { input_tokens: 10, cached_tokens: 0, output_tokens: 5 },
+          cache_mode: 'none',
+          est_cost_usd: 0,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const mockAdapter = {
+        savePipelineRun: async () => undefined,
+        saveChapter: async () => undefined,
+      } as unknown as StorageAdapter;
+
+      const ruleDocsWithHardFix = [
+        ...seed.rule_docs.filter((d) => d.doc_key !== '00d'),
+        {
+          id: 'r-00d-regress',
+          project_id: seed.projects[0].id,
+          doc_key: '00d' as const,
+          title: '00d Regression',
+          content_md: 'Thay từ cấm.',
+          structured_json: [
+            {
+              id: 'rule-hard-1',
+              code: '00d.99',
+              label: 'Cấm từ thử nghiệm',
+              pattern: 'hít một hơi thật sâu',
+              flags: 'gi',
+              severity: 'error' as const,
+              note: 'Thay bằng hít sâu.',
+              replacements: ['hít sâu'],
+            },
+          ],
+          updated_at: '',
+        },
+      ];
+
+      const run = createPipelineRun(seed.projects[0].id, seed.chapters[0].chapter_num, 'scene_by_scene');
+      run.checkpoint_data.step_outputs.step3_draft = 'Ryan hít một hơi thật sâu rồi bước vào phòng.';
+      run.checkpoint_data.pre_patch_spans = [
+        {
+          id: 'stale-span',
+          source: 'tier1_00d',
+          ruleCode: '00d.01',
+          before: 'stale',
+          after: 'fresh',
+          start: 0,
+          end: 5,
+          undone: false,
+        },
+      ];
+
+      const res = await executePipelineStep(run, 'step4_logic_audit', {
+        adapter: mockAdapter,
+        project: seed.projects[0],
+        settings: makeTestSettings(),
+        ruleDocs: ruleDocsWithHardFix,
+        codexEntries: seed.codex_entries,
+        knowledgeMatrix: seed.knowledge_matrix,
+        rpgState: seed.rpg_state[0] ?? null,
+        activeArc: seed.arc_outlines[0] ?? null,
+        chapter: seed.chapters[0],
+        allChapters: seed.chapters,
+      });
+
+      assert.equal(res.run.checkpoint_data.pre_patch_spans?.length, 1);
+      assert.equal(res.run.checkpoint_data.pre_patch_spans?.[0].ruleCode, '00d.99');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('removeProjectFreeChat removes only the target project and clears localStorage key when empty', () => {
+    const originalStorage = globalThis.localStorage;
+    const map = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+      removeItem: (k: string) => {
+        map.delete(k);
+      },
+      clear: () => {
+        map.clear();
+      },
+      key: (i: number) => Array.from(map.keys())[i] ?? null,
+      get length() {
+        return map.size;
+      },
+    } as Storage;
+
+    globalThis.localStorage = mockStorage;
+    try {
+      const msgA: FreeChatMessage = {
+        id: 'm1',
+        role: 'user',
+        text: 'Tin dự án A',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      };
+      const msgB: FreeChatMessage = {
+        id: 'm2',
+        role: 'user',
+        text: 'Tin dự án B',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      };
+      writeProjectFreeChat('proj_a', false, [msgA]);
+      writeProjectFreeChat('proj_b', true, [msgB]);
+
+      removeProjectFreeChat('proj_a');
+      const afterFirst = readFreeChatStore();
+      assert.equal(afterFirst.byProject['proj_a'], undefined);
+      assert.equal(afterFirst.byProject['proj_b']?.messages[0]?.text, 'Tin dự án B');
+      assert.ok(mockStorage.getItem(FREE_CHAT_STORAGE_KEY) !== null);
+
+      removeProjectFreeChat('proj_b');
+      assert.equal(mockStorage.getItem(FREE_CHAT_STORAGE_KEY), null);
+    } finally {
+      globalThis.localStorage = originalStorage;
+    }
+  });
+});
+
+describe('useFreeChat resolveRetryTarget', () => {
+  it('locates the preceding user prompt, removes only the failed assistant bubble, and returns priorHistory before that prompt', () => {
+    const messages: FreeChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'Câu hỏi 1', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'a1', role: 'assistant', text: 'Trả lời 1', createdAt: '2026-01-01T00:00:01.000Z' },
+      { id: 'u2', role: 'user', text: '  Câu hỏi 2 bị lỗi  ', createdAt: '2026-01-01T00:00:02.000Z' },
+      {
+        id: 'a2_err',
+        role: 'assistant',
+        text: '',
+        error: 'Lỗi mạng tạm thời',
+        createdAt: '2026-01-01T00:00:03.000Z',
+      },
+    ];
+
+    const target = resolveRetryTarget(messages, 'a2_err');
+    assert.ok(target !== null);
+    assert.equal(target.prompt, 'Câu hỏi 2 bị lỗi');
+    assert.deepEqual(
+      target.priorHistory.map((m) => m.id),
+      ['u1', 'a1'],
+    );
+    assert.deepEqual(
+      target.cleanedMessages.map((m) => m.id),
+      ['u1', 'a1', 'u2'],
+    );
+  });
+
+  it('returns null when failedAssistantId is missing or has no preceding user message', () => {
+    const messages: FreeChatMessage[] = [
+      {
+        id: 'a0_err',
+        role: 'assistant',
+        text: '',
+        error: 'Lỗi không có user phía trước',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ];
+
+    assert.equal(resolveRetryTarget(messages, 'not_found'), null);
+    assert.equal(resolveRetryTarget(messages, 'a0_err'), null);
+  });
+});
+
+describe('editorHelpers Find & Replace utilities', () => {
+  it('finds Vietnamese and regex-special literal occurrences with and without case sensitivity', () => {
+    const sample = 'Ánh đèn [mờ] chiếu vào ánh đèn [MỜ] trên phố *(đêm)*.';
+    const insensitive = findTextOccurrences(sample, 'ánh đèn [mờ]', { caseSensitive: false });
+    assert.equal(insensitive.length, 2);
+    assert.equal(sample.slice(insensitive[0].start, insensitive[0].end), 'Ánh đèn [mờ]');
+    assert.equal(sample.slice(insensitive[1].start, insensitive[1].end), 'ánh đèn [MỜ]');
+
+    const sensitive = findTextOccurrences(sample, 'ánh đèn [MỜ]', { caseSensitive: true });
+    assert.equal(sensitive.length, 1);
+    assert.equal(sample.slice(sensitive[0].start, sensitive[0].end), 'ánh đèn [MỜ]');
+
+    const special = findTextOccurrences(sample, '*(đêm)*');
+    assert.equal(special.length, 1);
+    assert.deepEqual(findTextOccurrences(sample, ''), []);
+  });
+
+  it('replaces only the targeted occurrence using replaceOccurrenceAt', () => {
+    const text = 'An nhìn An rồi mỉm cười.';
+    const matches = findTextOccurrences(text, 'An');
+    assert.equal(matches.length, 2);
+    const updated = replaceOccurrenceAt(text, matches[1], 'Bình');
+    assert.equal(updated, 'An nhìn Bình rồi mỉm cười.');
+    assert.equal(replaceOccurrenceAt(text, { start: -1, end: 2 }, 'X'), text);
+  });
+
+  it('replaces all occurrences safely in a single pass when replacement contains query', () => {
+    const text = 'An gọi An bên hiên nhà.';
+    const res = replaceAllOccurrences(text, 'An', 'An Nhiên');
+    assert.equal(res.count, 2);
+    assert.equal(res.text, 'An Nhiên gọi An Nhiên bên hiên nhà.');
+  });
+});
+
+describe('Step 4A: pricing SSOT & optimized computeCodexMentions', () => {
+  it('estimateStepCostUsd matches estimateProxyCostUsd identically for Gemini and DeepSeek models', () => {
+    const cases: Array<{
+      provider: 'gemini' | 'deepseek';
+      model: string;
+      inputTokens: number;
+      outputTokens: number;
+      cachedTokens: number;
+    }> = [
+      { provider: 'gemini', model: 'gemini-helium', inputTokens: 12000, outputTokens: 2500, cachedTokens: 8000 },
+      { provider: 'gemini', model: 'gemini-3.5-flash-lite', inputTokens: 9000, outputTokens: 1200, cachedTokens: 6000 },
+      { provider: 'deepseek', model: 'deepseek-flash', inputTokens: 15000, outputTokens: 3000, cachedTokens: 12000 },
+      { provider: 'deepseek', model: 'deepseek-v4-pro', inputTokens: 10000, outputTokens: 4000, cachedTokens: 7000 },
+    ];
+
+    for (const c of cases) {
+      assert.equal(
+        estimateStepCostUsd(c),
+        estimateProxyCostUsd(c.provider, c.model, c.inputTokens, c.outputTokens, c.cachedTokens),
+        `Mismatch for ${c.provider}/${c.model}`,
+      );
+    }
+  });
+
+  it('computeCodexMentions respects exclude_terms, case_sensitive, Vietnamese boundaries, and sorts descending over 250 chapters', () => {
+    const seed = cloneSeed();
+    const baseChapter = seed.chapters[0];
+    const entry = {
+      ...seed.codex_entries[0],
+      code: 'CHAR_AN',
+      name: 'An',
+      aliases: ['Tiểu An'],
+      metadata: {
+        case_sensitive: true,
+        exclude_terms: ['An ninh', 'Tiểu An giả'],
+      },
+    };
+
+    const chapters = Array.from({ length: 250 }, (_, i) => {
+      const num = i + 1;
+      let text = 'Bối cảnh bình yên tại bến cảng không có nhân vật cần tìm.';
+      if (num === 5) text = 'Lực lượng An ninh tuần tra qua bến cảng.';
+      if (num === 10) text = 'Cái tên an viết thường hay Anh đều không khớp.';
+      if (num === 25) text = 'Hắn gặp Tiểu An giả trong ngõ tối.';
+      if (num === 40) text = 'Thư ký An bước vào phòng họp.';
+      if (num === 120) text = 'Tin đồn về Tiểu An lan khắp phố.';
+      if (num === 240) text = 'Hồ sơ ghi mã char_an rõ ràng.';
+      return {
+        ...baseChapter,
+        id: `ch_${num}`,
+        chapter_num: num,
+        title: `Chương ${num}`,
+        human_final_draft: text,
+      };
+    });
+
+    const report = computeCodexMentions(entry, chapters, 250);
+    assert.equal(report.totalChapters, 3);
+    assert.equal(report.lastChapterNum, 240);
+    assert.equal(report.chaptersSinceLast, 10);
+    assert.deepEqual(
+      report.chapterList.map((c) => c.chapterNum),
+      [240, 120, 40],
     );
   });
 });

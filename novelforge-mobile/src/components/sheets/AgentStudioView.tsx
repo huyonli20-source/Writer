@@ -3,7 +3,7 @@ import { BookOpen, ChevronDown, Loader2, PenLine, Settings, Trash2 } from 'lucid
 import { compileThreeLayerContext, splitArcStaticAndProgress } from '../../engines/contextCompiler';
 import { summarizeRunTelemetry } from '../../engines/pipelineEngine';
 import { PIPELINE_STEPS_META } from '../../storage/pipelineMeta';
-import { useFreeChat } from '../../hooks/useFreeChat';
+import type { UseFreeChatResult } from '../../hooks/useFreeChat';
 import { QuickBanModal, type QuickBanEntry } from '../ui/QuickBanModal';
 import { AgentSettingsSheet } from './AgentSettingsSheet';
 import { PromptInspectorModal } from './PromptInspectorModal';
@@ -51,6 +51,11 @@ interface AgentStudioViewProps {
   activeRun: PipelineRunRecord | null;
   isRunning: boolean;
   streamingState: StreamingStepState | null;
+  freeChat: UseFreeChatResult;
+  studioMode: StudioMode;
+  onChangeStudioMode: (mode: StudioMode) => void;
+  pipelineNote: string;
+  onChangePipelineNote: (next: string) => void;
   onChangeMode: (mode: PipelineRunMode) => void;
   onToggleFogOfWar: () => void;
   onToggleCheckpoint1: () => void;
@@ -126,6 +131,11 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   activeRun,
   isRunning,
   streamingState,
+  freeChat,
+  studioMode,
+  onChangeStudioMode,
+  pipelineNote,
+  onChangePipelineNote,
   onChangeMode,
   onToggleFogOfWar,
   onToggleCheckpoint1,
@@ -149,7 +159,6 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onOpenSidebar,
   onSwitchToWrite,
 }) => {
-  const [studioMode, setStudioMode] = useState<StudioMode>('pipeline');
   const [selectedStep, setSelectedStep] = useState<PipelineStepKey>(
     activeRun?.current_step ?? 'step1_outline',
   );
@@ -186,19 +195,9 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
     freeChatModel,
     handleClearFreeChat,
     handleSendFreeChat,
-  } = useFreeChat({
-    project,
-    chapter,
-    activeArc,
-    ruleDocs,
-    codexEntries,
-    settings,
-    onStreamTick: () => {
-      if (chatScrollRef.current && autoScrollLocked) {
-        chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
-      }
-    },
-  });
+    handleRetryFreeChat,
+  } = freeChat;
+  const lastFreeMsg = freeChatMessages[freeChatMessages.length - 1];
 
   // Reset selected step/scene and close transient menus when switching chapters
   useEffect(() => {
@@ -345,11 +344,16 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
     if (!autoScrollLocked || !chatScrollRef.current) return;
     chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
   }, [
+    studioMode,
     chatSteps.length,
     streamingState?.text,
     streamingState?.thinking,
     isRunning,
     activeRun?.checkpoint_data.awaiting_checkpoint,
+    freeChatMessages.length,
+    lastFreeMsg?.text,
+    lastFreeMsg?.thinking,
+    isFreeChatStreaming,
     autoScrollLocked,
   ]);
 
@@ -485,25 +489,37 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
             <div className="inline-flex items-center p-0.5 rounded-xl border sepia:border-[#DDD0B3]/90 sepia:bg-[#EBE0C7]/85 dark:border-[#2F2F2F] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#0A0C10] shrink-0">
               <button
                 type="button"
-                onClick={() => setStudioMode('pipeline')}
-                className={`px-2.5 py-1 rounded-[9px] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors nf-tap ${
+                onClick={() => onChangeStudioMode('pipeline')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors nf-tap ${
                   studioMode === 'pipeline'
                     ? 'sepia:bg-[#FAF5E8] sepia:text-[#8C5E1A] dark:bg-[#2E2E2E] dark:text-[#60A5FA] oled:bg-[#181B24] font-semibold shadow-xs'
                     : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
                 }`}
               >
-                7 bước
+                <span>7 bước</span>
+                {isRunning && studioMode !== 'pipeline' && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0 sepia:bg-[#C89B54] dark:bg-[#3B82F6] animate-pulse"
+                    aria-label="Luồng 7 bước đang chạy nền"
+                  />
+                )}
               </button>
               <button
                 type="button"
-                onClick={() => setStudioMode('free_chat')}
-                className={`px-2.5 py-1 rounded-[9px] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors nf-tap ${
+                onClick={() => onChangeStudioMode('free_chat')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors nf-tap ${
                   studioMode === 'free_chat'
                     ? 'sepia:bg-[#FAF5E8] sepia:text-[#8C5E1A] dark:bg-[#2E2E2E] dark:text-[#60A5FA] oled:bg-[#181B24] font-semibold shadow-xs'
                     : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
                 }`}
               >
-                Chat
+                <span>Chat</span>
+                {isFreeChatStreaming && studioMode !== 'free_chat' && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0 sepia:bg-[#C89B54] dark:bg-[#3B82F6] animate-pulse"
+                    aria-label="Chat tự do đang trả lời nền"
+                  />
+                )}
               </button>
             </div>
 
@@ -665,9 +681,11 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
               freeChatModel={freeChatModel}
               includeStoryContext={includeStoryContext}
               expandedThinking={expandedFreeThinking}
+              isStreaming={isFreeChatStreaming}
               onToggleThinking={(msgId) =>
                 setExpandedFreeThinking((prev) => ({ ...prev, [msgId]: !prev[msgId] }))
               }
+              onRetryMessage={handleRetryFreeChat}
               onPushToChapterPremise={onPushToChapterPremise}
             />
           ) : (
@@ -731,6 +749,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
         onDownloadPrompt={handleDownloadPrompt}
         onPasteExternalOutput={onPasteExternalOutput}
         onLockAutoScroll={() => setAutoScrollLocked(true)}
+        userNote={pipelineNote}
+        onUserNoteChange={onChangePipelineNote}
       />
 
       <PromptInspectorModal
