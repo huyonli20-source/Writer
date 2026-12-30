@@ -1,5 +1,5 @@
 export type StorageMode = 'local' | 'cloud';
-export type AIProvider = 'gemini' | 'deepseek';
+export type AIProvider = 'gemini' | 'deepseek' | 'openai' | 'anthropic';
 export type ExecutionMode = 'client' | 'worker';
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'max' | 'on';
 export type RoutingMode = 'global' | 'per_stage';
@@ -95,8 +95,11 @@ export interface StudioSettings {
   storageMode: StorageMode;
   routingMode: RoutingMode;
   aiProvider: AIProvider;
+  enabledProviders?: AIProvider[];
   geminiModel: string;
   deepseekModel: string;
+  openaiModel?: string;
+  anthropicModel?: string;
   thinkingLevel: ThinkingLevel;
   executionMode: ExecutionMode;
   pipelineMode: 'scene_by_scene' | 'full_chapter';

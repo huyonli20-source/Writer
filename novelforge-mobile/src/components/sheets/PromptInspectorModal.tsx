@@ -185,7 +185,10 @@ export const PromptInspectorModal: React.FC<PromptInspectorModalProps> = ({
   const estimatedSharedTokens = useMemo(
     () =>
       compiledPreview.sharedContextPrefix.trim().length > 0
-        ? estimateTokensAccurate(compiledPreview.sharedContextPrefix, settings.aiProvider)
+        ? estimateTokensAccurate(
+            compiledPreview.sharedContextPrefix,
+            settings.aiProvider === 'gemini' ? 'gemini' : 'deepseek',
+          )
         : 0,
     [compiledPreview.sharedContextPrefix, settings.aiProvider],
   );

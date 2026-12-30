@@ -364,6 +364,22 @@ export function resolveMaintenanceSlot(settings: StudioSettings): {
     };
   }
 
+  if (provider === 'openai') {
+    return {
+      provider: 'openai',
+      model: matrixSlot?.model || settings.openaiModel || 'gpt-5.4',
+      thinkingLevel: rawThinking,
+    };
+  }
+
+  if (provider === 'anthropic') {
+    return {
+      provider: 'anthropic',
+      model: matrixSlot?.model || settings.anthropicModel || 'claude-sonnet-4-6',
+      thinkingLevel: rawThinking,
+    };
+  }
+
   return {
     provider: 'gemini',
     model: matrixSlot?.model ?? settings.geminiModel,

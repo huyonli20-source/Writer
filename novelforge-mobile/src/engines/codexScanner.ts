@@ -55,7 +55,13 @@ export function getCodexScanConfig(entry: CodexEntry): Required<CodexScanConfig>
       ? rawMode
       : 'tracked';
 
-  const case_sensitive = typeof meta.case_sensitive === 'boolean' ? meta.case_sensitive : false;
+  const trimmedName = (entry.name || '').trim();
+  const isShortSingleWord =
+    !trimmedName.includes(' ') && trimmedName.length >= 2 && trimmedName.length <= 6;
+  const case_sensitive =
+    typeof meta.case_sensitive === 'boolean'
+      ? meta.case_sensitive
+      : !isLawEntry(entry) && isShortSingleWord;
 
   const exclude_terms = Array.isArray(meta.exclude_terms)
     ? Array.from(

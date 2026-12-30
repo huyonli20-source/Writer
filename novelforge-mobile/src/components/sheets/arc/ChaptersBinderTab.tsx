@@ -31,6 +31,7 @@ interface ChaptersBinderTabProps {
   onDeleteChapter?: (chapterId: string) => Promise<void>;
   onAssignChapterArc?: (chapterId: string, arcCode: string) => Promise<void>;
   onOpenImportHub?: () => void;
+  onOpenGlobalFindReplace?: () => void;
 }
 
 function cleanChapterTitle(title: string): string {
@@ -52,6 +53,7 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
   onDeleteChapter,
   onAssignChapterArc,
   onOpenImportHub,
+  onOpenGlobalFindReplace,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ChapterStatusFilter>('all');
@@ -175,11 +177,11 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
   return (
     <div className="space-y-3.5">
       {/* CTA Row */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={handleOpenNewChapterForm}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] sepia:hover:bg-[#d5a962] dark:bg-[#3B82F6] dark:text-white dark:hover:bg-[#2563EB] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] sepia:hover:bg-[#d5a962] dark:bg-[#3B82F6] dark:text-white dark:hover:bg-[#2563EB] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
         >
           <FilePlus2 className="w-4 h-4 shrink-0" />
           <span>Chương mới</span>
@@ -188,10 +190,20 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
           <button
             type="button"
             onClick={onOpenImportHub}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full border sepia:border-[#C89B54]/50 sepia:bg-[#C89B54]/12 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:bg-[#3B82F6]/15 dark:text-[#93C5FD] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-full border sepia:border-[#C89B54]/50 sepia:bg-[#C89B54]/12 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:bg-[#3B82F6]/15 dark:text-[#93C5FD] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
           >
             <Upload className="w-4 h-4 shrink-0" />
             <span>Nhập chương</span>
+          </button>
+        )}
+        {onOpenGlobalFindReplace && (
+          <button
+            type="button"
+            onClick={onOpenGlobalFindReplace}
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-full border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] sepia:text-[#5D4E3B] dark:border-[#333333] dark:bg-[#212121] dark:text-[#E5E5E5] oled:border-[#2E2E2E] oled:bg-[#171717] text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+          >
+            <Search className="w-4 h-4 shrink-0" />
+            <span>Tìm &amp; Thay</span>
           </button>
         )}
       </div>

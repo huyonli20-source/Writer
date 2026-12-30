@@ -15,7 +15,15 @@ export type PipelineRunStatus = 'running' | 'paused_checkpoint' | 'completed' | 
 
 export type PipelineCacheGroup = 'A' | 'B' | 'C' | 'D' | 'PURE_CODE';
 
-export type CacheHitMode = 'explicit' | 'implicit' | 'deepseek_disk' | 'pure_code' | 'manual' | 'none';
+export type CacheHitMode =
+  | 'explicit'
+  | 'implicit'
+  | 'deepseek_disk'
+  | 'openai_auto'
+  | 'anthropic_ephemeral'
+  | 'pure_code'
+  | 'manual'
+  | 'none';
 
 // =========================================================================
 // SECTION 5.2 — STRUCTURED JSON CONTRACTS FOR PIPELINE I/O

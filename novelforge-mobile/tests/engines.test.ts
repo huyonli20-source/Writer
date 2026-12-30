@@ -3,6 +3,18 @@ import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { estimateTokensAccurate } from '../src/utils/tokenCounter';
 import {
+  parseInlineRuns,
+  parseMarkdownToSections,
+  replaceSectionLines,
+  stripMarkdownToPlainText,
+  unescapeDriveMarkdown,
+} from '../src/utils/cleanMarkdown';
+import {
+  applyReplaceOnProjectData,
+  searchAcrossProjects,
+  searchInProjectData,
+} from '../src/engines/globalSearchEngine';
+import {
   applyAllSoftFixCards,
   applyDeterministicPatches,
   applyHardFixesWithTracking,
@@ -42,7 +54,7 @@ import {
   resolveCheapIngestionSlot,
 } from '../src/engines/hybridIngestion';
 import { estimateStepCostUsd, formatVnd, invokeAIProxy } from '../src/engines/aiClient';
-import { estimateProxyCostUsd } from '../src/utils/aiProxyShared';
+import { estimateProxyCostUsd, sanitizeCustomModelId } from '../src/utils/aiProxyShared';
 import {
   classifyDriveFileName,
   extractDriveFolderId,
@@ -85,6 +97,7 @@ import { MOCK_STUDIO_FIXTURE } from './mockFixture';
 import type { ArcOutlineRecord, ChapterRecord, RuleDocRecord } from '../src/types/database';
 import type { LintMatch } from '../src/types/linter';
 import {
+  analyzeMatrixCacheContinuity,
   commitAtomicLockinDelta,
   commitExternalStepOutput,
   createPipelineRun,
@@ -96,6 +109,7 @@ import {
   compileStructuredRulesForDoc,
   extractRelevant00bBranches,
   extractSemantic00dMarkdown,
+  parse00bMarkdownToLawItems,
   parse00cMarkdownToRules,
   parse00dMarkdownToRules,
   splitIntoGranularBranches,
@@ -5971,3 +5985,973 @@ describe('Phase 2: universal import, 60+ arcs, 140+ chapters & coverage check', 
     assert.equal(parsed.arc_code, '12.1');
   });
 });
+
+describe('cleanMarkdown utilities', () => {
+  it('unescapeDriveMarkdown cleans PUA control chars, escapes, and hidden allow-in-tone comments while preserving Vietnamese diacritics', () => {
+    const raw =
+      '\uFEFF\uE002\\# Tiêu đề tiếng Việt có dấu \\(bản gốc\\)\n\\* Mục \\[1\\] \\- dấu chấm\\. <!-- allow-in-tone: khẽ cười -->';
+    const cleaned = unescapeDriveMarkdown(raw);
+    assert.ok(!cleaned.includes('\uFEFF'));
+    assert.ok(!cleaned.includes('\uE002'));
+    assert.ok(!cleaned.includes('allow-in-tone'));
+    assert.ok(cleaned.includes('# Tiêu đề tiếng Việt có dấu (bản gốc)'));
+    assert.ok(cleaned.includes('* Mục [1] - dấu chấm.'));
+  });
+
+  it('parseInlineRuns handles bold, italic, code, identifiers, and strips stray unmatched markers', () => {
+    const runs = parseInlineRuns('Dùng **chữ đậm**, *chữ nghiêng*, `skill_draft` và dấu * thừa');
+    assert.deepEqual(
+      runs.map((r) => [r.type, r.value]),
+      [
+        ['text', 'Dùng '],
+        ['bold', 'chữ đậm'],
+        ['text', ', '],
+        ['italic', 'chữ nghiêng'],
+        ['text', ', '],
+        ['code', 'skill_draft'],
+        ['text', ' và dấu  thừa'],
+      ],
+    );
+  });
+
+  it('parseMarkdownToSections builds TOC, nested lists, escaped-pipe tables, blockquotes, and hides allow-in-tone comments', () => {
+    const md = [
+      '# 00a. Luật Viết',
+      'Đoạn mở đầu với **quy tắc** rõ ràng.',
+      '',
+      '**I. RÀO CHẮN CỨNG**',
+      '- Ý chính 1',
+      '  - Ý phụ 1.1',
+      '> Trích dẫn quan trọng',
+      '<!-- allow-in-tone: thử nghiệm -->',
+      '',
+      '## Bảng Thay Thế',
+      '| Cụm gốc | Gợi ý |',
+      '| --- | --- |',
+      '| A \\| B | C \\| D |',
+      '',
+      '---',
+    ].join('\n');
+
+    const parsed = parseMarkdownToSections(md);
+    assert.equal(parsed.toc.length, 3);
+    assert.equal(parsed.toc[0].title, '00a. Luật Viết');
+    assert.equal(parsed.toc[1].title, 'I. RÀO CHẮN CỨNG');
+    assert.equal(parsed.toc[2].title, 'Bảng Thay Thế');
+
+    const sec1 = parsed.sections[1];
+    assert.ok(sec1.blocks.some((b) => b.type === 'list' && b.items.length === 2 && b.items[1].indent === 1));
+    assert.ok(sec1.blocks.some((b) => b.type === 'blockquote'));
+    // Technical comment is hidden from rendered blocks but preserved in rawLines
+    assert.ok(sec1.rawLines.some((l) => l.includes('allow-in-tone')));
+    assert.ok(
+      !JSON.stringify(sec1.blocks).includes('allow-in-tone'),
+    );
+
+    const sec2 = parsed.sections[2];
+    const table = sec2.blocks.find((b) => b.type === 'table');
+    assert.ok(table && table.type === 'table');
+    assert.equal(table.rows.length, 1);
+    assert.equal(table.rows[0][0].map((r) => r.value).join(''), 'A | B');
+    assert.equal(table.rows[0][1].map((r) => r.value).join(''), 'C | D');
+    assert.ok(sec2.blocks.some((b) => b.type === 'divider'));
+  });
+
+  it('replaceSectionLines updates only the targeted middle section and preserves every untouched line byte-for-byte', () => {
+    const original = [
+      '# Mục 1',
+      'Giữ nguyên dòng 1.',
+      '# Mục 2',
+      'Nội dung cũ mục 2.',
+      '<!-- allow-in-tone: giữ lại -->',
+      '# Mục 3',
+      'Giữ nguyên dòng cuối.',
+    ].join('\n');
+
+    const parsed = parseMarkdownToSections(original);
+    const mid = parsed.sections[1];
+    const next = replaceSectionLines(
+      original,
+      mid.startLine,
+      mid.endLine,
+      '# Mục 2 (đã sửa)\nDòng mới mục 2.\n<!-- allow-in-tone: giữ lại -->',
+    );
+
+    const expected = [
+      '# Mục 1',
+      'Giữ nguyên dòng 1.',
+      '# Mục 2 (đã sửa)',
+      'Dòng mới mục 2.',
+      '<!-- allow-in-tone: giữ lại -->',
+      '# Mục 3',
+      'Giữ nguyên dòng cuối.',
+    ].join('\n');
+
+    assert.equal(next, expected);
+  });
+
+  it('stripMarkdownToPlainText outputs clean plain text without Markdown symbols', () => {
+    const md = '# Tiêu đề\nĐoạn có **đậm**, *nghiêng*, `mã` và \\*ký hiệu\\*.\n<!-- allow-in-tone: ẩn -->';
+    const plain = stripMarkdownToPlainText(md);
+    assert.ok(!plain.includes('#'));
+    assert.ok(!plain.includes('*'));
+    assert.ok(!plain.includes('`'));
+    assert.ok(!plain.includes('allow-in-tone'));
+    assert.ok(plain.includes('Tiêu đề'));
+    assert.ok(plain.includes('Đoạn có đậm, nghiêng, mã và ký hiệu.'));
+  });
+
+  it('parseInlineRuns handles inline code backticks nested inside bold text without raw backticks', () => {
+    const runs = parseInlineRuns('**Trích nguyên văn `chapter_laws` (NEO LUẬT CHƯƠNG):**');
+    assert.ok(!runs.some((r) => r.value.includes('`')));
+    assert.deepEqual(
+      runs.map((r) => [r.type, r.value, Boolean(r.bold)]),
+      [
+        ['bold', 'Trích nguyên văn ', false],
+        ['code', 'chapter_laws', true],
+        ['bold', ' (NEO LUẬT CHƯƠNG):', false],
+      ],
+    );
+  });
+});
+
+describe('Phase 5: globalSearchEngine', () => {
+  const emptyParsedArc = {
+    sec1_foreshadowing: '',
+    sec2_char_delta: '',
+    sec3_beat_clusters: [],
+    sec4_map_and_laws: [],
+  };
+
+  it('searchInProjectData scans chapters, arcs, and codex while respecting caseSensitive and targets', () => {
+    const chapters: ChapterRecord[] = [
+      {
+        id: 'ch1',
+        project_id: 'p1',
+        arc_code: '01.',
+        chapter_num: 2,
+        title: 'Gặp Ryan',
+        status: 'drafting',
+        ai_clean_draft: '',
+        human_final_draft: 'ryan bước vào quán rượu cùng Ryan.',
+        summary_short: '',
+        no_repeat_checklist: '',
+        bridge_excerpt: '',
+        word_count: 7,
+        delta_log: [],
+        outline_json: { pov_code: '', tone: 'tone_1' as const, premise: '', cliffhanger_goal: '', scene_cards: [] },
+        scenes_json: [],
+        locked_at: null,
+      },
+      {
+        id: 'ch0',
+        project_id: 'p1',
+        arc_code: '01.',
+        chapter_num: 1,
+        title: 'Khởi đầu',
+        status: 'drafting',
+        ai_clean_draft: '',
+        human_final_draft: 'Ryan rời làng.',
+        summary_short: '',
+        no_repeat_checklist: '',
+        bridge_excerpt: '',
+        word_count: 3,
+        delta_log: [],
+        outline_json: { pov_code: '', tone: 'tone_1' as const, premise: '', cliffhanger_goal: '', scene_cards: [] },
+        scenes_json: [],
+        locked_at: null,
+      },
+    ];
+    const arcs: ArcOutlineRecord[] = [
+      {
+        id: 'a1',
+        project_id: 'p1',
+        arc_code: '01.',
+        title: 'Đại cương Ryan',
+        era: 'Kỷ Nguyên I',
+        map_mode: 'SAME_MAP',
+        status: 'active',
+        raw_md: '# 01. Ryan\nRyan điều tra.',
+        parsed_sections: emptyParsedArc,
+        updated_at: '',
+      },
+    ];
+    const codex = [
+      {
+        id: 'c1',
+        project_id: 'p1',
+        code: 'CHAR_RYAN',
+        category: 'character' as const,
+        name: 'Ryan',
+        aliases: [],
+        status: 'active' as const,
+        one_line_index: 'Nhân vật chính Ryan',
+        public_layer: '',
+        secret_layer: '',
+        voice_speech: '',
+        current_state: '',
+        metadata: {},
+        updated_at: '',
+      },
+    ];
+
+    const allHits = searchInProjectData({
+      projectId: 'p1',
+      projectTitle: 'Truyện A',
+      query: 'Ryan',
+      caseSensitive: false,
+      targets: ['chapters', 'arcs', 'codex'],
+      chapters,
+      arcs,
+      codexEntries: codex,
+    });
+    assert.equal(allHits.length, 4);
+    assert.equal(allHits[0].chapterNum, 1); // sorted ascending
+    assert.equal(allHits[1].chapterNum, 2);
+    assert.equal(allHits[1].matchCount, 3); // title + 2 in body
+
+    const sensitiveChaptersOnly = searchInProjectData({
+      projectId: 'p1',
+      projectTitle: 'Truyện A',
+      query: 'Ryan',
+      caseSensitive: true,
+      targets: ['chapters'],
+      chapters,
+      arcs,
+      codexEntries: codex,
+    });
+    assert.equal(sensitiveChaptersOnly.length, 2);
+    assert.equal(sensitiveChaptersOnly[1].matchCount, 2); // ignores lowercase "ryan"
+  });
+
+  it('applyReplaceOnProjectData replaces only selectedKeys, captures pre_global_replace backup, and updates derived fields', async () => {
+    const savedChapters: ChapterRecord[] = [];
+    const savedArcs: ArcOutlineRecord[] = [];
+    const savedBackups: Array<{ trigger_reason: string; project_id: string }> = [];
+
+    const mockAdapter = {
+      mode: 'local',
+      saveChapter: async (ch: ChapterRecord) => {
+        savedChapters.push(ch);
+      },
+      saveArcOutline: async (arc: ArcOutlineRecord) => {
+        savedArcs.push(arc);
+      },
+      saveCodexEntry: async () => {},
+      saveBackupSnapshot: async (snap: { trigger_reason: string; project_id: string }) => {
+        savedBackups.push(snap);
+      },
+      getBackupSnapshots: async () => [],
+      deleteBackupSnapshot: async () => {},
+    } as unknown as StorageAdapter;
+
+    const project = {
+      id: 'p1',
+      title: 'Truyện Test',
+      current_chapter: 2,
+      current_inworld_date: '',
+      status: 'active' as const,
+      settings: {},
+      created_at: '',
+      updated_at: '',
+    };
+
+    const chapters: ChapterRecord[] = [
+      {
+        id: 'ch1',
+        project_id: 'p1',
+        arc_code: '01.',
+        chapter_num: 1,
+        title: 'Biệt hiệu Cũ',
+        status: 'drafting',
+        ai_clean_draft: '',
+        human_final_draft: 'Lâm Minh bước tới. Lâm Minh gật đầu.',
+        summary_short: '',
+        no_repeat_checklist: '',
+        bridge_excerpt: '',
+        word_count: 8,
+        delta_log: [],
+        outline_json: { pov_code: '', tone: 'tone_1' as const, premise: '', cliffhanger_goal: '', scene_cards: [] },
+        scenes_json: [],
+        locked_at: null,
+      },
+      {
+        id: 'ch2',
+        project_id: 'p1',
+        arc_code: '01.',
+        chapter_num: 2,
+        title: 'Không đổi',
+        status: 'drafting',
+        ai_clean_draft: '',
+        human_final_draft: 'Lâm Minh đứng ngoài cửa.',
+        summary_short: '',
+        no_repeat_checklist: '',
+        bridge_excerpt: '',
+        word_count: 5,
+        delta_log: [],
+        outline_json: { pov_code: '', tone: 'tone_1' as const, premise: '', cliffhanger_goal: '', scene_cards: [] },
+        scenes_json: [],
+        locked_at: null,
+      },
+    ];
+
+    const arcs: ArcOutlineRecord[] = [
+      {
+        id: 'a1',
+        project_id: 'p1',
+        arc_code: '01.',
+        title: 'Chặng 1',
+        era: 'Kỷ Nguyên I',
+        map_mode: 'SAME_MAP',
+        status: 'active',
+        raw_md: '# 01. Chặng 1\n## II. Biến động nhân vật\n- Lâm Minh: Khởi đầu hành trình.',
+        parsed_sections: emptyParsedArc,
+        updated_at: '',
+      },
+    ];
+
+    const selectedKeys = new Set<string>(['p1:chapter:ch1', 'p1:arc:a1']);
+    const res = await applyReplaceOnProjectData({
+      adapter: mockAdapter,
+      project,
+      query: 'Lâm Minh',
+      replacement: 'Trần Thiên Vũ',
+      caseSensitive: false,
+      selectedKeys,
+      chapters,
+      arcs,
+      codexEntries: [],
+      knowledgeMatrix: [],
+      rpgStates: [],
+      activeArc: arcs[0],
+      activeChapter: chapters[0],
+    });
+
+    assert.equal(savedBackups.length, 1);
+    assert.equal(savedBackups[0].trigger_reason, 'pre_global_replace');
+    assert.equal(savedBackups[0].project_id, 'p1');
+    assert.equal(res.updatedCount, 2);
+    assert.equal(res.totalReplacements, 3);
+    assert.equal(savedChapters.length, 1); // ch2 untouched
+    assert.ok(savedChapters[0].human_final_draft.includes('Trần Thiên Vũ'));
+    assert.equal(savedChapters[0].word_count, countWords(savedChapters[0].human_final_draft));
+    assert.equal(
+      savedChapters[0].bridge_excerpt,
+      computeBridgeExcerpt(savedChapters[0].human_final_draft),
+    );
+    assert.equal(res.updatedChapters[1].human_final_draft, 'Lâm Minh đứng ngoài cửa.');
+    assert.equal(savedArcs.length, 1);
+    assert.ok(savedArcs[0].raw_md.includes('Trần Thiên Vũ'));
+  });
+
+  it('searchAcrossProjects separates results accurately by projectId', async () => {
+    const projects = [
+      { id: 'pA', title: 'Bộ A', current_chapter: 1, current_inworld_date: '', status: 'active' as const, settings: {}, created_at: '', updated_at: '' },
+      { id: 'pB', title: 'Bộ B', current_chapter: 1, current_inworld_date: '', status: 'active' as const, settings: {}, created_at: '', updated_at: '' },
+    ];
+    const mockAdapter = {
+      getChapters: async (pid: string): Promise<ChapterRecord[]> =>
+        pid === 'pB'
+          ? [
+              {
+                id: 'b1',
+                project_id: 'pB',
+                arc_code: '01.',
+                chapter_num: 5,
+                title: 'Đêm Huyết Nguyệt',
+                status: 'drafting',
+                ai_clean_draft: '',
+                human_final_draft: 'Huyết Nguyệt treo cao.',
+                summary_short: '',
+                no_repeat_checklist: '',
+                bridge_excerpt: '',
+                word_count: 4,
+                delta_log: [],
+        outline_json: { pov_code: '', tone: 'tone_1' as const, premise: '', cliffhanger_goal: '', scene_cards: [] },
+        scenes_json: [],
+        locked_at: null,
+              },
+            ]
+          : [],
+      getArcOutlines: async () => [],
+      getCodexEntries: async () => [],
+    } as unknown as StorageAdapter;
+
+    const groups = await searchAcrossProjects({
+      adapter: mockAdapter,
+      projects,
+      activeProjectId: 'pA',
+      activeData: {
+        chapters: [
+          {
+            id: 'a1',
+            project_id: 'pA',
+            arc_code: '01.',
+            chapter_num: 1,
+            title: 'Khởi đầu',
+            status: 'drafting',
+            ai_clean_draft: '',
+            human_final_draft: 'Truyền thuyết Huyết Nguyệt.',
+            summary_short: '',
+            no_repeat_checklist: '',
+            bridge_excerpt: '',
+            word_count: 4,
+            delta_log: [],
+        outline_json: { pov_code: '', tone: 'tone_1' as const, premise: '', cliffhanger_goal: '', scene_cards: [] },
+        scenes_json: [],
+        locked_at: null,
+          },
+        ],
+        arcs: [],
+        codexEntries: [],
+      },
+      query: 'Huyết Nguyệt',
+      targets: ['chapters'],
+    });
+
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].projectId, 'pA');
+    assert.equal(groups[0].groups[0].recordId, 'a1');
+    assert.equal(groups[1].projectId, 'pB');
+    assert.equal(groups[1].groups[0].recordId, 'b1');
+  });
+});
+
+describe('Phase 6: Codex accuracy, Tiered Injection & Prompt Cache Optimization', () => {
+  it('enables Smart Case automatically for short 1-word non-law names while honoring explicit overrides and multi-word defaults', () => {
+    const baseEntry = {
+      id: 'e1',
+      project_id: 'p1',
+      code: 'CHAR_AN',
+      category: 'character' as const,
+      name: 'An',
+      aliases: [],
+      status: 'active' as const,
+      one_line_index: 'Nhân vật phụ',
+      public_layer: '',
+      secret_layer: '',
+      voice_speech: '',
+      current_state: '',
+      metadata: {},
+      updated_at: '',
+    };
+
+    assert.equal(getCodexScanConfig(baseEntry).case_sensitive, true);
+
+    // Lowercase "an toàn" must NOT match Smart Case "An"
+    const missScan = scanCodexContext({
+      text: 'Đường đi rất an toàn.',
+      codexEntries: [baseEntry],
+      includeLaws: false,
+    });
+    assert.equal(missScan.matchedEntities.length, 0);
+
+    // Capitalized "An bước vào" MUST match
+    const hitScan = scanCodexContext({
+      text: 'An bước vào phòng.',
+      codexEntries: [baseEntry],
+      includeLaws: false,
+    });
+    assert.equal(hitScan.matchedEntities.length, 1);
+
+    // Explicit case_sensitive: false overrides Smart Case
+    const overrideEntry = { ...baseEntry, metadata: { case_sensitive: false } };
+    assert.equal(getCodexScanConfig(overrideEntry).case_sensitive, false);
+    const overrideScan = scanCodexContext({
+      text: 'Đường đi rất an toàn.',
+      codexEntries: [overrideEntry],
+      includeLaws: false,
+    });
+    assert.equal(overrideScan.matchedEntities.length, 1);
+
+    // Multi-word name defaults to false
+    const multiWord = { ...baseEntry, code: 'CHAR_TRAN_MINH', name: 'Trần Minh' };
+    assert.equal(getCodexScanConfig(multiWord).case_sensitive, false);
+  });
+
+  it('filters common Vietnamese stop phrases out of LAW_* aliases parsed from 00b', () => {
+    const md00b = [
+      '# 00b. Sổ Luật Nền',
+      '## IV. TẦNG A',
+      '- **Thời Gian & Hiệu Quả (Tối Đa):** Mỗi **Trận Bàn** duy trì hiệu quả tối đa trong phạm vi 5 mét; lưu ý nguyên tắc trạng thái.',
+    ].join('\n');
+
+    const items = parse00bMarkdownToLawItems(md00b);
+    assert.ok(items.length >= 1);
+    const allAliasesLower = items.flatMap((it) => it.aliases.map((a) => a.toLowerCase()));
+    assert.ok(!allAliasesLower.includes('thời gian'));
+    assert.ok(!allAliasesLower.includes('hiệu quả'));
+    assert.ok(!allAliasesLower.includes('tối đa'));
+    assert.ok(!allAliasesLower.includes('phạm vi'));
+    assert.ok(!allAliasesLower.includes('trạng thái'));
+    assert.ok(allAliasesLower.some((a) => a.includes('trận bàn')));
+  });
+
+  it('hides private_notes from AI prompts, filters unmatched dormant entries in Step 1, compacts linked 1-hop cards in Step 3, and orders Step 3 Append-Only', () => {
+    const seed = cloneSeed();
+    const secretAuthorNote = 'GHI_CHU_RIENG_TUYET_MAT_KHONG_GUI_AI_999';
+    const codex = [
+      {
+        ...seed.codex_entries[0],
+        metadata: {
+          ...(seed.codex_entries[0].metadata ?? {}),
+          private_notes: secretAuthorNote,
+          linked_codes: ['LOC_SECRET_TOWER'],
+        },
+      },
+      {
+        id: 'loc-linked',
+        project_id: seed.projects[0].id,
+        code: 'LOC_SECRET_TOWER',
+        category: 'location' as const,
+        name: 'Tháp Cổ Phía Tây',
+        aliases: ['Tháp Cổ'],
+        status: 'active' as const,
+        one_line_index: 'Tháp đá bỏ hoang',
+        public_layer: 'Đây là mô tả Public rất dài không nên nạp nguyên văn cho thẻ 1-hop liên kết phụ.',
+        secret_layer: '',
+        voice_speech: '',
+        current_state: 'Đang phong tỏa',
+        metadata: {},
+        updated_at: '',
+      },
+      {
+        id: 'char-dormant',
+        project_id: seed.projects[0].id,
+        code: 'CHAR_DORMANT_XYZ',
+        category: 'character' as const,
+        name: 'Bóng Ma Khuất Tuyến',
+        aliases: [],
+        status: 'dormant' as const,
+        one_line_index: 'Nhân vật ngủ đông không liên quan',
+        public_layer: 'Không xuất hiện',
+        secret_layer: '',
+        voice_speech: '',
+        current_state: 'Ở xa',
+        metadata: {},
+        updated_at: '',
+      },
+    ];
+
+    const step1 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: codex,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      stepKey: 'step1_outline',
+      fogOfWarEnabled: true,
+    });
+    assert.ok(!step1.fullPromptText.includes(secretAuthorNote));
+    assert.ok(!step1.layer3SurgicalDynamicPayload.includes('CHAR_DORMANT_XYZ'));
+
+    const outlineSpec: OutlineSpec = {
+      chapter_goal: 'Khám phá',
+      guardrails: [],
+      chapter_laws: [],
+      scenes: [
+        {
+          scene_no: 1,
+          tone_key: 'tone_1',
+          pov_code: codex[0].code,
+          codex_codes: [codex[0].code],
+          law_codes: [],
+          beats: [{ speed: 'Trọng tâm', text: 'Nhân vật chính quan sát căn phòng.' }],
+          scene_end_hook: 'Nghe tiếng động.',
+        },
+        {
+          scene_no: 2,
+          tone_key: 'tone_1',
+          pov_code: codex[0].code,
+          codex_codes: [codex[0].code],
+          law_codes: [],
+          beats: [{ speed: 'Vừa', text: 'Bước ra hành lang.' }],
+          scene_end_hook: 'Cửa bật mở.',
+        },
+      ],
+    };
+
+    const prevCh: ChapterRecord = {
+      ...seed.chapters[0],
+      id: 'ch-prev',
+      chapter_num: seed.chapters[0].chapter_num - 1,
+      no_repeat_checklist: 'Không tả lại cảnh mưa.',
+      bridge_excerpt: 'Đoạn nối cuối chương trước rất ngắn.',
+    };
+    const currCh: ChapterRecord = {
+      ...seed.chapters[0],
+      scenes_json: [],
+    };
+
+    const scene1 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: codex,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: currCh,
+      allChapters: [prevCh, currCh],
+      stepKey: 'step3_draft',
+      fogOfWarEnabled: true,
+      outlineSpec,
+      mode: 'scene_by_scene',
+      sceneNo: 1,
+    });
+
+    assert.ok(!scene1.fullPromptText.includes(secretAuthorNote));
+    // Linked 1-hop card must be Compact (no full Public paragraph)
+    assert.ok(scene1.layer3SurgicalDynamicPayload.includes('Liên kết 1-hop'));
+    assert.ok(!scene1.layer3SurgicalDynamicPayload.includes('không nên nạp nguyên văn cho thẻ 1-hop'));
+
+    const scene2 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: codex,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: currCh,
+      allChapters: [prevCh, currCh],
+      stepKey: 'step3_draft',
+      fogOfWarEnabled: true,
+      outlineSpec,
+      mode: 'scene_by_scene',
+      sceneNo: 2,
+      sceneDrafts: { 1: 'Nội dung cảnh 1 đã hoàn tất.' },
+    });
+
+    // Append-Only: Scene 2 starts with the exact stable chapter prefix of Scene 1
+    const markerIdx1 = scene1.layer3SurgicalDynamicPayload.indexOf('=== MỤC TIÊU HIỆN TẠI');
+    const stablePrefix1 = scene1.layer3SurgicalDynamicPayload.slice(0, markerIdx1);
+    assert.ok(stablePrefix1.length > 0);
+    assert.ok(scene2.layer3SurgicalDynamicPayload.startsWith(stablePrefix1));
+    // Prior scene text appears BEFORE Scene 2's variable SURGICAL SCENE CODEX
+    const priorIdx = scene2.layer3SurgicalDynamicPayload.indexOf('[Cảnh 1 đã viết]');
+    const codexIdx = scene2.layer3SurgicalDynamicPayload.indexOf('--- SURGICAL SCENE CODEX');
+    assert.ok(priorIdx > 0 && codexIdx > priorIdx);
+  });
+
+  it('analyzeMatrixCacheContinuity detects unified vs mixed per-stage model matrices', () => {
+    const unifiedRes = analyzeMatrixCacheContinuity({
+      routingMode: 'per_stage',
+      aiProvider: 'deepseek',
+      geminiModel: 'gemini-helium',
+      deepseekModel: 'deepseek-flash',
+      thinkingLevel: 'low',
+      stepModelMatrix: DEEPSEEK_OPTIMAL_MATRIX,
+    } as never);
+    assert.equal(unifiedRes.unified, true);
+    assert.equal(unifiedRes.warning, null);
+
+    const mixedRes = analyzeMatrixCacheContinuity({
+      routingMode: 'per_stage',
+      aiProvider: 'gemini',
+      geminiModel: 'gemini-helium',
+      deepseekModel: 'deepseek-flash',
+      thinkingLevel: 'low',
+      stepModelMatrix: {
+        ...DEEPSEEK_OPTIMAL_MATRIX,
+        step3_draft: { provider: 'gemini', model: 'gemini-helium', thinking: 'high' },
+      },
+    } as never);
+    assert.equal(mixedRes.unified, false);
+    assert.ok(mixedRes.distinctSlots.length >= 2);
+    assert.ok(mixedRes.warning?.includes('đứt bộ nhớ đệm'));
+  });
+
+  it('executeAIProxy Gemini non-stream uses generateContent endpoint and parses candidates + cachedContentTokenCount', async () => {
+    let calledUrl = '';
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      calledUrl = String(url);
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: 'Suy nghĩ nội bộ', thought: true },
+                  { text: 'Câu trả lời sạch.' },
+                ],
+              },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 1200,
+            candidatesTokenCount: 150,
+            cachedContentTokenCount: 900,
+            totalTokenCount: 1350,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const res = await executeAIProxy(
+        {
+          provider: 'gemini',
+          model: 'gemini-helium',
+          thinkingLevel: 'medium',
+          layer1FrozenPrefix: 'LUAT 00A',
+          prompt: 'Viết thử 1 câu.',
+          stream: false,
+        },
+        { GEMINI_API_KEY: 'dummy-key' },
+      );
+      assert.equal(res.status, 200);
+      assert.ok(calledUrl.includes('/v1beta/models/gemini-helium:generateContent'));
+      assert.ok(!calledUrl.includes('/interactions'));
+
+      const body = (await res.json()) as {
+        text: string;
+        thinking?: string;
+        telemetry: { cachedTokens: number; cacheHit: boolean; cacheMode: string };
+      };
+      assert.equal(body.text, 'Câu trả lời sạch.');
+      assert.equal(body.thinking, 'Suy nghĩ nội bộ');
+      assert.equal(body.telemetry.cachedTokens, 900);
+      assert.equal(body.telemetry.cacheHit, true);
+      assert.equal(body.telemetry.cacheMode, 'implicit');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+describe('Phase 7: 4-Provider Backend Parity (OpenAI & Anthropic), Caching & Slot Resolution', () => {
+  it('executeAIProxy routes openai non-stream and SSE stream with prompt_cache_key and openai_auto cache telemetry', async () => {
+    const origFetch = globalThis.fetch;
+    let calledUrl = '';
+    let calledBody: Record<string, unknown> = {};
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calledUrl = String(url);
+      calledBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      if (calledBody.stream) {
+        const sse = [
+          'data: {"choices":[{"delta":{"content":"Xin chào "}}]}',
+          'data: {"choices":[{"delta":{"content":"OpenAI."}}]}',
+          'data: {"usage":{"prompt_tokens":1000,"completion_tokens":20,"total_tokens":1020,"prompt_tokens_details":{"cached_tokens":800}}}',
+          'data: [DONE]',
+          '',
+        ].join('\n\n');
+        return new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Phản hồi OpenAI.' } }],
+          usage: {
+            prompt_tokens: 500,
+            completion_tokens: 30,
+            total_tokens: 530,
+            prompt_tokens_details: { cached_tokens: 400 },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const nonStreamRes = await executeAIProxy(
+        {
+          provider: 'openai',
+          model: 'gpt-5.4',
+          thinkingLevel: 'medium',
+          layer1FrozenPrefix: 'LUAT 00A',
+          prompt: 'Thử OpenAI non-stream.',
+          prefixCacheKey: 'proj-1-00a',
+          stream: false,
+        },
+        { OPENAI_API_KEY: 'sk-test-openai' },
+      );
+      assert.equal(nonStreamRes.status, 200);
+      assert.equal(calledUrl, 'https://api.openai.com/v1/chat/completions');
+      assert.equal(calledBody.prompt_cache_key, 'proj-1-00a');
+      const nonStreamBody = (await nonStreamRes.json()) as {
+        text: string;
+        telemetry: { provider: string; cachedTokens: number; cacheMode: string; cacheHit: boolean };
+      };
+      assert.equal(nonStreamBody.text, 'Phản hồi OpenAI.');
+      assert.equal(nonStreamBody.telemetry.provider, 'openai');
+      assert.equal(nonStreamBody.telemetry.cachedTokens, 400);
+      assert.equal(nonStreamBody.telemetry.cacheMode, 'openai_auto');
+      assert.equal(nonStreamBody.telemetry.cacheHit, true);
+
+      const streamRes = await executeAIProxy(
+        {
+          provider: 'openai',
+          model: 'gpt-5-mini',
+          thinkingLevel: 'low',
+          layer1FrozenPrefix: 'LUAT 00A',
+          prompt: 'Thử OpenAI stream.',
+          prefixCacheKey: 'proj-1-00a',
+          stream: true,
+        },
+        { OPENAI_API_KEY: 'sk-test-openai' },
+      );
+      assert.equal(streamRes.status, 200);
+      const sseOut = await streamRes.text();
+      assert.ok(sseOut.includes('"type":"text","delta":"Xin chào "'));
+      assert.ok(sseOut.includes('"text":"Xin chào OpenAI."'));
+      assert.ok(sseOut.includes('"cacheMode":"openai_auto"'));
+      assert.ok(sseOut.includes('"cachedTokens":800'));
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('executeAIProxy routes anthropic non-stream and SSE stream with ephemeral cache_control and thinking_delta', async () => {
+    const origFetch = globalThis.fetch;
+    let calledUrl = '';
+    let calledHeaders: Record<string, string> = {};
+    let calledBody: Record<string, unknown> = {};
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calledUrl = String(url);
+      calledHeaders = (init?.headers ?? {}) as Record<string, string>;
+      calledBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      if (calledBody.stream) {
+        const sse = [
+          'data: {"type":"message_start","message":{"usage":{"input_tokens":200,"cache_read_input_tokens":1500,"output_tokens":0}}}',
+          'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Phân tích nhanh."}}',
+          'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Văn xuôi Claude."}}',
+          'data: {"type":"message_delta","usage":{"output_tokens":45}}',
+          '',
+        ].join('\n\n');
+        return new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          content: [
+            { type: 'thinking', thinking: 'Đang nghĩ.' },
+            { type: 'text', text: 'Kết quả Claude.' },
+          ],
+          usage: {
+            input_tokens: 150,
+            cache_read_input_tokens: 1000,
+            output_tokens: 60,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const nonStreamRes = await executeAIProxy(
+        {
+          provider: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          thinkingLevel: 'medium',
+          layer1FrozenPrefix: 'LUAT 00A STATIC',
+          prompt: 'Thử Claude non-stream.',
+          stream: false,
+        },
+        { ANTHROPIC_API_KEY: 'sk-ant-test' },
+      );
+      assert.equal(nonStreamRes.status, 200);
+      assert.equal(calledUrl, 'https://api.anthropic.com/v1/messages');
+      assert.equal(calledHeaders['x-api-key'], 'sk-ant-test');
+      assert.equal(calledHeaders['anthropic-version'], '2023-06-01');
+      assert.deepEqual(calledBody.system, [
+        { type: 'text', text: 'LUAT 00A STATIC', cache_control: { type: 'ephemeral' } },
+      ]);
+      const body = (await nonStreamRes.json()) as {
+        text: string;
+        thinking?: string;
+        telemetry: {
+          provider: string;
+          inputTokens: number;
+          cachedTokens: number;
+          cacheMode: string;
+          cacheHit: boolean;
+        };
+      };
+      assert.equal(body.text, 'Kết quả Claude.');
+      assert.equal(body.thinking, 'Đang nghĩ.');
+      assert.equal(body.telemetry.provider, 'anthropic');
+      assert.equal(body.telemetry.inputTokens, 1150);
+      assert.equal(body.telemetry.cachedTokens, 1000);
+      assert.equal(body.telemetry.cacheMode, 'anthropic_ephemeral');
+      assert.equal(body.telemetry.cacheHit, true);
+
+      const streamRes = await executeAIProxy(
+        {
+          provider: 'anthropic',
+          model: 'claude-opus-4-6',
+          thinkingLevel: 'high',
+          layer1FrozenPrefix: 'LUAT 00A STATIC',
+          prompt: 'Thử Claude stream.',
+          stream: true,
+        },
+        { ANTHROPIC_API_KEY: 'sk-ant-test' },
+      );
+      assert.equal(streamRes.status, 200);
+      const sseOut = await streamRes.text();
+      assert.ok(sseOut.includes('"type":"thinking","delta":"Phân tích nhanh."'));
+      assert.ok(sseOut.includes('"type":"text","delta":"Văn xuôi Claude."'));
+      assert.ok(sseOut.includes('"cacheMode":"anthropic_ephemeral"'));
+      assert.ok(sseOut.includes('"cachedTokens":1500'));
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('sanitizeCustomModelId, estimateProxyCostUsd, and getStepSlot handle all 4 providers safely', () => {
+    assert.equal(sanitizeCustomModelId('gpt-5.4-preview', 'gpt-5.4'), 'gpt-5.4-preview');
+    assert.equal(sanitizeCustomModelId('bad model / id!', 'gpt-5.4'), 'gpt-5.4');
+    assert.equal(sanitizeCustomModelId('', 'claude-sonnet-4-6'), 'claude-sonnet-4-6');
+
+    const openaiCost = estimateProxyCostUsd('openai', 'gpt-5.4', 1_000_000, 100_000, 800_000);
+    assert.ok(openaiCost > 0 && openaiCost < 2.5);
+    const anthropicCost = estimateProxyCostUsd(
+      'anthropic',
+      'claude-sonnet-4-6',
+      1_000_000,
+      100_000,
+      900_000,
+    );
+    assert.ok(anthropicCost > 0 && anthropicCost < 3.0);
+
+    const openaiSlot = getStepSlot(
+      {
+        storageMode: 'local',
+        routingMode: 'global',
+        aiProvider: 'openai',
+        geminiModel: 'gemini-helium',
+        deepseekModel: 'deepseek-flash',
+        openaiModel: 'gpt-5-mini',
+        thinkingLevel: 'low',
+        executionMode: 'client',
+        pipelineMode: 'scene_by_scene',
+        checkpoint1PauseEnabled: true,
+        fogOfWarEnabled: true,
+        explicitGeminiCacheEnabled: true,
+        explicitCacheTtlMinutes: 45,
+        stepModelMatrix: {},
+        supabase: { url: '', anonKey: '' },
+        driveBridge: { bridgeUrl: '', bridgeSecret: '', folderId: '' },
+        theme: 'dark',
+        readerFont: 'serif',
+        readerFontSize: 18,
+      },
+      'step1_outline',
+    );
+    assert.equal(openaiSlot.provider, 'openai');
+    assert.equal(openaiSlot.model, 'gpt-5-mini');
+  });
+});
+
+
+
+

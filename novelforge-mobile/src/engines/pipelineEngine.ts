@@ -93,13 +93,19 @@ export function createPipelineRun(
  * Section 5.1 — Global Default Mode vs Per-Stage Override Mode + DeepSeek V4 (independent model & off|low|high|max)
  */
 export function getStepSlot(settings: StudioSettings, stepKey: PipelineStepKey): StepModelSlot {
+  const defaultModelForProvider = (p: StudioSettings['aiProvider']): string => {
+    if (p === 'deepseek') return settings.deepseekModel;
+    if (p === 'openai') return settings.openaiModel || 'gpt-5.4';
+    if (p === 'anthropic') return settings.anthropicModel || 'claude-sonnet-4-6';
+    return settings.geminiModel;
+  };
+
   const rawSlot: StepModelSlot =
     settings.routingMode === 'per_stage' && settings.stepModelMatrix?.[stepKey]
       ? settings.stepModelMatrix[stepKey]
       : {
           provider: settings.aiProvider,
-          model:
-            settings.aiProvider === 'deepseek' ? settings.deepseekModel : settings.geminiModel,
+          model: defaultModelForProvider(settings.aiProvider),
           thinking: settings.thinkingLevel,
         };
 
@@ -123,7 +129,74 @@ export function getStepSlot(settings: StudioSettings, stepKey: PipelineStepKey):
       thinking,
     };
   }
+  if (rawSlot.provider === 'openai') {
+    return {
+      ...rawSlot,
+      model: rawSlot.model || settings.openaiModel || 'gpt-5.4',
+    };
+  }
+  if (rawSlot.provider === 'anthropic') {
+    return {
+      ...rawSlot,
+      model: rawSlot.model || settings.anthropicModel || 'claude-sonnet-4-6',
+    };
+  }
   return rawSlot;
+}
+
+const AI_MATRIX_STEP_KEYS: PipelineStepKey[] = [
+  'step1_outline',
+  'step2_outline_audit',
+  'step3_draft',
+  'step4_logic_audit',
+  'step5_style_audit',
+  'step7_lockin',
+];
+
+export interface MatrixCacheContinuityReport {
+  unified: boolean;
+  distinctSlots: string[];
+  warning: string | null;
+}
+
+/**
+ * Checks whether all 6 AI pipeline steps share a single `provider:model` pair.
+ * Mixing models across steps breaks provider prefix caching on step transitions.
+ */
+export function analyzeMatrixCacheContinuity(
+  settings: StudioSettings,
+): MatrixCacheContinuityReport {
+  if (settings.routingMode !== 'per_stage') {
+    const fallbackModel =
+      settings.aiProvider === 'deepseek'
+        ? settings.deepseekModel
+        : settings.aiProvider === 'openai'
+          ? settings.openaiModel || 'gpt-5.4'
+          : settings.aiProvider === 'anthropic'
+            ? settings.anthropicModel || 'claude-sonnet-4-6'
+            : settings.geminiModel;
+    return {
+      unified: true,
+      distinctSlots: [`${settings.aiProvider}:${fallbackModel}`],
+      warning: null,
+    };
+  }
+
+  const distinct = new Set<string>();
+  for (const stepKey of AI_MATRIX_STEP_KEYS) {
+    const slot = getStepSlot(settings, stepKey);
+    distinct.add(`${slot.provider}:${slot.model}`);
+  }
+  const distinctSlots = Array.from(distinct);
+  if (distinctSlots.length <= 1) {
+    return { unified: true, distinctSlots, warning: null };
+  }
+
+  return {
+    unified: false,
+    distinctSlots,
+    warning: `Ma trận đang dùng ${distinctSlots.length} model khác nhau — đổi model giữa các bước sẽ làm đứt bộ nhớ đệm (0% cache hit ở bước đổi).`,
+  };
 }
 
 /**

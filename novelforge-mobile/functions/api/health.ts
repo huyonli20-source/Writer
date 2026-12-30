@@ -9,6 +9,8 @@ import { isPinConfigured, verifyAppPin } from './ai-proxy';
 interface HealthEnv {
   GEMINI_API_KEY?: string;
   DEEPSEEK_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
   APP_ACCESS_PIN?: string;
 }
 
@@ -22,6 +24,8 @@ export async function onRequestGet(context: HealthContext): Promise<Response> {
     context.env.GEMINI_API_KEY && context.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY',
   );
   const deepseekReady = Boolean(context.env.DEEPSEEK_API_KEY);
+  const openaiReady = Boolean(context.env.OPENAI_API_KEY);
+  const anthropicReady = Boolean(context.env.ANTHROPIC_API_KEY);
 
   return new Response(
     JSON.stringify({
@@ -32,6 +36,8 @@ export async function onRequestGet(context: HealthContext): Promise<Response> {
       providers: {
         gemini: geminiReady,
         deepseek: deepseekReady,
+        openai: openaiReady,
+        anthropic: anthropicReady,
       },
     }),
     {

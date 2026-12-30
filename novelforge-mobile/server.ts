@@ -27,6 +27,8 @@ function getProcessEnv(): ProcessProxyEnv {
   return {
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     APP_ACCESS_PIN: process.env.APP_ACCESS_PIN,
     DRIVE_BRIDGE_URL: process.env.DRIVE_BRIDGE_URL,
     DRIVE_BRIDGE_SECRET: process.env.DRIVE_BRIDGE_SECRET,
@@ -117,6 +119,8 @@ async function startServer() {
       providers: {
         gemini: Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
         deepseek: Boolean(env.DEEPSEEK_API_KEY),
+        openai: Boolean(env.OPENAI_API_KEY),
+        anthropic: Boolean(env.ANTHROPIC_API_KEY),
       },
       explicitCacheEntries: getExplicitCacheSize(),
     };

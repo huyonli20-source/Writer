@@ -282,7 +282,11 @@ export function useFreeChat({
       ? settings.deepseekModel === 'deepseek-v4-pro'
         ? 'deepseek-v4-pro'
         : 'deepseek-flash'
-      : settings.geminiModel || 'gemini-helium';
+      : freeChatProvider === 'openai'
+        ? settings.openaiModel || 'gpt-5.4'
+        : freeChatProvider === 'anthropic'
+          ? settings.anthropicModel || 'claude-sonnet-4-6'
+          : settings.geminiModel || 'gemini-helium';
 
   const handleStopFreeChat = useCallback(() => {
     freeChatAbortRef.current?.abort();

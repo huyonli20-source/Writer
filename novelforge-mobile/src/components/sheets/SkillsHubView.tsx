@@ -39,6 +39,7 @@ import type {
   StudioSettings,
 } from '../../types/database';
 import { createUuid } from '../../utils/uuid';
+import { CleanMarkdownViewer } from '../ui/CleanMarkdownViewer';
 import { DriveFilePickerPanel } from './DriveFilePickerPanel';
 
 interface SkillsHubViewProps {
@@ -740,12 +741,16 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
                   />
                 )}
 
-                <textarea
-                  value={draftContent}
-                  onChange={(e) => setDraftContent(e.target.value)}
-                  placeholder="Nhập hướng dẫn Markdown cho kỹ năng này..."
-                  aria-label="Nội dung Markdown của kỹ năng"
-                  className="flex-1 min-h-[42vh] w-full rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#141414] oled:bg-black p-3.5 font-mono text-xs leading-relaxed text-[#231B12] dark:text-[#F3F3F3] placeholder:text-[#8E7D67] dark:placeholder:text-[#737373] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#525252] resize-none"
+                <CleanMarkdownViewer
+                  key={editingItem.key}
+                  markdown={draftContent}
+                  editable
+                  defaultMode="read"
+                  onChange={setDraftContent}
+                  maxHeightClass="flex-1 min-h-[42vh]"
+                  editRows={14}
+                  placeholder="Nhập hướng dẫn cho kỹ năng này..."
+                  ariaLabel="Nội dung kỹ năng"
                 />
               </div>
 

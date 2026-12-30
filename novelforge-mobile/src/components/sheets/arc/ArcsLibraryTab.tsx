@@ -5,9 +5,9 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
-  Code2,
   Download,
   EyeOff,
+  FileText,
   FolderPlus,
   FolderTree,
   Layers,
@@ -30,6 +30,7 @@ import type {
   ChapterRecord,
   DriveBridgeConfig,
 } from '../../../types/database';
+import { CleanMarkdownViewer } from '../../ui/CleanMarkdownViewer';
 import { HorizontalChipBar } from '../../ui/MobilePrimitives';
 import { DriveFilePickerPanel } from '../DriveFilePickerPanel';
 
@@ -103,6 +104,9 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | ArcStatus>('all');
   const [expandedEras, setExpandedEras] = useState<Set<string>>(() => new Set());
   const [expandedSection, setExpandedSection] = useState<1 | 2 | 3 | 4 | null>(null);
+  const [expandedForeshadow, setExpandedForeshadow] = useState<Set<number>>(() => new Set());
+  const [expandedKnowledge, setExpandedKnowledge] = useState<Set<number>>(() => new Set());
+  const [expandedBeats, setExpandedBeats] = useState<Set<number>>(() => new Set());
   const [viewMode, setViewMode] = useState<'structured' | 'raw_md'>('structured');
   const [rawDraft, setRawDraft] = useState<string>('');
   const [isSyncingSec1, setIsSyncingSec1] = useState(false);
@@ -126,7 +130,10 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
   // Sync rawDraft when selectedArc changes externally
   useEffect(() => {
     setRawDraft(selectedArc?.raw_md ?? '');
-    setViewMode('structured');
+    setViewMode(selectedArc?.parsed_sections?.parser_fallback_used ? 'raw_md' : 'structured');
+    setExpandedForeshadow(new Set());
+    setExpandedKnowledge(new Set());
+    setExpandedBeats(new Set());
     setDrivePickerOpen(false);
     setImportNotice(null);
   }, [selectedArc?.id]);
@@ -299,8 +306,14 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
 
   const handleSaveRawInline = async () => {
     if (!selectedArc) return;
+    const parsedCheck = parseV2ArcMarkdown(rawDraft, {
+      title: selectedArc.title,
+      arc_code: selectedArc.arc_code,
+      era: selectedArc.era,
+      map_mode: selectedArc.map_mode,
+    });
     await commitRawMarkdown(rawDraft, 'Khung sửa văn bản gốc');
-    setViewMode('structured');
+    setViewMode(parsedCheck.fallbackUsed ? 'raw_md' : 'structured');
   };
 
   const handleSyncSec1 = async () => {
@@ -723,8 +736,8 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
                   : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
               }`}
             >
-              <Code2 className="w-4 h-4" />
-              <span>Bản gốc .md</span>
+              <FileText className="w-4 h-4" />
+              <span>Đọc toàn văn</span>
             </button>
           </div>
 
@@ -744,15 +757,25 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
 
           {viewMode === 'raw_md' ? (
             <div className="space-y-3">
-              <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
-                Chỉnh sửa trực tiếp văn bản đại cương gốc — tự động chụp bản sao lưu trước khi ghi đè.
-              </p>
-              <textarea
-                value={rawDraft}
-                onChange={(e) => setRawDraft(e.target.value)}
-                rows={16}
-                spellCheck={false}
-                className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#333333] dark:bg-[#141414] oled:bg-black p-3 font-mono text-xs leading-relaxed text-[#231B12] dark:text-[#ECECEC] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p className="text-[#6F5F4B] dark:text-[#A1A1AA]">
+                  Đọc sạch, nhảy mục lục hoặc sửa từng mục — tự động sao lưu trước khi ghi đè.
+                </p>
+                {rawDraft !== selectedArc.raw_md && (
+                  <span className="px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/12 text-[11px] font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap shrink-0">
+                    Có thay đổi chưa lưu
+                  </span>
+                )}
+              </div>
+              <CleanMarkdownViewer
+                key={selectedArc.id}
+                markdown={rawDraft}
+                editable
+                defaultMode="read"
+                onChange={setRawDraft}
+                maxHeightClass="max-h-[58vh]"
+                editRows={16}
+                ariaLabel="Toàn văn đại cương chặng"
               />
               <div className="flex items-center justify-end gap-2">
                 <button
@@ -768,7 +791,7 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
                   className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] nf-tap cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  <span>Sao lưu &amp; Lưu bản gốc</span>
+                  <span>Sao lưu &amp; Lưu thay đổi</span>
                 </button>
               </div>
             </div>
@@ -818,81 +841,197 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
                     )}
 
                     {foreshadowRows.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-[#9E9E9E]">
-                          Bảng Phục Bút (F-xxx)
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-[#9E9E9E]">
+                            Bảng Phục Bút (F-xxx)
+                          </div>
+                          {foreshadowRows.length >= 2 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExpandedForeshadow((prev) =>
+                                  prev.size >= foreshadowRows.length
+                                    ? new Set()
+                                    : new Set(foreshadowRows.map((_, i) => i)),
+                                );
+                              }}
+                              className="min-h-[30px] px-2.5 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FFFCF4] sepia:text-[#8C5E1A] dark:border-[#333333] dark:bg-[#242424] dark:text-[#93C5FD] text-[10.5px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+                            >
+                              {expandedForeshadow.size >= foreshadowRows.length
+                                ? 'Thu gọn'
+                                : 'Mở hết'}
+                            </button>
+                          )}
                         </div>
-                        <div className="overflow-x-auto rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
-                          <table className="w-full text-left text-xs border-collapse">
-                            <thead className="sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#242424] text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
-                              <tr>
-                                <th className="px-3 py-2 font-mono font-medium">Mã</th>
-                                <th className="px-3 py-2 font-medium">Nội dung</th>
-                                <th className="px-3 py-2 font-mono font-medium">Trạng thái</th>
-                                <th className="px-3 py-2 font-mono font-medium">Mốc giải</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-neutral-100 dark:divide-[#2A2A2A]">
-                              {foreshadowRows.map((row, idx) => (
-                                <tr key={`${row.code}-${idx}`}>
-                                  <td className="px-3 py-2 font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA] whitespace-nowrap align-top">
-                                    {row.code}
-                                  </td>
-                                  <td className="px-3 py-2 text-neutral-700 dark:text-[#D4D4D8] align-top">
+                        <div className="space-y-2">
+                          {foreshadowRows.map((row, idx) => {
+                            const isOpen = expandedForeshadow.has(idx);
+                            return (
+                              <div
+                                key={`${row.code}-${idx}`}
+                                className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#FFFCF4] dark:border-[#2E2E2E] dark:bg-[#171717] oled:border-[#262626] oled:bg-[#111111] overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedForeshadow((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(idx)) next.delete(idx);
+                                      else next.add(idx);
+                                      return next;
+                                    })
+                                  }
+                                  aria-expanded={isOpen}
+                                  className="w-full min-h-[44px] px-3 py-2.5 text-left space-y-1.5 nf-tap cursor-pointer"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <span className="font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#60A5FA] whitespace-nowrap">
+                                        {row.code}
+                                      </span>
+                                      {row.status && (
+                                        <span className="px-2 py-0.5 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#F1E8D2] sepia:text-[#5D4E3B] dark:border-[#333333] dark:bg-[#242424] dark:text-[#D4D4D8] font-mono text-[10px] truncate max-w-[140px]">
+                                          {row.status}
+                                        </span>
+                                      )}
+                                      {row.target && (
+                                        <span className="font-mono text-[10px] text-[#6F5F4B] dark:text-[#A1A1AA] truncate max-w-[90px]">
+                                          → {row.target}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <ChevronDown
+                                      className={`w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 transition-transform duration-150 ${
+                                        isOpen ? 'rotate-180' : ''
+                                      }`}
+                                    />
+                                  </div>
+                                  <p
+                                    className={`text-xs leading-relaxed text-[#2A2117] dark:text-[#E5E5E5] break-words ${
+                                      isOpen ? '' : 'line-clamp-2'
+                                    }`}
+                                  >
                                     {row.summary}
-                                  </td>
-                                  <td className="px-3 py-2 font-mono text-[11px] text-neutral-500 dark:text-[#A1A1AA] whitespace-nowrap align-top">
-                                    {row.status}
-                                  </td>
-                                  <td className="px-3 py-2 font-mono text-[11px] text-neutral-500 dark:text-[#A1A1AA] whitespace-nowrap align-top">
-                                    {row.target || '—'}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                                  </p>
+                                </button>
+                                {isOpen && (row.status || row.target) && (
+                                  <div className="px-3 pb-2.5 pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#242424] flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-[#6F5F4B] dark:text-[#A1A1AA]">
+                                    <span>Trạng thái: {row.status || '—'}</span>
+                                    <span>Mốc giải: {row.target || '—'}</span>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
 
                     {knowledgeRows.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-[#9E9E9E]">
-                          Ma Trận Nhận Thức (Ai biết / Chưa biết)
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-[#9E9E9E]">
+                            Ma Trận Nhận Thức (Ai biết / Chưa biết)
+                          </div>
+                          {knowledgeRows.length >= 2 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExpandedKnowledge((prev) =>
+                                  prev.size >= knowledgeRows.length
+                                    ? new Set()
+                                    : new Set(knowledgeRows.map((_, i) => i)),
+                                );
+                              }}
+                              className="min-h-[30px] px-2.5 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FFFCF4] sepia:text-[#8C5E1A] dark:border-[#333333] dark:bg-[#242424] dark:text-[#93C5FD] text-[10.5px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+                            >
+                              {expandedKnowledge.size >= knowledgeRows.length
+                                ? 'Thu gọn'
+                                : 'Mở hết'}
+                            </button>
+                          )}
                         </div>
-                        <div className="overflow-x-auto rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
-                          <table className="w-full text-left text-xs border-collapse">
-                            <thead className="sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#242424] text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
-                              <tr>
-                                <th className="px-3 py-2 font-mono font-medium">Đối tượng / Mã</th>
-                                <th className="px-3 py-2 font-medium">Sự thật cốt lõi</th>
-                                <th className="px-3 py-2 font-medium text-emerald-700 dark:text-emerald-400">
-                                  ĐÃ BIẾT
-                                </th>
-                                <th className="px-3 py-2 font-medium text-amber-700 dark:text-amber-400">
-                                  CHƯA BIẾT / CẤM LỘ
-                                </th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-neutral-100 dark:divide-[#2A2A2A]">
-                              {knowledgeRows.map((row, idx) => (
-                                <tr key={`${row.secret_code}-${idx}`}>
-                                  <td className="px-3 py-2 font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA] whitespace-nowrap align-top">
-                                    {row.secret_code}
-                                  </td>
-                                  <td className="px-3 py-2 text-neutral-700 dark:text-[#D4D4D8] align-top">
+                        <div className="space-y-2">
+                          {knowledgeRows.map((row, idx) => {
+                            const isOpen = expandedKnowledge.has(idx);
+                            return (
+                              <div
+                                key={`${row.secret_code}-${idx}`}
+                                className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#FFFCF4] dark:border-[#2E2E2E] dark:bg-[#171717] oled:border-[#262626] oled:bg-[#111111] overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedKnowledge((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(idx)) next.delete(idx);
+                                      else next.add(idx);
+                                      return next;
+                                    })
+                                  }
+                                  aria-expanded={isOpen}
+                                  className="w-full min-h-[44px] px-3 py-2.5 text-left space-y-1.5 nf-tap cursor-pointer"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <span className="font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#60A5FA] break-all">
+                                        {row.secret_code}
+                                      </span>
+                                      <span className="px-2 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                                        Đã biết
+                                      </span>
+                                      {row.unknown_to_raw && (
+                                        <span className="px-2 py-0.5 rounded-full border border-amber-500/35 bg-amber-500/10 text-[10px] font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                                          Cấm lộ
+                                        </span>
+                                      )}
+                                    </div>
+                                    <ChevronDown
+                                      className={`w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 transition-transform duration-150 ${
+                                        isOpen ? 'rotate-180' : ''
+                                      }`}
+                                    />
+                                  </div>
+                                  <p
+                                    className={`text-xs leading-relaxed text-[#2A2117] dark:text-[#E5E5E5] break-words ${
+                                      isOpen ? '' : 'line-clamp-2'
+                                    }`}
+                                  >
                                     {row.fact_summary}
-                                  </td>
-                                  <td className="px-3 py-2 font-mono text-[11px] text-emerald-700 dark:text-emerald-400 align-top">
-                                    {row.known_by_raw}
-                                  </td>
-                                  <td className="px-3 py-2 font-mono text-[11px] text-amber-700 dark:text-amber-400 align-top">
-                                    {row.unknown_to_raw}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                                  </p>
+                                </button>
+                                {isOpen && (
+                                  <div className="px-3 pb-3 pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#242424] space-y-2 text-xs">
+                                    <div className="space-y-0.5">
+                                      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#6F5F4B] dark:text-[#9E9E9E]">
+                                        Sự thật cốt lõi
+                                      </div>
+                                      <div className="leading-relaxed text-[#2A2117] dark:text-[#E5E5E5] break-words">
+                                        {row.fact_summary || '—'}
+                                      </div>
+                                    </div>
+                                    <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-2.5 py-2 space-y-0.5">
+                                      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                        ĐÃ BIẾT
+                                      </div>
+                                      <div className="text-[11.5px] leading-relaxed text-emerald-900 dark:text-emerald-200 break-words">
+                                        {row.known_by_raw || '—'}
+                                      </div>
+                                    </div>
+                                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/8 px-2.5 py-2 space-y-0.5">
+                                      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-400">
+                                        CHƯA BIẾT / CẤM LỘ
+                                      </div>
+                                      <div className="text-[11.5px] leading-relaxed text-amber-900 dark:text-amber-200 break-words">
+                                        {row.unknown_to_raw || '—'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -972,61 +1111,110 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
                   )}
                 </button>
                 {expandedSection === 3 && (
-                  <div className="px-4 pb-4 pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#2A2A2A]">
+                  <div className="px-4 pb-4 pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#2A2A2A] space-y-2">
                     {beatRows.length > 0 ? (
-                      <div className="overflow-x-auto rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
-                        <table className="w-full text-left text-xs border-collapse">
-                          <thead className="sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#242424] text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
-                            <tr>
-                              <th className="px-3 py-2 font-mono font-medium">Cụm nhịp</th>
-                              <th className="px-3 py-2 font-medium">Chuỗi diễn biến</th>
-                              <th className="px-3 py-2 font-mono font-medium whitespace-nowrap">Tông</th>
-                              <th className="px-3 py-2 font-medium">Móc câu &amp; Cấm lộ</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-neutral-100 dark:divide-[#2A2A2A]">
-                            {beatRows.map((row, idx) => (
-                              <tr key={`${row.cluster_id}-${idx}`}>
-                                <td className="px-3 py-2.5 align-top">
-                                  <div className="font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA]">
-                                    {row.cluster_id}
-                                  </div>
-                                  {row.status && (
-                                    <div className="mt-1 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
-                                      {row.status}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="px-3 py-2.5 align-top text-neutral-700 dark:text-[#D4D4D8] leading-relaxed">
-                                  {row.pacing_markers.length > 0 &&
-                                    !row.summary.trimStart().startsWith(row.pacing_markers[0]) && (
-                                      <span className="font-mono text-[11px] font-semibold text-[#9A6B26] dark:text-[#60A5FA] mr-1.5">
-                                        {row.pacing_markers.join(' ')}
+                      <>
+                        {beatRows.length >= 2 && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExpandedBeats((prev) =>
+                                  prev.size >= beatRows.length
+                                    ? new Set()
+                                    : new Set(beatRows.map((_, i) => i)),
+                                );
+                              }}
+                              className="min-h-[30px] px-2.5 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FFFCF4] sepia:text-[#8C5E1A] dark:border-[#333333] dark:bg-[#242424] dark:text-[#93C5FD] text-[10.5px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+                            >
+                              {expandedBeats.size >= beatRows.length ? 'Thu gọn' : 'Mở hết'}
+                            </button>
+                          </div>
+                        )}
+                        <div className="space-y-2">
+                          {beatRows.map((row, idx) => {
+                            const isOpen = expandedBeats.has(idx);
+                            return (
+                              <div
+                                key={`${row.cluster_id}-${idx}`}
+                                className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#FFFCF4] dark:border-[#2E2E2E] dark:bg-[#171717] oled:border-[#262626] oled:bg-[#111111] overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedBeats((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(idx)) next.delete(idx);
+                                      else next.add(idx);
+                                      return next;
+                                    })
+                                  }
+                                  aria-expanded={isOpen}
+                                  className="w-full min-h-[44px] px-3 py-2.5 text-left space-y-1.5 nf-tap cursor-pointer"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <span className="font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#60A5FA] whitespace-nowrap">
+                                        {row.cluster_id}
                                       </span>
+                                      {row.status && (
+                                        <span className="px-2 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 truncate max-w-[140px]">
+                                          {row.status}
+                                        </span>
+                                      )}
+                                      {row.tone_tags.length > 0 && (
+                                        <span className="px-2 py-0.5 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#F1E8D2] sepia:text-[#5D4E3B] dark:border-[#333333] dark:bg-[#242424] dark:text-[#D4D4D8] font-mono text-[10px] whitespace-nowrap">
+                                          {row.tone_tags.join(' · ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <ChevronDown
+                                      className={`w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 transition-transform duration-150 ${
+                                        isOpen ? 'rotate-180' : ''
+                                      }`}
+                                    />
+                                  </div>
+                                  <p
+                                    className={`text-xs leading-relaxed text-[#2A2117] dark:text-[#E5E5E5] break-words ${
+                                      isOpen ? '' : 'line-clamp-2'
+                                    }`}
+                                  >
+                                    {row.pacing_markers.length > 0 &&
+                                      !row.summary.trimStart().startsWith(row.pacing_markers[0]) && (
+                                        <span className="font-mono text-[11px] font-semibold text-[#9A6B26] dark:text-[#60A5FA] mr-1.5">
+                                          {row.pacing_markers.join(' ')}
+                                        </span>
+                                      )}
+                                    <span>{row.summary}</span>
+                                  </p>
+                                </button>
+                                {isOpen && (row.hook || row.pov_blindspot) && (
+                                  <div className="px-3 pb-3 pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#242424] space-y-2 text-xs">
+                                    {row.hook && (
+                                      <div className="space-y-0.5">
+                                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#6F5F4B] dark:text-[#9E9E9E]">
+                                          Móc câu (Hook)
+                                        </div>
+                                        <div className="leading-relaxed text-[#2A2117] dark:text-[#E5E5E5] break-words">
+                                          {row.hook}
+                                        </div>
+                                      </div>
                                     )}
-                                  <span>{row.summary}</span>
-                                </td>
-                                <td className="px-3 py-2.5 align-top text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
-                                  {row.tone_tags.length > 0 ? row.tone_tags.join(' · ') : '—'}
-                                </td>
-                                <td className="px-3 py-2.5 align-top space-y-1.5">
-                                  {row.hook && (
-                                    <div className="text-neutral-700 dark:text-[#D4D4D8]">
-                                      {row.hook}
-                                    </div>
-                                  )}
-                                  {row.pov_blindspot && (
-                                    <div className="inline-flex items-center gap-1 font-mono text-[11px] text-amber-700 dark:text-amber-400">
-                                      <EyeOff className="w-3 h-3 shrink-0" />
-                                      <span>{row.pov_blindspot}</span>
-                                    </div>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                                    {row.pov_blindspot && (
+                                      <div className="rounded-lg border border-amber-500/30 bg-amber-500/8 px-2.5 py-2 flex items-start gap-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                                        <EyeOff className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                        <span className="font-mono break-words leading-relaxed">
+                                          {row.pov_blindspot}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
                     ) : (
                       <div className="text-xs text-neutral-500">—</div>
                     )}

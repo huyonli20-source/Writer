@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import { formatVnd } from '../../engines/aiClient';
 import type { compileThreeLayerContext } from '../../engines/contextCompiler';
-import { getStepSlot, type summarizeRunTelemetry } from '../../engines/pipelineEngine';
+import {
+  analyzeMatrixCacheContinuity,
+  getStepSlot,
+  type summarizeRunTelemetry,
+} from '../../engines/pipelineEngine';
 import type { StudioSettings, ThinkingLevel } from '../../types/database';
 import type {
   PipelineRunMode,
@@ -188,13 +192,22 @@ export const AgentSettingsSheet: React.FC<AgentSettingsSheetProps> = ({
                       ? settings.deepseekModel === 'deepseek-v4-pro'
                         ? 'deepseek-v4-pro'
                         : 'deepseek-flash'
-                      : settings.geminiModel || 'gemini-helium',
+                      : settings.aiProvider === 'openai'
+                        ? settings.openaiModel || 'gpt-5.4'
+                        : settings.aiProvider === 'anthropic'
+                          ? settings.anthropicModel || 'claude-sonnet-4-6'
+                          : settings.geminiModel || 'gemini-helium',
                   thinking: settings.thinkingLevel,
                 };
             const isDeepSeekSlot = currentSlot.provider === 'deepseek';
-            const modelDisplay = isDeepSeekSlot
-              ? `DeepSeek · ${currentSlot.model === 'deepseek-v4-pro' ? 'V4 Pro' : 'V4.1 Flash'}`
-              : `Gemini · ${currentSlot.model}`;
+            const modelDisplay =
+              currentSlot.provider === 'deepseek'
+                ? `DeepSeek · ${currentSlot.model === 'deepseek-v4-pro' ? 'V4 Pro' : 'V4.1 Flash'}`
+                : currentSlot.provider === 'openai'
+                  ? `ChatGPT · ${currentSlot.model}`
+                  : currentSlot.provider === 'anthropic'
+                    ? `Claude · ${currentSlot.model}`
+                    : `Gemini · ${currentSlot.model}`;
             const thinkingOptions: Array<{ value: ThinkingLevel; label: string }> =
               isDeepSeekSlot
                 ? [
@@ -246,6 +259,8 @@ export const AgentSettingsSheet: React.FC<AgentSettingsSheetProps> = ({
               }
             };
 
+            const cacheContinuity = analyzeMatrixCacheContinuity(settings);
+
             return (
               <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#2F2F2F] dark:bg-[#171717] oled:bg-black p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -258,6 +273,13 @@ export const AgentSettingsSheet: React.FC<AgentSettingsSheetProps> = ({
                     {modelDisplay}
                   </span>
                 </div>
+
+                {!cacheContinuity.unified && cacheContinuity.warning && (
+                  <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-amber-800 dark:text-amber-300 oled:text-amber-300">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{cacheContinuity.warning}</span>
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <span className="block text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">

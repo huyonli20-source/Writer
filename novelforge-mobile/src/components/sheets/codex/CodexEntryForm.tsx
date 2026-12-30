@@ -44,8 +44,14 @@ export const CodexEntryForm: React.FC<CodexEntryFormProps> = ({
     if (r.label) initialLabelMap[r.target_code] = r.label;
   }
 
+  const initialMeta = (initialEntry.metadata ?? {}) as Record<string, unknown>;
+  const isSmartCaseAutoDefault =
+    typeof initialMeta.case_sensitive !== 'boolean' && initialScanCfg.case_sensitive;
   const [draft, setDraft] = useState<CodexEntry>(initialEntry);
   const [aliasesText, setAliasesText] = useState((initialEntry.aliases ?? []).join(', '));
+  const [privateNotes, setPrivateNotes] = useState(
+    typeof initialMeta.private_notes === 'string' ? initialMeta.private_notes : '',
+  );
   const [showScanSettings, setShowScanSettings] = useState(false);
   const [trackingMode, setTrackingMode] = useState<CodexTrackingMode>(initialScanCfg.tracking_mode);
   const [caseSensitive, setCaseSensitive] = useState(initialScanCfg.case_sensitive);
@@ -117,6 +123,7 @@ export const CodexEntryForm: React.FC<CodexEntryFormProps> = ({
       return lbl ? { target_code: targetCode, label: lbl } : { target_code: targetCode };
     });
 
+    const trimmedPrivateNotes = privateNotes.trim();
     let nextMetadata: Record<string, unknown> = {
       ...(draft.metadata ?? {}),
       tracking_mode: trackingMode,
@@ -126,6 +133,11 @@ export const CodexEntryForm: React.FC<CodexEntryFormProps> = ({
       relations: parsedRelations,
       priority: clampedPriority,
     };
+    if (trimmedPrivateNotes) {
+      nextMetadata.private_notes = trimmedPrivateNotes;
+    } else {
+      delete nextMetadata.private_notes;
+    }
 
     if (draft.category === 'relationship' || cleanCode.toUpperCase() === 'REL_MATRIX') {
       const parsedRows = draft.public_layer
@@ -248,6 +260,18 @@ export const CodexEntryForm: React.FC<CodexEntryFormProps> = ({
         placeholder="Khẩu khí / xưng hô / phản ứng đặc trưng"
         className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 text-xs"
       />
+      <label className="block space-y-1">
+        <span className="text-[11px] font-medium text-[#6F5F4B] dark:text-[#A1A1AA]">
+          Ghi chú riêng của tác giả (Không gửi lên AI)
+        </span>
+        <textarea
+          rows={2}
+          value={privateNotes}
+          onChange={(e) => setPrivateNotes(e.target.value)}
+          placeholder="Ý tưởng phát triển, cảm hứng hoặc nhắc việc nội bộ — AI sẽ không bao giờ đọc mục này..."
+          className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-2.5 text-xs"
+        />
+      </label>
 
       {/* Cài đặt quét & Liên kết (thu gọn mặc định) */}
       <div className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] oled:border-[#2F2F2F] sepia:bg-[#F4ECD8]/60 dark:bg-[#141414] oled:bg-[#0B0B0B] overflow-hidden">
@@ -323,6 +347,11 @@ export const CodexEntryForm: React.FC<CodexEntryFormProps> = ({
                 <div className="text-[10.5px] text-[#6F5F4B] dark:text-[#A1A1AA] leading-snug">
                   Hữu ích cho tên trùng từ thông thường như &ldquo;Mây&rdquo;, &ldquo;Bắc&rdquo;
                 </div>
+                {isSmartCaseAutoDefault && (
+                  <div className="text-[10px] font-medium sepia:text-[#8C5E1A] dark:text-[#60A5FA] mt-0.5">
+                    Smart Case tự bật mặc định cho tên 1 từ ngắn.
+                  </div>
+                )}
               </div>
               <span
                 className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${

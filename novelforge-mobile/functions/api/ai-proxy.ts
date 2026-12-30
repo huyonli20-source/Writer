@@ -8,15 +8,20 @@
 export interface CloudflareEnv {
   GEMINI_API_KEY?: string;
   DEEPSEEK_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
   APP_ACCESS_PIN?: string;
 }
 
 import { estimateTokensAccurate } from '../../src/utils/tokenCounter';
 import {
   ALLOWED_GEMINI_MODELS,
+  DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_OPENAI_MODEL,
   estimateProxyCostUsd as estimateCostUsd,
   mapGeminiThinkingBudget as mapThinkingBudget,
   resolveDeepSeekParams,
+  sanitizeCustomModelId,
   timingSafeEqualStrings,
   type ProxyThinkingLevel,
 } from '../../src/utils/aiProxyShared';
@@ -57,7 +62,7 @@ interface PagesContext {
 }
 
 export interface ProxyPayload {
-  provider?: 'gemini' | 'deepseek';
+  provider?: 'gemini' | 'deepseek' | 'openai' | 'anthropic';
   model?: string;
   thinkingLevel?: ProxyThinkingLevel;
   layer1FrozenPrefix?: string;
@@ -115,11 +120,13 @@ function encodeSSEEvent(event: Record<string, unknown>): Uint8Array {
 
 function createDeepSeekSSEStream(params: {
   upstream: Response;
+  provider?: 'deepseek' | 'openai';
   model: string;
   requestedThinking: ProxyThinkingLevel;
   startedAt: number;
   promptLengthText: string;
 }): ReadableStream<Uint8Array> {
+  const streamProvider = params.provider ?? 'deepseek';
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       const reader = params.upstream.body?.getReader();
@@ -197,18 +204,23 @@ function createDeepSeekSSEStream(params: {
             text: fullText.trim(),
             ...(fullThinking ? { thinking: fullThinking.trim() } : {}),
             telemetry: {
-              provider: 'deepseek',
+              provider: streamProvider,
               model: params.model,
               thinkingLevel: params.requestedThinking,
               inputTokens,
               outputTokens,
               cachedTokens,
-              cacheMode: cachedTokens > 0 ? 'deepseek_disk' : 'none',
+              cacheMode:
+                cachedTokens > 0
+                  ? streamProvider === 'openai'
+                    ? 'openai_auto'
+                    : 'deepseek_disk'
+                  : 'none',
               totalTokens: usage?.total_tokens ?? inputTokens + outputTokens,
               latencyMs: Date.now() - params.startedAt,
               cacheHit: cachedTokens > 0,
               estimatedCostUsd: estimateCostUsd(
-                'deepseek',
+                streamProvider,
                 params.model,
                 inputTokens,
                 outputTokens,
@@ -222,7 +234,147 @@ function createDeepSeekSSEStream(params: {
         controller.enqueue(
           encodeSSEEvent({
             type: 'error',
-            error: err instanceof Error ? err.message : 'DeepSeek streaming error.',
+            error:
+              err instanceof Error
+                ? err.message
+                : `${streamProvider === 'openai' ? 'OpenAI' : 'DeepSeek'} streaming error.`,
+          }),
+        );
+      } finally {
+        reader.releaseLock();
+        controller.close();
+      }
+    },
+  });
+}
+
+function createAnthropicSSEStream(params: {
+  upstream: Response;
+  model: string;
+  requestedThinking: ProxyThinkingLevel;
+  startedAt: number;
+  promptLengthText: string;
+}): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const reader = params.upstream.body?.getReader();
+      if (!reader) {
+        controller.enqueue(encodeSSEEvent({ type: 'error', error: 'Upstream stream body is empty.' }));
+        controller.close();
+        return;
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let fullText = '';
+      let fullThinking = '';
+      let apiInputTokens: number | undefined;
+      let apiOutputTokens: number | undefined;
+      let apiCachedTokens = 0;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+
+            try {
+              const parsed = JSON.parse(payload) as {
+                type?: string;
+                message?: {
+                  usage?: {
+                    input_tokens?: number;
+                    cache_read_input_tokens?: number;
+                    output_tokens?: number;
+                  };
+                };
+                delta?: {
+                  type?: string;
+                  text?: string;
+                  thinking?: string;
+                };
+                usage?: {
+                  output_tokens?: number;
+                };
+              };
+
+              if (parsed.type === 'message_start' && parsed.message?.usage) {
+                if (typeof parsed.message.usage.input_tokens === 'number') {
+                  apiInputTokens = parsed.message.usage.input_tokens;
+                }
+                if (typeof parsed.message.usage.cache_read_input_tokens === 'number') {
+                  apiCachedTokens = parsed.message.usage.cache_read_input_tokens;
+                }
+                if (typeof parsed.message.usage.output_tokens === 'number') {
+                  apiOutputTokens = parsed.message.usage.output_tokens;
+                }
+              } else if (parsed.type === 'content_block_delta' && parsed.delta) {
+                if (parsed.delta.type === 'thinking_delta' && parsed.delta.thinking) {
+                  fullThinking += parsed.delta.thinking;
+                  controller.enqueue(
+                    encodeSSEEvent({ type: 'thinking', delta: parsed.delta.thinking }),
+                  );
+                } else if (parsed.delta.type === 'text_delta' && parsed.delta.text) {
+                  fullText += parsed.delta.text;
+                  controller.enqueue(
+                    encodeSSEEvent({ type: 'text', delta: parsed.delta.text }),
+                  );
+                }
+              } else if (parsed.type === 'message_delta' && typeof parsed.usage?.output_tokens === 'number') {
+                apiOutputTokens = parsed.usage.output_tokens;
+              }
+            } catch {
+              // Ignore malformed partial SSE frames
+            }
+          }
+        }
+
+        const hasApiUsage = typeof apiInputTokens === 'number';
+        const inputTokens =
+          (apiInputTokens ?? estimateTokensAccurate(params.promptLengthText, 'deepseek')) +
+          (hasApiUsage ? apiCachedTokens : 0);
+        const outputTokens =
+          apiOutputTokens ?? estimateTokensAccurate(fullText + fullThinking, 'deepseek');
+
+        controller.enqueue(
+          encodeSSEEvent({
+            type: 'done',
+            text: fullText.trim(),
+            ...(fullThinking ? { thinking: fullThinking.trim() } : {}),
+            telemetry: {
+              provider: 'anthropic',
+              model: params.model,
+              thinkingLevel: params.requestedThinking,
+              inputTokens,
+              outputTokens,
+              cachedTokens: apiCachedTokens,
+              cacheMode: apiCachedTokens > 0 ? 'anthropic_ephemeral' : 'none',
+              totalTokens: inputTokens + outputTokens,
+              latencyMs: Date.now() - params.startedAt,
+              cacheHit: apiCachedTokens > 0,
+              estimatedCostUsd: estimateCostUsd(
+                'anthropic',
+                params.model,
+                inputTokens,
+                outputTokens,
+                apiCachedTokens,
+              ),
+              tokenSource: hasApiUsage ? 'api' : 'estimated',
+            },
+          }),
+        );
+      } catch (err) {
+        controller.enqueue(
+          encodeSSEEvent({
+            type: 'error',
+            error: err instanceof Error ? err.message : 'Anthropic streaming error.',
           }),
         );
       } finally {
@@ -417,6 +569,8 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     providers: {
       gemini: isGeminiConfigured(context.env),
       deepseek: Boolean(context.env.DEEPSEEK_API_KEY),
+      openai: Boolean(context.env.OPENAI_API_KEY),
+      anthropic: Boolean(context.env.ANTHROPIC_API_KEY),
     },
     explicitCacheEntries: explicitCacheRegistry.size,
   });
@@ -424,7 +578,10 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 
 export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Promise<Response> {
   const startedAt = Date.now();
-  const provider = body.provider === 'deepseek' ? 'deepseek' : 'gemini';
+  const provider: 'gemini' | 'deepseek' | 'openai' | 'anthropic' =
+    body.provider === 'deepseek' || body.provider === 'openai' || body.provider === 'anthropic'
+      ? body.provider
+      : 'gemini';
   const requestedThinking: ProxyThinkingLevel =
     body.thinkingLevel &&
     ['off', 'minimal', 'low', 'medium', 'high', 'max', 'on'].includes(body.thinkingLevel)
@@ -454,6 +611,203 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
   }
   if (orderedUserPrompt.length > 120_000 || layer1.length > 80_000) {
     return jsonResponse({ error: 'Prompt exceeds maximum allowed length.' }, 400);
+  }
+
+  if (provider === 'openai') {
+    const apiKey = env.OPENAI_API_KEY;
+    if (!apiKey) {
+      return jsonResponse({ error: 'OPENAI_API_KEY is not configured in Cloudflare Pages.' }, 503);
+    }
+
+    const model = sanitizeCustomModelId(body.model, DEFAULT_OPENAI_MODEL);
+    const wantStream = body.stream === true;
+    const upstream = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        ...(body.prefixCacheKey ? { prompt_cache_key: body.prefixCacheKey } : {}),
+        ...(wantStream
+          ? { stream: true, stream_options: { include_usage: true } }
+          : {}),
+        messages: [
+          ...(layer1 ? [{ role: 'system', content: layer1 }] : []),
+          { role: 'user', content: orderedUserPrompt },
+        ],
+      }),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text();
+      return jsonResponse(
+        { error: `OpenAI error (${upstream.status}): ${errText.slice(0, 240)}` },
+        upstream.status,
+      );
+    }
+
+    if (wantStream) {
+      return createSSEResponse(
+        createDeepSeekSSEStream({
+          upstream,
+          provider: 'openai',
+          model,
+          requestedThinking,
+          startedAt,
+          promptLengthText: layer1 + orderedUserPrompt,
+        }),
+      );
+    }
+
+    const json = (await upstream.json()) as {
+      choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
+      };
+    };
+
+    const text = json.choices?.[0]?.message?.content?.trim() ?? '';
+    const hasApiUsage = typeof json.usage?.prompt_tokens === 'number';
+    const inputTokens =
+      json.usage?.prompt_tokens ?? estimateTokensAccurate(layer1 + orderedUserPrompt, 'deepseek');
+    const outputTokens =
+      json.usage?.completion_tokens ?? estimateTokensAccurate(text, 'deepseek');
+    const cachedTokens = json.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+
+    return jsonResponse({
+      text,
+      telemetry: {
+        provider: 'openai',
+        model,
+        thinkingLevel: requestedThinking,
+        inputTokens,
+        outputTokens,
+        cachedTokens,
+        cacheMode: cachedTokens > 0 ? 'openai_auto' : 'none',
+        totalTokens: json.usage?.total_tokens ?? inputTokens + outputTokens,
+        latencyMs: Date.now() - startedAt,
+        cacheHit: cachedTokens > 0,
+        estimatedCostUsd: estimateCostUsd('openai', model, inputTokens, outputTokens, cachedTokens),
+        tokenSource: hasApiUsage ? 'api' : 'estimated',
+      },
+    });
+  }
+
+  if (provider === 'anthropic') {
+    const apiKey = env.ANTHROPIC_API_KEY;
+    if (!apiKey) {
+      return jsonResponse(
+        { error: 'ANTHROPIC_API_KEY is not configured in Cloudflare Pages.' },
+        503,
+      );
+    }
+
+    const model = sanitizeCustomModelId(body.model, DEFAULT_ANTHROPIC_MODEL);
+    const wantStream = body.stream === true;
+    const upstream = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 8192,
+        ...(layer1
+          ? {
+              system: [
+                {
+                  type: 'text',
+                  text: layer1,
+                  cache_control: { type: 'ephemeral' },
+                },
+              ],
+            }
+          : {}),
+        messages: [{ role: 'user', content: orderedUserPrompt }],
+        ...(wantStream ? { stream: true } : {}),
+      }),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text();
+      return jsonResponse(
+        { error: `Anthropic error (${upstream.status}): ${errText.slice(0, 240)}` },
+        upstream.status,
+      );
+    }
+
+    if (wantStream) {
+      return createSSEResponse(
+        createAnthropicSSEStream({
+          upstream,
+          model,
+          requestedThinking,
+          startedAt,
+          promptLengthText: layer1 + orderedUserPrompt,
+        }),
+      );
+    }
+
+    const json = (await upstream.json()) as {
+      content?: Array<{ type?: string; text?: string; thinking?: string }>;
+      usage?: {
+        input_tokens?: number;
+        output_tokens?: number;
+        cache_read_input_tokens?: number;
+      };
+    };
+
+    const blocks = json.content ?? [];
+    let textAcc = '';
+    let thinkingAcc = '';
+    for (const block of blocks) {
+      if (block.type === 'thinking' && block.thinking) {
+        thinkingAcc += block.thinking;
+      } else if (block.type === 'text' && block.text) {
+        textAcc += block.text;
+      }
+    }
+    const text = textAcc.trim();
+    const thinking = thinkingAcc.trim();
+    const hasApiUsage = typeof json.usage?.input_tokens === 'number';
+    const cachedTokens = json.usage?.cache_read_input_tokens ?? 0;
+    const inputTokens =
+      (json.usage?.input_tokens ?? estimateTokensAccurate(layer1 + orderedUserPrompt, 'deepseek')) +
+      (hasApiUsage ? cachedTokens : 0);
+    const outputTokens =
+      json.usage?.output_tokens ?? estimateTokensAccurate(text + thinking, 'deepseek');
+
+    return jsonResponse({
+      text,
+      ...(thinking ? { thinking } : {}),
+      telemetry: {
+        provider: 'anthropic',
+        model,
+        thinkingLevel: requestedThinking,
+        inputTokens,
+        outputTokens,
+        cachedTokens,
+        cacheMode: cachedTokens > 0 ? 'anthropic_ephemeral' : 'none',
+        totalTokens: inputTokens + outputTokens,
+        latencyMs: Date.now() - startedAt,
+        cacheHit: cachedTokens > 0,
+        estimatedCostUsd: estimateCostUsd(
+          'anthropic',
+          model,
+          inputTokens,
+          outputTokens,
+          cachedTokens,
+        ),
+        tokenSource: hasApiUsage ? 'api' : 'estimated',
+      },
+    });
   }
 
   if (provider === 'deepseek') {
@@ -721,7 +1075,8 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
     );
   }
 
-  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+  const thinkingBudget = mapThinkingBudget(safeThinking);
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const upstream = await fetch(endpoint, {
     method: 'POST',
     headers: {
@@ -729,11 +1084,18 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       'x-goog-api-key': geminiKey,
     },
     body: JSON.stringify({
-      model,
-      input: orderedUserPrompt,
-      system_instruction: layer1 || undefined,
-      generation_config: { thinking_level: safeThinking },
-      store: false,
+      ...(layer1 ? { systemInstruction: { parts: [{ text: layer1 }] } } : {}),
+      contents: [{ role: 'user', parts: [{ text: orderedUserPrompt }] }],
+      ...(thinkingBudget !== undefined
+        ? {
+            generationConfig: {
+              thinkingConfig: {
+                thinkingBudget,
+                ...(thinkingBudget > 0 ? { includeThoughts: true } : {}),
+              },
+            },
+          }
+        : {}),
     }),
   });
 
@@ -746,28 +1108,42 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
   }
 
   const json = (await upstream.json()) as {
-    output_text?: string;
-    outputs?: Array<{ text?: string }>;
-    usage?: {
-      total_input_tokens?: number;
-      total_output_tokens?: number;
-      total_cached_tokens?: number;
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+    }>;
+    usageMetadata?: {
+      promptTokenCount?: number;
+      candidatesTokenCount?: number;
       cachedContentTokenCount?: number;
-      total_tokens?: number;
+      totalTokenCount?: number;
     };
   };
 
-  const text = (json.output_text ?? json.outputs?.map((o) => o.text ?? '').join('') ?? '').trim();
-  const hasApiUsage = typeof json.usage?.total_input_tokens === 'number';
+  const parts = json.candidates?.[0]?.content?.parts ?? [];
+  let textAcc = '';
+  let thinkingAcc = '';
+  for (const part of parts) {
+    if (!part.text) continue;
+    if (part.thought) {
+      thinkingAcc += part.text;
+    } else {
+      textAcc += part.text;
+    }
+  }
+  const text = textAcc.trim();
+  const thinking = thinkingAcc.trim();
+  const hasApiUsage = typeof json.usageMetadata?.promptTokenCount === 'number';
   const inputTokens =
-    json.usage?.total_input_tokens ?? estimateTokensAccurate(layer1 + orderedUserPrompt, 'gemini');
+    json.usageMetadata?.promptTokenCount ??
+    estimateTokensAccurate(layer1 + orderedUserPrompt, 'gemini');
   const outputTokens =
-    json.usage?.total_output_tokens ?? estimateTokensAccurate(text, 'gemini');
-  const cachedTokens =
-    json.usage?.total_cached_tokens ?? json.usage?.cachedContentTokenCount ?? 0;
+    json.usageMetadata?.candidatesTokenCount ??
+    estimateTokensAccurate(text + thinking, 'gemini');
+  const cachedTokens = json.usageMetadata?.cachedContentTokenCount ?? 0;
 
   return jsonResponse({
     text,
+    ...(thinking ? { thinking } : {}),
     telemetry: {
       provider: 'gemini',
       model,
@@ -776,7 +1152,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       outputTokens,
       cachedTokens,
       cacheMode: cachedTokens > 0 ? 'implicit' : 'none',
-      totalTokens: json.usage?.total_tokens ?? inputTokens + outputTokens,
+      totalTokens: json.usageMetadata?.totalTokenCount ?? inputTokens + outputTokens,
       latencyMs: Date.now() - startedAt,
       cacheHit: cachedTokens > 0,
       estimatedCostUsd: estimateCostUsd('gemini', model, inputTokens, outputTokens, cachedTokens),

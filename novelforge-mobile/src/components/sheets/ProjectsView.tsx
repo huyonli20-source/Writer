@@ -60,6 +60,7 @@ interface ProjectsViewProps {
   onOpenVaultTab: (tab: 'arc' | 'active') => void;
   onOpenSkills: () => void;
   onOpenRuleLibrary: () => void;
+  onOpenGlobalFindReplace?: () => void;
 }
 
 interface EditorialFormValues {
@@ -296,6 +297,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onOpenVaultTab,
   onOpenSkills,
   onOpenRuleLibrary,
+  onOpenGlobalFindReplace,
 }) => {
   const [filter, setFilter] = useState<'all' | 'active'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -721,23 +723,35 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   )}
 
                   {/* 5. Quick Actions */}
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={onResumeWriting}
-                      className="min-h-[44px] px-3 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap nf-tap cursor-pointer"
-                    >
-                      <PenLine className="w-4 h-4 shrink-0" />
-                      <span className="truncate">Viết tiếp Ch.{activeChapterNum}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onOpenImportHub}
-                      className="min-h-[44px] px-3 rounded-full border sepia:border-[#C89B54]/50 sepia:text-[#8C5E1A] sepia:bg-[#C89B54]/10 dark:border-[#3A3A3A] dark:text-[#E5E5E5] dark:bg-[#232323] oled:border-[#333333] oled:bg-[#1C1C1C] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap nf-tap cursor-pointer"
-                    >
-                      <Upload className="w-4 h-4 shrink-0" />
-                      <span className="truncate">Nhập tài liệu</span>
-                    </button>
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={onResumeWriting}
+                        className="min-h-[44px] px-3 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap nf-tap cursor-pointer"
+                      >
+                        <PenLine className="w-4 h-4 shrink-0" />
+                        <span className="truncate">Viết tiếp Ch.{activeChapterNum}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenImportHub}
+                        className="min-h-[44px] px-3 rounded-full border sepia:border-[#C89B54]/50 sepia:text-[#8C5E1A] sepia:bg-[#C89B54]/10 dark:border-[#3A3A3A] dark:text-[#E5E5E5] dark:bg-[#232323] oled:border-[#333333] oled:bg-[#1C1C1C] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap nf-tap cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4 shrink-0" />
+                        <span className="truncate">Nhập tài liệu</span>
+                      </button>
+                    </div>
+                    {onOpenGlobalFindReplace && (
+                      <button
+                        type="button"
+                        onClick={onOpenGlobalFindReplace}
+                        className="w-full min-h-[44px] px-3 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#F4ECD8]/80 sepia:text-[#5D4E3B] dark:border-[#333333] dark:bg-[#212121] dark:text-[#E5E5E5] oled:border-[#2E2E2E] oled:bg-[#171717] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap nf-tap cursor-pointer"
+                      >
+                        <Search className="w-4 h-4 shrink-0" />
+                        <span>Tìm toàn truyện &amp; Thay thế</span>
+                      </button>
+                    )}
                   </div>
                 </section>
               );

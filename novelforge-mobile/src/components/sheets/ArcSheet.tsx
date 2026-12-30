@@ -38,6 +38,7 @@ interface ArcSheetProps {
   activeBinderTab?: ArcBinderTab;
   onChangeBinderTab?: (tab: ArcBinderTab) => void;
   onOpenImportHub?: () => void;
+  onOpenGlobalFindReplace?: () => void;
 }
 
 export const ArcSheet: React.FC<ArcSheetProps> = ({
@@ -57,6 +58,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
   activeBinderTab,
   onChangeBinderTab,
   onOpenImportHub,
+  onOpenGlobalFindReplace,
 }) => {
   const [internalTab, setInternalTab] = useState<ArcBinderTab>('chapters');
   const [selectedArcId, setSelectedArcId] = useState<string>(
@@ -148,6 +150,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
           onDeleteChapter={onDeleteChapter}
           onAssignChapterArc={onAssignChapterArc}
           onOpenImportHub={onOpenImportHub}
+          onOpenGlobalFindReplace={onOpenGlobalFindReplace}
         />
       ) : (
         <ArcsLibraryTab

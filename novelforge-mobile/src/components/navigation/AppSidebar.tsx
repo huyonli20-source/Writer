@@ -7,6 +7,7 @@ import {
   PenLine,
   Plus,
   ScrollText,
+  Search,
   Settings,
   Upload,
   X,
@@ -28,6 +29,7 @@ interface AppSidebarProps {
   onClose: () => void;
   onSelectView: (view: AppViewId) => void;
   onOpenImportHub?: () => void;
+  onOpenGlobalFindReplace?: () => void;
   onOpenSkills?: () => void;
   onSelectChapter: (chapterId: string) => void;
   onCreateChapter: () => void;
@@ -47,6 +49,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
   onClose,
   onSelectView,
   onOpenImportHub,
+  onOpenGlobalFindReplace,
   onOpenSkills,
   onSelectChapter,
   onCreateChapter,
@@ -144,6 +147,20 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
             onClick: () => {
               onClose();
               onOpenImportHub();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenGlobalFindReplace
+      ? [
+          {
+            id: 'global_find_replace',
+            label: 'Tìm & Thay thế',
+            icon: Search,
+            active: false,
+            onClick: () => {
+              onClose();
+              onOpenGlobalFindReplace();
             },
           },
         ]

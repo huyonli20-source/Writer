@@ -1157,10 +1157,21 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
           ? `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 1 OUTLINE (MỤC TIÊU: ${targetWordsRangeUpper}) ===`
           : `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 1 OUTLINE ===`,
       );
+      const matchedEntityCodesUpper = new Set(
+        matchedEntityCards.map((c) => c.code.trim().toUpperCase()),
+      );
+      const pinnedCodesUpper = new Set(
+        (pinnedCodexCodes ?? []).map((c) => c.trim().toUpperCase()),
+      );
       l3.push(
         '\n--- CHỈ MỤC CODEX RÚT GỌN (code | name | 1-line) ---',
         ...hotCodex
-          .filter((c) => c.category !== 'mechanic_law')
+          .filter((c) => {
+            if (c.category === 'mechanic_law') return false;
+            if (c.status === 'active') return true;
+            const upper = c.code.trim().toUpperCase();
+            return matchedEntityCodesUpper.has(upper) || pinnedCodesUpper.has(upper);
+          })
           .map((c) => `${c.code} | ${c.name} | ${c.one_line_index}`),
       );
       if (matchedEntityCards.length > 0) {
@@ -1387,20 +1398,74 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
             : `SCENE ${sceneNo}`
           : 'FULL CHAPTER';
 
+    const traceByCode = new Map(
+      (scannerTrace?.items ?? []).map((item) => [item.code.trim().toUpperCase(), item]),
+    );
+    const povUpper = povCode.trim().toUpperCase();
+
+    // =======================================================================
+    // 1. APPEND-ONLY STABLE CHAPTER PREFIX (identical across Scene 1 -> 2 -> 3
+    //    so DeepSeek V4 SWA Prefix Cache hits the entire prior prefix + scenes!)
+    // =======================================================================
     const l3: string[] = [
-      `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · POV: ${povCode} · ${targetModeLabel} ===`,
+      `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} ===`,
       'QUY TẮC ĐẦU RA: CHỈ xuất văn xuôi sạch (Clean prose only). CẤM tiêu đề markdown, CẤM ghi chú hay bình luận.',
     ];
 
+    if (prevChapter1?.no_repeat_checklist) {
+      l3.push(
+        `\n--- ĐÃ HOÀN TẤT Ở CẢNH CUỐI CH.${prevChapter1.chapter_num} (CẤM LẶP — HARD CUT) ---\n${prevChapter1.no_repeat_checklist}`,
+      );
+    }
+    if (prevChapter1?.bridge_excerpt) {
+      l3.push(
+        `\n--- ĐOẠN NỐI TỪ CH.${prevChapter1.chapter_num} (200–250w) ---\n${prevChapter1.bridge_excerpt}`,
+      );
+    }
+
+    // Seamless Stitch: Append previously written scenes right after the stable chapter prefix
+    if (mode === 'scene_by_scene' && sceneNo > 1) {
+      const stitchedPrior: string[] = [];
+      for (let i = 1; i < sceneNo; i += 1) {
+        const draftText =
+          sceneDrafts[i] || chapter.scenes_json.find((s) => s.scene_no === i)?.text || '';
+        if (draftText.trim()) {
+          stitchedPrior.push(`[Cảnh ${i} đã viết]\n${draftText.trim()}`);
+        }
+      }
+      if (stitchedPrior.length > 0) {
+        l3.push('\n--- SEAMLESS STITCH · CÁC CẢNH ĐÃ VIẾT TRONG CHƯƠNG NÀY ---', ...stitchedPrior);
+      } else if (chapter.human_final_draft) {
+        l3.push(`\n--- CẢNH ĐÃ VIẾT TRONG CHƯƠNG NÀY ---\n${chapter.human_final_draft}`);
+      }
+    }
+
+    // =======================================================================
+    // 2. VARIABLE PER-SCENE / PER-TARGET TAIL (kept at the end for Append-Only)
+    // =======================================================================
+    l3.push(`\n=== MỤC TIÊU HIỆN TẠI · POV: ${povCode} · ${targetModeLabel} ===`);
+
     l3.push('\n--- SURGICAL SCENE CODEX (TẦNG A · FOG-OF-WAR FILTERED) ---');
     for (const blk of fogOfWarReport.entityBlocks) {
-      l3.push(
-        `[${blk.entityCode}] ${blk.entityName}`,
-        `  Public: ${blk.publicLayer || '—'}`,
-        ...(blk.voiceSpeech ? [`  Khẩu khí: ${blk.voiceSpeech}`] : []),
-        `  Hiện tại: ${blk.currentState || '—'}`,
-        ...(blk.secretIncluded && blk.secretLayerText ? [`  Bí mật: ${blk.secretLayerText}`] : []),
-      );
+      const codeUpper = blk.entityCode.trim().toUpperCase();
+      const traceItem = traceByCode.get(codeUpper);
+      const isCompactLinked = traceItem?.reason === 'linked' && codeUpper !== povUpper;
+
+      if (isCompactLinked) {
+        const entry = hotCodex.find((c) => c.code.trim().toUpperCase() === codeUpper);
+        const linkedFromLabel = traceItem?.linkedFrom || '—';
+        l3.push(
+          `[${blk.entityCode}] ${blk.entityName} (Liên kết 1-hop ← ${linkedFromLabel}) | Tóm tắt: ${entry?.one_line_index || '—'} | Hiện tại: ${blk.currentState || '—'}`,
+        );
+      } else {
+        l3.push(
+          `[${blk.entityCode}] ${blk.entityName}`,
+          `  Public: ${blk.publicLayer || '—'}`,
+          ...(blk.voiceSpeech ? [`  Khẩu khí: ${blk.voiceSpeech}`] : []),
+          `  Hiện tại: ${blk.currentState || '—'}`,
+          ...(blk.secretIncluded && blk.secretLayerText ? [`  Bí mật: ${blk.secretLayerText}`] : []),
+        );
+      }
     }
 
     // Surgical Scene Relationship Slice: ONLY inject relationship rows matching present characters
@@ -1446,34 +1511,6 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     );
     if (combinedGuardrails.length > 0) {
       l3.push('\n--- RÀO CHẮN CHƯƠNG (POV FOG-OF-WAR & GUARDRAILS) ---', ...combinedGuardrails);
-    }
-
-    // Seamless Stitch: Scene 1 / Full Chapter receives Chốt Cấm Lặp + Đoạn nối 200-250w; Scenes 2+ receive previously written scenes
-    if (mode === 'scene_by_scene' && sceneNo > 1) {
-      const stitchedPrior: string[] = [];
-      for (let i = 1; i < sceneNo; i += 1) {
-        const draftText =
-          sceneDrafts[i] || chapter.scenes_json.find((s) => s.scene_no === i)?.text || '';
-        if (draftText.trim()) {
-          stitchedPrior.push(`[Cảnh ${i} đã viết]\n${draftText.trim()}`);
-        }
-      }
-      if (stitchedPrior.length > 0) {
-        l3.push('\n--- SEAMLESS STITCH · CÁC CẢNH ĐÃ VIẾT TRONG CHƯƠNG NÀY ---', ...stitchedPrior);
-      } else if (chapter.human_final_draft) {
-        l3.push(`\n--- CẢNH ĐÃ VIẾT TRONG CHƯƠNG NÀY ---\n${chapter.human_final_draft}`);
-      }
-    } else {
-      if (prevChapter1?.no_repeat_checklist) {
-        l3.push(
-          `\n--- ĐÃ HOÀN TẤT Ở CẢNH CUỐI CH.${prevChapter1.chapter_num} (CẤM LẶP — HARD CUT) ---\n${prevChapter1.no_repeat_checklist}`,
-        );
-      }
-      if (prevChapter1?.bridge_excerpt) {
-        l3.push(
-          `\n--- ĐOẠN NỐI TỪ CH.${prevChapter1.chapter_num} (200–250w) ---\n${prevChapter1.bridge_excerpt}`,
-        );
-      }
     }
 
     if (mode === 'scene_by_scene' && activeOutlineScene) {

@@ -83,6 +83,16 @@ const UnifiedImportHubModal = lazy(() =>
     default: m.UnifiedImportHubModal,
   })),
 );
+import {
+  applyReplaceOnProjectData,
+  type GlobalSearchHitGroup,
+} from './engines/globalSearchEngine';
+
+const GlobalFindReplaceModal = lazy(() =>
+  import('./components/sheets/GlobalFindReplaceModal').then((m) => ({
+    default: m.GlobalFindReplaceModal,
+  })),
+);
 const CodexImportDiffModal = lazy(() =>
   import('./components/ui/CodexImportDiffModal').then((m) => ({
     default: m.CodexImportDiffModal,
@@ -113,8 +123,11 @@ function getDefaultSettings(): StudioSettings {
     storageMode: envSupabaseUrl && envSupabaseAnonKey ? 'cloud' : 'local',
     routingMode: 'per_stage',
     aiProvider: 'gemini',
+    enabledProviders: ['deepseek', 'gemini'],
     geminiModel: 'gemini-helium',
     deepseekModel: 'deepseek-flash',
+    openaiModel: 'gpt-5.4',
+    anthropicModel: 'claude-sonnet-4-6',
     thinkingLevel: 'medium',
     executionMode: 'client',
     pipelineMode: 'scene_by_scene',
@@ -199,10 +212,35 @@ function loadSettings(): StudioSettings {
       }
     }
 
+    const validProviders = new Set<StudioSettings['aiProvider']>([
+      'deepseek',
+      'gemini',
+      'openai',
+      'anthropic',
+    ]);
+    const rawEnabled = Array.isArray(parsed.enabledProviders)
+      ? Array.from(new Set(parsed.enabledProviders.filter((p) => validProviders.has(p))))
+      : defaults.enabledProviders ?? ['deepseek', 'gemini'];
+    const migratedEnabledProviders: StudioSettings['aiProvider'][] =
+      rawEnabled.length > 0 ? rawEnabled : ['deepseek'];
+    const migratedAiProvider = migratedEnabledProviders.includes(parsed.aiProvider ?? defaults.aiProvider)
+      ? (parsed.aiProvider ?? defaults.aiProvider)
+      : migratedEnabledProviders[0];
+
     return {
       ...defaults,
       ...parsed,
+      aiProvider: migratedAiProvider,
+      enabledProviders: migratedEnabledProviders,
       deepseekModel: migratedDeepSeekModel,
+      openaiModel:
+        typeof parsed.openaiModel === 'string' && parsed.openaiModel.trim()
+          ? parsed.openaiModel.trim()
+          : defaults.openaiModel,
+      anthropicModel:
+        typeof parsed.anthropicModel === 'string' && parsed.anthropicModel.trim()
+          ? parsed.anthropicModel.trim()
+          : defaults.anthropicModel,
       thinkingLevel: migratedGlobalThinking,
       theme: migratedTheme,
       readerFont: parsed.readerFont === 'sans' ? 'sans' : 'serif',
@@ -252,6 +290,7 @@ export default function App() {
     parsedProfile?: ParsedHotProfile01 | null;
   }>({ open: false, mode: 'file_01' });
   const [driveBatchConfig, setDriveBatchConfig] = useState<DriveBridgeConfig | null>(null);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [focusedLintMatchId, setFocusedLintMatchId] = useState<string | null>(null);
   const [hideTopBar, setHideTopBar] = useState(false);
   const [pinChecked, setPinChecked] = useState<boolean>(() => {
@@ -1046,6 +1085,139 @@ export default function App() {
     await cloud.syncFromLocal(localAdapterRef.current, setSyncProgress);
   }, []);
 
+  const handleOpenGlobalSearch = useCallback(async () => {
+    await flushPendingChapterSaves();
+    setGlobalSearchOpen(true);
+  }, [flushPendingChapterSaves]);
+
+  const handleJumpToSearchHit = useCallback(
+    async (hit: GlobalSearchHitGroup) => {
+      await flushPendingChapterSaves();
+      setGlobalSearchOpen(false);
+      if (project && hit.projectId !== project.id) {
+        await handleSelectProject(hit.projectId);
+      }
+      if (hit.targetType === 'chapter') {
+        setActiveChapterId(hit.recordId);
+        setActiveSheet('write');
+      } else if (hit.targetType === 'arc') {
+        setArcBinderTab('arcs');
+        setVaultSubTab('arc');
+        setActiveSheet('vault');
+      } else {
+        setVaultSubTab('active');
+        setActiveSheet('vault');
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [flushPendingChapterSaves, project, handleSelectProject],
+  );
+
+  const handleExecuteGlobalReplace = useCallback(
+    async (payload: {
+      scope: 'current' | 'all';
+      query: string;
+      replacement: string;
+      caseSensitive: boolean;
+      selectedHits: GlobalSearchHitGroup[];
+    }) => {
+      if (!adapterRef.current || !project) return;
+      await flushPendingChapterSaves();
+      const adapter = adapterRef.current;
+
+      const keysByProject = new Map<string, Set<string>>();
+      for (const hit of payload.selectedHits) {
+        const set = keysByProject.get(hit.projectId) ?? new Set<string>();
+        set.add(hit.key);
+        keysByProject.set(hit.projectId, set);
+      }
+
+      let totalUpdatedItems = 0;
+      let totalReplacements = 0;
+
+      for (const [targetProjectId, keySet] of keysByProject.entries()) {
+        if (targetProjectId === project.id) {
+          const res = await applyReplaceOnProjectData({
+            adapter,
+            project,
+            query: payload.query,
+            replacement: payload.replacement,
+            caseSensitive: payload.caseSensitive,
+            selectedKeys: keySet,
+            chapters,
+            arcs,
+            codexEntries,
+            knowledgeMatrix,
+            rpgStates,
+            activeArc,
+            activeChapter,
+            ruleDocs,
+          });
+          if (res.updatedCount > 0) {
+            setChapters(res.updatedChapters);
+            setArcs(res.updatedArcs);
+            setCodexEntries(res.updatedCodex);
+            if (res.snapshot) {
+              setBackupSnapshots((prev) => [res.snapshot!, ...prev].slice(0, 20));
+            }
+            totalUpdatedItems += res.updatedCount;
+            totalReplacements += res.totalReplacements;
+          }
+        } else {
+          const targetProject = projects.find((p) => p.id === targetProjectId);
+          if (!targetProject) continue;
+          const [pChapters, pArcs, pCodex, pKnowledge, pRpg, pRules] = await Promise.all([
+            adapter.getChapters(targetProjectId),
+            adapter.getArcOutlines(targetProjectId),
+            adapter.getCodexEntries(targetProjectId),
+            adapter.getKnowledgeMatrix(targetProjectId),
+            adapter.getRpgStates(targetProjectId),
+            adapter.getRuleDocs(targetProjectId),
+          ]);
+          const pActiveArc = pArcs.find((a) => a.status === 'active') ?? pArcs[0] ?? null;
+          const res = await applyReplaceOnProjectData({
+            adapter,
+            project: targetProject,
+            query: payload.query,
+            replacement: payload.replacement,
+            caseSensitive: payload.caseSensitive,
+            selectedKeys: keySet,
+            chapters: pChapters,
+            arcs: pArcs,
+            codexEntries: pCodex,
+            knowledgeMatrix: pKnowledge,
+            rpgStates: pRpg,
+            activeArc: pActiveArc,
+            activeChapter: null,
+            ruleDocs: pRules,
+          });
+          totalUpdatedItems += res.updatedCount;
+          totalReplacements += res.totalReplacements;
+        }
+      }
+
+      if (totalUpdatedItems > 0) {
+        showToast(`Đã sao lưu & thay ${totalReplacements} vị trí trong ${totalUpdatedItems} mục.`);
+      } else {
+        showToast('Không có mục nào khớp để thay thế.');
+      }
+    },
+    [
+      project,
+      projects,
+      flushPendingChapterSaves,
+      chapters,
+      arcs,
+      codexEntries,
+      knowledgeMatrix,
+      rpgStates,
+      activeArc,
+      activeChapter,
+      ruleDocs,
+      showToast,
+    ],
+  );
+
   if (loading || !pinChecked) {
     return (
       <div className="min-h-[100dvh] flex items-center justify-center nf-canvas-bg text-[#6F5F4B] dark:text-[#A6ADB9] oled:text-[#A1A1AA] text-sm font-display">
@@ -1363,6 +1535,7 @@ export default function App() {
                   activeBinderTab={arcBinderTab}
                   onChangeBinderTab={setArcBinderTab}
                   onOpenImportHub={() => setImportHubOpen(true)}
+                  onOpenGlobalFindReplace={() => void handleOpenGlobalSearch()}
                   onUpdateArcStatus={async (arc, status) => {
                     if (!adapterRef.current) return;
                     const updated: ArcOutlineRecord = {
@@ -1497,6 +1670,7 @@ export default function App() {
               setActiveSheet('review');
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
+            onOpenGlobalFindReplace={() => void handleOpenGlobalSearch()}
           />
         </Suspense>
       )}
@@ -1542,6 +1716,7 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'auto' });
         }}
         onOpenImportHub={() => setImportHubOpen(true)}
+        onOpenGlobalFindReplace={() => void handleOpenGlobalSearch()}
         onOpenSkills={() => {
           setActiveSheet('skills');
           window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1557,6 +1732,23 @@ export default function App() {
         }}
         onOpenSettings={() => setSettingsOpen(true)}
       />
+
+      {globalSearchOpen && (
+        <Suspense fallback={null}>
+          <GlobalFindReplaceModal
+            open={globalSearchOpen}
+            adapter={adapterRef.current}
+            projects={projects}
+            activeProject={project}
+            chapters={chapters}
+            arcs={arcs}
+            codexEntries={codexEntries}
+            onClose={() => setGlobalSearchOpen(false)}
+            onJumpToHit={handleJumpToSearchHit}
+            onExecuteReplace={handleExecuteGlobalReplace}
+          />
+        </Suspense>
+      )}
 
       {importHubOpen && (
         <Suspense fallback={null}>

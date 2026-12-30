@@ -847,6 +847,18 @@ const STOP_WORDS = new Set([
   'của', 'và', 'hoặc', 'cho', 'với', 'trong', 'theo', 'khi', 'này', 'các', 'một', 'những',
   'tầng', 'nền', 'bảng', 'sổ', 'nhóm', 'loại', 'cấp', 'bậc', 'điều', 'kiện', 'giới', 'hạn',
   'canon', 'cứng', 'xuyên', 'truyện', 'cấm', 'xóa', 'rút', 'gọn', 'chuẩn', 'dài',
+  // Common Vietnamese single words that cause false LAW_* triggers
+  'thời', 'gian', 'hiệu', 'quả', 'tối', 'đa', 'thiểu', 'phạm', 'vi', 'trạng', 'thái',
+  'nguyên', 'chi', 'tiết', 'bắt', 'buộc', 'ngoại', 'lệ', 'lưu', 'ý', 'ghi', 'chú',
+  'hướng', 'dẫn', 'bản', 'nâng', 'cao', 'thông', 'thường', 'hiện', 'tại', 'mặc', 'định',
+  'mô', 'tả', 'đặc', 'biệt', 'trực', 'tiếp', 'tự', 'động', 'nội', 'dung', 'kết', 'mục',
+  'tiêu', 'yêu', 'cầu', 'thực', 'tế', 'tác', 'dụng', 'sử', 'áp', 'kích', 'hoạt', 'duy', 'trì',
+  // Common Vietnamese multi-word phrases
+  'thời gian', 'hiệu quả', 'tối đa', 'tối thiểu', 'phạm vi', 'trạng thái', 'nguyên tắc',
+  'chi tiết', 'bắt buộc', 'ngoại lệ', 'lưu ý', 'ghi chú', 'hướng dẫn', 'cơ bản', 'nâng cao',
+  'thông thường', 'hiện tại', 'mặc định', 'mô tả', 'đặc biệt', 'trực tiếp', 'tự động',
+  'nội dung', 'kết quả', 'mục tiêu', 'yêu cầu', 'thực tế', 'tác dụng', 'sử dụng', 'áp dụng',
+  'kích hoạt', 'duy trì',
 ]);
 
 function extractDynamicKeywords(section: MarkdownSection): string[] {
@@ -867,7 +879,7 @@ function extractDynamicKeywords(section: MarkdownSection): string[] {
       if (words.length >= 2 && words.length <= 6) {
         for (let i = 0; i < words.length - 1; i += 1) {
           const bigram = `${words[i]} ${words[i + 1]}`;
-          if (bigram.length >= 5) keywords.add(bigram);
+          if (bigram.length >= 5 && !STOP_WORDS.has(bigram)) keywords.add(bigram);
         }
       }
     }

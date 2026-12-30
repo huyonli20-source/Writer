@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Cloud,
   CloudDownload,
@@ -31,6 +32,7 @@ import {
   signOutGoogleDrive,
   type GoogleDriveAuthState,
 } from '../../engines/driveSyncClient';
+import { analyzeMatrixCacheContinuity } from '../../engines/pipelineEngine';
 import {
   DEEPSEEK_OPTIMAL_MATRIX,
   PIPELINE_STEPS_META,
@@ -44,7 +46,15 @@ import type {
   SyncProgress,
   ThinkingLevel,
 } from '../../types/database';
+import {
+  ANTHROPIC_PRESET_MODELS,
+  DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_OPENAI_MODEL,
+  OPENAI_PRESET_MODELS,
+  sanitizeCustomModelId,
+} from '../../utils/aiProxyShared';
 import { PWAInstallButton } from '../PWAInstallButton';
+import { CollapsibleSection } from '../ui/MobilePrimitives';
 
 interface SettingsModalProps {
   open: boolean;
@@ -76,6 +86,58 @@ const DEEPSEEK_THINKING_OPTIONS: Array<{ value: 'off' | 'low' | 'high' | 'max'; 
   { value: 'max', label: 'Tối đa · Max' },
 ];
 
+const PROVIDER_META: Array<{
+  id: AIProvider;
+  label: string;
+  sublabel: string;
+  defaultModel: string;
+  defaultThinking: ThinkingLevel;
+}> = [
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    sublabel: 'V4.1 Flash / Pro',
+    defaultModel: 'deepseek-flash',
+    defaultThinking: 'off',
+  },
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    sublabel: 'Helium / 3.5 Lite',
+    defaultModel: 'gemini-helium',
+    defaultThinking: 'medium',
+  },
+  {
+    id: 'openai',
+    label: 'ChatGPT',
+    sublabel: 'OpenAI · GPT-5.4',
+    defaultModel: DEFAULT_OPENAI_MODEL,
+    defaultThinking: 'medium',
+  },
+  {
+    id: 'anthropic',
+    label: 'Claude',
+    sublabel: 'Anthropic · Sonnet 4.6',
+    defaultModel: DEFAULT_ANTHROPIC_MODEL,
+    defaultThinking: 'medium',
+  },
+];
+
+function getProviderLabel(provider: AIProvider): string {
+  return PROVIDER_META.find((p) => p.id === provider)?.label ?? provider;
+}
+
+function getDefaultModelForProvider(provider: AIProvider, draft: StudioSettings): string {
+  if (provider === 'deepseek') return normalizeDeepSeekModel(draft.deepseekModel);
+  if (provider === 'openai') return draft.openaiModel || DEFAULT_OPENAI_MODEL;
+  if (provider === 'anthropic') return draft.anthropicModel || DEFAULT_ANTHROPIC_MODEL;
+  return draft.geminiModel || GEMINI_MODELS[0];
+}
+
+function getDefaultThinkingForProvider(provider: AIProvider): ThinkingLevel {
+  return provider === 'deepseek' ? 'off' : 'medium';
+}
+
 function normalizeDeepSeekModel(raw?: string): 'deepseek-flash' | 'deepseek-v4-pro' {
   return raw === 'deepseek-v4-pro' ? 'deepseek-v4-pro' : 'deepseek-flash';
 }
@@ -86,6 +148,24 @@ function normalizeDeepSeekThinking(raw?: ThinkingLevel): 'off' | 'low' | 'high' 
   if (raw === 'max') return 'max';
   return 'high';
 }
+
+function getEnabledProviders(settings: StudioSettings): AIProvider[] {
+  const valid = new Set<AIProvider>(['deepseek', 'gemini', 'openai', 'anthropic']);
+  if (Array.isArray(settings.enabledProviders)) {
+    const filtered = Array.from(new Set(settings.enabledProviders.filter((p) => valid.has(p))));
+    if (filtered.length > 0) return filtered;
+  }
+  return ['deepseek', 'gemini'];
+}
+
+function isProviderHealthy(health: ProxyHealthStatus, id: AIProvider): boolean {
+  if (id === 'deepseek') return Boolean(health.deepseek);
+  if (id === 'gemini') return Boolean(health.gemini);
+  if (id === 'openai') return Boolean(health.openai);
+  return Boolean(health.anthropic);
+}
+
+const CUSTOM_OPTION_VALUE = '__custom__';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -106,6 +186,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [health, setHealth] = useState<ProxyHealthStatus>({
     gemini: false,
     deepseek: false,
+    openai: false,
+    anthropic: false,
     pinRequired: false,
     pinValid: true,
   });
@@ -121,20 +203,109 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [driveAuthBusy, setDriveAuthBusy] = useState(false);
   const [copiedOrigin, setCopiedOrigin] = useState(false);
 
+  // Progressive disclosure states
+  const [matrixOpen, setMatrixOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [supabaseOpen, setSupabaseOpen] = useState(settings.storageMode === 'cloud');
+  const [driveOpen, setDriveOpen] = useState(false);
+  const [customModelMode, setCustomModelMode] = useState<Partial<Record<'openai' | 'anthropic', boolean>>>({});
+
   useEffect(() => {
     if (!open) return;
     setDraft(settings);
     setDriveAuth(getGoogleDriveAuthState());
+    setMatrixOpen(false);
+    setAdvancedOpen(false);
+    setSupabaseOpen(settings.storageMode === 'cloud');
+    setDriveOpen(false);
+    setCustomModelMode({
+      openai:
+        Boolean(settings.openaiModel) &&
+        !OPENAI_PRESET_MODELS.includes(settings.openaiModel as (typeof OPENAI_PRESET_MODELS)[number]),
+      anthropic:
+        Boolean(settings.anthropicModel) &&
+        !ANTHROPIC_PRESET_MODELS.includes(
+          settings.anthropicModel as (typeof ANTHROPIC_PRESET_MODELS)[number],
+        ),
+    });
     fetchProxyHealth().then(setHealth);
   }, [open, settings]);
 
   if (!open) return null;
 
+  const enabledProviders = getEnabledProviders(draft);
+  const isSingleProvider = enabledProviders.length === 1;
+  const isDeepSeekEnabled = enabledProviders.includes('deepseek');
+  const isGeminiEnabled = enabledProviders.includes('gemini');
+  const cacheContinuity = analyzeMatrixCacheContinuity(draft);
+
+  const handleToggleProvider = (providerId: AIProvider) => {
+    const currentlyOn = enabledProviders.includes(providerId);
+    if (currentlyOn) {
+      if (enabledProviders.length <= 1) return;
+      const nextEnabled = enabledProviders.filter((p) => p !== providerId);
+      const fallbackProvider = nextEnabled[0];
+      const fallbackModel = getDefaultModelForProvider(fallbackProvider, draft);
+      const fallbackThinking = getDefaultThinkingForProvider(fallbackProvider);
+
+      const nextMatrix: StudioSettings['stepModelMatrix'] = { ...draft.stepModelMatrix };
+      for (const [stepKey, slot] of Object.entries(nextMatrix)) {
+        if (slot?.provider === providerId) {
+          nextMatrix[stepKey] = {
+            provider: fallbackProvider,
+            model: fallbackModel,
+            thinking: fallbackThinking,
+          };
+        }
+      }
+
+      setDraft({
+        ...draft,
+        enabledProviders: nextEnabled,
+        aiProvider: draft.aiProvider === providerId ? fallbackProvider : draft.aiProvider,
+        thinkingLevel:
+          draft.aiProvider === providerId ? fallbackThinking : draft.thinkingLevel,
+        stepModelMatrix: nextMatrix,
+      });
+      return;
+    }
+
+    setDraft({
+      ...draft,
+      enabledProviders: [...enabledProviders, providerId],
+    });
+  };
+
   const handleSave = async () => {
-    await onSaveSettings(draft);
+    const normalized: StudioSettings = {
+      ...draft,
+      enabledProviders,
+      openaiModel: sanitizeCustomModelId(draft.openaiModel, DEFAULT_OPENAI_MODEL),
+      anthropicModel: sanitizeCustomModelId(draft.anthropicModel, DEFAULT_ANTHROPIC_MODEL),
+    };
+    await onSaveSettings(normalized);
     setSavedNotice('Đã lưu cấu hình Studio.');
     setTimeout(() => setSavedNotice(null), 1800);
   };
+
+  const readyProviderCount = enabledProviders.filter((p) => isProviderHealthy(health, p)).length;
+  const matrixSummary = cacheContinuity.unified
+    ? `${getProviderLabel(draft.routingMode === 'per_stage' ? (draft.stepModelMatrix.step1_outline?.provider ?? draft.aiProvider) : draft.aiProvider)} · Đồng bộ Cache ✓`
+    : `Trộn ${cacheContinuity.distinctSlots.length} model · Đứt cache`;
+
+  const advancedSummary = `Trạm dừng 1: ${draft.checkpoint1PauseEnabled ? 'Bật' : 'Tắt'} · Proxy: ${
+    readyProviderCount > 0 ? `${readyProviderCount} sẵn sàng` : 'Kiểm tra env'
+  }`;
+
+  const supabaseConfigured = Boolean(draft.supabase.url.trim() && draft.supabase.anonKey.trim());
+  const supabaseSummary =
+    draft.storageMode === 'cloud'
+      ? supabaseConfigured
+        ? 'Đang bật · Đã cấu hình URL & Khóa'
+        : 'Đang chọn đám mây · Cần nhập URL & Khóa'
+      : supabaseConfigured
+        ? 'Đang tắt · Đã lưu sẵn cấu hình'
+        : 'Đang tắt · Dữ liệu lưu trên máy';
 
   return (
     <div
@@ -215,7 +386,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 sm:p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 py-3 sm:p-5 space-y-3.5">
           {savedNotice && (
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
               {savedNotice}
@@ -224,9 +395,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* TAB 1: MODELS & ROUTING */}
           {tab === 'models' && (
-            <div className="space-y-4">
-              {/* Quick 3-Theme Switcher */}
-              <div className="rounded-2xl border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-2.5 text-xs">
+            <div className="space-y-3.5">
+              {/* Block 1: Quick 3-Theme Switcher */}
+              <div className="rounded-2xl border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[#231B12] dark:text-[#F5F5F5]">
                     Giao diện đọc
@@ -253,7 +424,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           setDraft(next);
                           await onSaveSettings(next);
                         }}
-                        className={`min-h-[38px] px-3 rounded-full text-xs font-semibold nf-tap whitespace-nowrap cursor-pointer transition-colors ${
+                        className={`min-h-[40px] px-3 rounded-full text-xs font-semibold nf-tap whitespace-nowrap cursor-pointer transition-colors ${
                           active
                             ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/60'
                             : 'sepia:bg-[#EDE3CB]/70 sepia:text-[#6F5F4B] dark:bg-[#212121] oled:bg-[#171717] dark:text-[#A1A1AA] border border-transparent hover:dark:text-white'
@@ -266,56 +437,74 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-2xl border sepia:border-[#DDD0B3] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-2 text-xs">
-                <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F5F5F5]">
-                  <ShieldCheck className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
-                  <span>Server-Side AI Proxy (/api/ai-proxy)</span>
-                </div>
-                <p className="text-neutral-500 dark:text-[#A1A1AA]">
-                  API keys được bảo vệ ở biến môi trường máy chủ (Secrets), không lưu trên trình duyệt.
-                </p>
-                <div className="flex flex-wrap items-center gap-4 pt-1 font-mono text-[11px]">
-                  <span
-                    className={
-                      health.gemini ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-400'
-                    }
-                  >
-                    Gemini: {health.gemini ? 'Ready' : 'Check env'}
+              {/* Block 2: 4 AI Provider Visibility Toggles */}
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#231B12] dark:text-[#F5F5F5]">
+                    Nhà cung cấp AI đang bật
                   </span>
-                  <span
-                    className={
-                      health.deepseek ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-400'
-                    }
-                  >
-                    DeepSeek: {health.deepseek ? 'Ready' : 'Optional'}
-                  </span>
-                  <span
-                    className={
-                      pinRequired || health.pinRequired
-                        ? 'text-amber-600 dark:text-[#60A5FA]'
-                        : 'text-neutral-400'
-                    }
-                  >
-                    PIN: {pinRequired || health.pinRequired ? 'Protected' : 'Off'}
+                  <span className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                    {enabledProviders.length}/4 hãng
                   </span>
                 </div>
-                {(pinRequired || health.pinRequired) && onLockApp && (
-                  <button
-                    type="button"
-                    onClick={onLockApp}
-                    className="mt-2 inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border sepia:border-[#C89B54]/40 dark:border-[#3B82F6]/40 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] font-medium sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 transition-colors cursor-pointer"
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Khóa ngay</span>
-                  </button>
-                )}
+                <div className="grid grid-cols-2 gap-2">
+                  {PROVIDER_META.map((prov) => {
+                    const isOn = enabledProviders.includes(prov.id);
+                    const isLastOn = isOn && enabledProviders.length <= 1;
+                    const ready = isProviderHealthy(health, prov.id);
+                    return (
+                      <button
+                        key={prov.id}
+                        type="button"
+                        role="switch"
+                        aria-checked={isOn}
+                        disabled={isLastOn}
+                        onClick={() => handleToggleProvider(prov.id)}
+                        title={
+                          isLastOn
+                            ? 'Phải giữ ít nhất 1 nhà cung cấp AI đang bật'
+                            : `Bật hoặc ẩn ${prov.label}`
+                        }
+                        className={`min-h-[54px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 nf-tap transition-colors ${
+                          isOn
+                            ? 'sepia:border-[#C89B54]/60 sepia:bg-[#C89B54]/12 dark:border-[#3B82F6]/60 dark:bg-[#3B82F6]/14 oled:border-[#3B82F6]/60 oled:bg-[#3B82F6]/14'
+                            : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#2A2A2A] dark:bg-[#161616] oled:border-[#242424] oled:bg-black opacity-75'
+                        } ${isLastOn ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#231B12] dark:text-[#F5F5F5] truncate">
+                            {prov.label}
+                          </div>
+                          <div
+                            className={`text-[10px] truncate mt-0.5 ${
+                              ready
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-[#6F5F4B] dark:text-[#8E8E93]'
+                            }`}
+                          >
+                            {ready ? 'Sẵn sàng' : 'Chưa có key'}
+                          </div>
+                        </div>
+                        <span
+                          className={`w-9 h-5 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                            isOn
+                              ? 'sepia:bg-[#C89B54] dark:bg-[#3B82F6] justify-end'
+                              : 'bg-black/20 dark:bg-white/15 justify-start'
+                          }`}
+                        >
+                          <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Section 5.1 Global Default Mode vs Per-Stage Override Mode */}
-              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3 text-xs">
+              {/* Block 3: Model Configuration & Routing */}
+              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5 space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
-                    Chế độ chọn mô hình AI
+                  <span className="font-semibold text-[#231B12] dark:text-[#F5F5F5]">
+                    Chế độ chọn mô hình
                   </span>
                   <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#171717] border sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
                     {(
@@ -340,73 +529,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* 1-Tap 100% DeepSeek V4 Optimal Preset */}
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
-                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                      <span>Preset: Tối ưu DeepSeek V4</span>
+                {/* 1-Tap DeepSeek V4 Optimal Preset — ONLY shown when DeepSeek is enabled */}
+                {isDeepSeekEnabled && (
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span>Preset: Tối ưu DeepSeek V4</span>
+                      </div>
+                      <p className="text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
+                        <span className="font-mono">deepseek-flash</span>: Cao B1/B4 · Nhẹ B2/B5/B7 · Tắt B3
+                      </p>
                     </div>
-                    <p className="text-[11px] text-neutral-600 dark:text-[#A6ADB9]">
-                      <span className="font-mono">deepseek-flash</span>: Cao cho B1/B4 · Nhẹ cho B2/B5/B7 · Tắt cho B3 viết mượt
-                    </p>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const next: StudioSettings = {
+                          ...draft,
+                          routingMode: 'per_stage',
+                          aiProvider: 'deepseek',
+                          deepseekModel: 'deepseek-flash',
+                          thinkingLevel: 'off',
+                          stepModelMatrix: {
+                            ...draft.stepModelMatrix,
+                            ...DEEPSEEK_OPTIMAL_MATRIX,
+                          },
+                        };
+                        setDraft(next);
+                        await onSaveSettings(next);
+                        setSavedNotice(
+                          'Đã áp dụng Preset DeepSeek V4 (Cao: B1/B4 · Nhẹ: B2/B5/B7 · Tắt: B3).',
+                        );
+                        setTimeout(() => setSavedNotice(null), 2600);
+                      }}
+                      className="min-h-[38px] px-3 rounded-xl bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-500 transition-colors cursor-pointer shrink-0"
+                    >
+                      Áp dụng 1 chạm
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const next: StudioSettings = {
-                        ...draft,
-                        routingMode: 'per_stage',
-                        aiProvider: 'deepseek',
-                        deepseekModel: 'deepseek-flash',
-                        thinkingLevel: 'off',
-                        stepModelMatrix: {
-                          ...draft.stepModelMatrix,
-                          ...DEEPSEEK_OPTIMAL_MATRIX,
-                        },
-                      };
-                      setDraft(next);
-                      await onSaveSettings(next);
-                      setSavedNotice(
-                        'Đã áp dụng Preset DeepSeek V4 (Cao: B1/B4 · Nhẹ: B2/B5/B7 · Tắt: B3).',
-                      );
-                      setTimeout(() => setSavedNotice(null), 2600);
-                    }}
-                    className="min-h-[36px] px-3 rounded-xl bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-500 transition-colors cursor-pointer shrink-0"
-                  >
-                    Áp dụng 1 chạm
-                  </button>
-                </div>
+                )}
 
                 {/* Global Default Controls */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                  <label className="space-y-1">
-                    <span className="text-neutral-500">Nhà cung cấp</span>
-                    <select
-                      value={draft.aiProvider}
-                      onChange={(e) => {
-                        const nextProv = e.target.value as AIProvider;
-                        setDraft({
-                          ...draft,
-                          aiProvider: nextProv,
-                          deepseekModel: normalizeDeepSeekModel(draft.deepseekModel),
-                          thinkingLevel: nextProv === 'deepseek' ? 'off' : 'medium',
-                        });
-                      }}
-                      className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5"
-                    >
-                      <option value="gemini">Gemini</option>
-                      <option value="deepseek">DeepSeek</option>
-                    </select>
-                  </label>
+                <div
+                  className={`grid grid-cols-1 gap-2.5 pt-0.5 ${
+                    isSingleProvider ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                  }`}
+                >
+                  {!isSingleProvider && (
+                    <label className="space-y-1">
+                      <span className="text-[#6F5F4B] dark:text-[#A1A1AA]">Nhà cung cấp</span>
+                      <select
+                        value={draft.aiProvider}
+                        onChange={(e) => {
+                          const nextProv = e.target.value as AIProvider;
+                          setDraft({
+                            ...draft,
+                            aiProvider: nextProv,
+                            deepseekModel: normalizeDeepSeekModel(draft.deepseekModel),
+                            thinkingLevel: getDefaultThinkingForProvider(nextProv),
+                          });
+                        }}
+                        className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5"
+                      >
+                        {PROVIDER_META.filter((p) => enabledProviders.includes(p.id)).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
 
                   <label className="space-y-1">
-                    <span className="text-neutral-500">Model</span>
+                    <span className="text-[#6F5F4B] dark:text-[#A1A1AA]">
+                      Model{isSingleProvider ? ` (${getProviderLabel(draft.aiProvider)})` : ''}
+                    </span>
                     {draft.aiProvider === 'gemini' ? (
                       <select
                         value={draft.geminiModel}
                         onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
-                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 font-mono text-[11px]"
+                        className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 font-mono text-[11px]"
                       >
                         {GEMINI_MODELS.map((m) => (
                           <option key={m} value={m}>
@@ -414,13 +616,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </option>
                         ))}
                       </select>
-                    ) : (
+                    ) : draft.aiProvider === 'deepseek' ? (
                       <select
                         value={normalizeDeepSeekModel(draft.deepseekModel)}
                         onChange={(e) =>
                           setDraft({ ...draft, deepseekModel: e.target.value })
                         }
-                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-[11px]"
+                        className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-[11px]"
                       >
                         {DEEPSEEK_MODELS.map((m) => (
                           <option key={m.value} value={m.value}>
@@ -428,11 +630,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </option>
                         ))}
                       </select>
+                    ) : draft.aiProvider === 'openai' ? (
+                      <div className="space-y-1.5">
+                        <select
+                          value={
+                            customModelMode.openai
+                              ? CUSTOM_OPTION_VALUE
+                              : OPENAI_PRESET_MODELS.includes(
+                                    (draft.openaiModel || DEFAULT_OPENAI_MODEL) as (typeof OPENAI_PRESET_MODELS)[number],
+                                  )
+                                ? draft.openaiModel || DEFAULT_OPENAI_MODEL
+                                : CUSTOM_OPTION_VALUE
+                          }
+                          onChange={(e) => {
+                            if (e.target.value === CUSTOM_OPTION_VALUE) {
+                              setCustomModelMode((prev) => ({ ...prev, openai: true }));
+                              return;
+                            }
+                            setCustomModelMode((prev) => ({ ...prev, openai: false }));
+                            setDraft({ ...draft, openaiModel: e.target.value });
+                          }}
+                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 font-mono text-[11px]"
+                        >
+                          {OPENAI_PRESET_MODELS.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                          <option value={CUSTOM_OPTION_VALUE}>Tùy chỉnh...</option>
+                        </select>
+                        {customModelMode.openai && (
+                          <input
+                            value={draft.openaiModel ?? ''}
+                            onChange={(e) => setDraft({ ...draft, openaiModel: e.target.value })}
+                            placeholder="Nhập model ID OpenAI (VD: gpt-5.4)"
+                            className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 font-mono text-[11px]"
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <select
+                          value={
+                            customModelMode.anthropic
+                              ? CUSTOM_OPTION_VALUE
+                              : ANTHROPIC_PRESET_MODELS.includes(
+                                    (draft.anthropicModel || DEFAULT_ANTHROPIC_MODEL) as (typeof ANTHROPIC_PRESET_MODELS)[number],
+                                  )
+                                ? draft.anthropicModel || DEFAULT_ANTHROPIC_MODEL
+                                : CUSTOM_OPTION_VALUE
+                          }
+                          onChange={(e) => {
+                            if (e.target.value === CUSTOM_OPTION_VALUE) {
+                              setCustomModelMode((prev) => ({ ...prev, anthropic: true }));
+                              return;
+                            }
+                            setCustomModelMode((prev) => ({ ...prev, anthropic: false }));
+                            setDraft({ ...draft, anthropicModel: e.target.value });
+                          }}
+                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 font-mono text-[11px]"
+                        >
+                          {ANTHROPIC_PRESET_MODELS.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                          <option value={CUSTOM_OPTION_VALUE}>Tùy chỉnh...</option>
+                        </select>
+                        {customModelMode.anthropic && (
+                          <input
+                            value={draft.anthropicModel ?? ''}
+                            onChange={(e) => setDraft({ ...draft, anthropicModel: e.target.value })}
+                            placeholder="Nhập model ID Claude (VD: claude-sonnet-4-6)"
+                            className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 font-mono text-[11px]"
+                          />
+                        )}
+                      </div>
                     )}
                   </label>
 
                   <label className="space-y-1">
-                    <span className="text-neutral-500">Mức tư duy</span>
+                    <span className="text-[#6F5F4B] dark:text-[#A1A1AA]">Mức tư duy</span>
                     {draft.aiProvider === 'deepseek' ? (
                       <select
                         value={normalizeDeepSeekThinking(draft.thinkingLevel)}
@@ -442,7 +720,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             thinkingLevel: e.target.value as ThinkingLevel,
                           })
                         }
-                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-[11px]"
+                        className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5 text-[11px]"
                       >
                         {DEEPSEEK_THINKING_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -460,7 +738,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(e) =>
                           setDraft({ ...draft, thinkingLevel: e.target.value as ThinkingLevel })
                         }
-                        className="w-full min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5"
+                        className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-2.5"
                       >
                         {GEMINI_THINKING.map((lv) => (
                           <option key={lv} value={lv}>
@@ -471,17 +749,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
                   </label>
                 </div>
+              </div>
 
-                {/* Per-Stage Matrix */}
-                {draft.routingMode === 'per_stage' && (
-                  <div className="space-y-2 pt-2 border-t border-neutral-100 dark:border-[#242424]">
+              {/* Per-Stage Matrix inside CollapsibleSection (default closed) */}
+              {draft.routingMode === 'per_stage' && (
+                <CollapsibleSection
+                  title="Ma trận mô hình theo từng bước (B1–B7)"
+                  subtitle={matrixSummary}
+                  open={matrixOpen}
+                  onToggle={setMatrixOpen}
+                  badge={
+                    !cacheContinuity.unified ? (
+                      <AlertTriangle className="w-4 h-4 text-amber-500" />
+                    ) : undefined
+                  }
+                >
+                  <div className="space-y-2 text-xs pt-1">
+                    {!cacheContinuity.unified && cacheContinuity.warning && (
+                      <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 flex items-start gap-2 text-[11px] leading-snug text-amber-800 dark:text-amber-300">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>{cacheContinuity.warning}</span>
+                      </div>
+                    )}
+
                     {PIPELINE_STEPS_META.filter((s) => !s.isPureCode).map((step) => {
                       const slot = draft.stepModelMatrix[step.key] ?? {
                         provider: draft.aiProvider,
-                        model:
-                          draft.aiProvider === 'deepseek'
-                            ? normalizeDeepSeekModel(draft.deepseekModel)
-                            : draft.geminiModel,
+                        model: getDefaultModelForProvider(draft.aiProvider, draft),
                         thinking: draft.thinkingLevel,
                       };
                       const isDeepSeek = slot.provider === 'deepseek';
@@ -494,28 +788,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <div className="font-medium text-neutral-900 dark:text-[#F5F5F5] min-w-0 truncate">
                               B{step.index} · {step.shortLabel}
                             </div>
-                            <select
-                              value={slot.provider}
-                              onChange={(e) => {
-                                const nextProv = e.target.value as AIProvider;
-                                setDraft({
-                                  ...draft,
-                                  stepModelMatrix: {
-                                    ...draft.stepModelMatrix,
-                                    [step.key]: {
-                                      provider: nextProv,
-                                      model:
-                                        nextProv === 'deepseek' ? 'deepseek-flash' : GEMINI_MODELS[0],
-                                      thinking: nextProv === 'deepseek' ? 'off' : 'medium',
+                            {!isSingleProvider && (
+                              <select
+                                value={slot.provider}
+                                onChange={(e) => {
+                                  const nextProv = e.target.value as AIProvider;
+                                  setDraft({
+                                    ...draft,
+                                    stepModelMatrix: {
+                                      ...draft.stepModelMatrix,
+                                      [step.key]: {
+                                        provider: nextProv,
+                                        model: getDefaultModelForProvider(nextProv, draft),
+                                        thinking: getDefaultThinkingForProvider(nextProv),
+                                      },
                                     },
-                                  },
-                                });
-                              }}
-                              className="min-h-[34px] shrink-0 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2.5 text-xs font-medium"
-                            >
-                              <option value="gemini">Gemini</option>
-                              <option value="deepseek">DeepSeek</option>
-                            </select>
+                                  });
+                                }}
+                                className="min-h-[34px] shrink-0 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2.5 text-xs font-medium"
+                              >
+                                {PROVIDER_META.filter((p) => enabledProviders.includes(p.id)).map(
+                                  (p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.label}
+                                    </option>
+                                  ),
+                                )}
+                              </select>
+                            )}
                           </div>
                           <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-2">
                             {isDeepSeek ? (
@@ -535,6 +835,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 {DEEPSEEK_MODELS.map((m) => (
                                   <option key={m.value} value={m.value}>
                                     {m.shortLabel}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : slot.provider === 'openai' ? (
+                              <select
+                                value={slot.model || DEFAULT_OPENAI_MODEL}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    stepModelMatrix: {
+                                      ...draft.stepModelMatrix,
+                                      [step.key]: { ...slot, model: e.target.value },
+                                    },
+                                  })
+                                }
+                                className="min-h-[36px] min-w-0 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2 font-mono text-[11px]"
+                              >
+                                {Array.from(
+                                  new Set([...OPENAI_PRESET_MODELS, ...(draft.openaiModel ? [draft.openaiModel] : [])]),
+                                ).map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : slot.provider === 'anthropic' ? (
+                              <select
+                                value={slot.model || DEFAULT_ANTHROPIC_MODEL}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    stepModelMatrix: {
+                                      ...draft.stepModelMatrix,
+                                      [step.key]: { ...slot, model: e.target.value },
+                                    },
+                                  })
+                                }
+                                className="min-h-[36px] min-w-0 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] px-2 font-mono text-[11px]"
+                              >
+                                {Array.from(
+                                  new Set([
+                                    ...ANTHROPIC_PRESET_MODELS,
+                                    ...(draft.anthropicModel ? [draft.anthropicModel] : []),
+                                  ]),
+                                ).map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
                                   </option>
                                 ))}
                               </select>
@@ -599,93 +946,157 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       );
                     })}
                   </div>
-                )}
-              </div>
+                </CollapsibleSection>
+              )}
 
-              {/* Execution & Checkpoint 1 & Prompt Cache Controls */}
-              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
-                      Điểm dừng 1 (Tạm dừng sau Bước 2 Soi dàn ý)
+              {/* Block 4: Advanced & Security inside CollapsibleSection (default closed) */}
+              <CollapsibleSection
+                title="Tùy chọn nâng cao & Bảo mật"
+                subtitle={advancedSummary}
+                icon={<ShieldCheck className="w-4 h-4" />}
+                open={advancedOpen}
+                onToggle={setAdvancedOpen}
+              >
+                <div className="space-y-3 text-xs pt-1">
+                  {/* Server-Side Proxy Status */}
+                  <div className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2A2A2A] sepia:bg-[#F4ECD8]/60 dark:bg-[#171717] oled:bg-black p-3 space-y-2">
+                    <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                      API key được bảo vệ ở biến môi trường máy chủ (Secrets), không lưu trên trình duyệt.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px]">
+                      {PROVIDER_META.filter((p) => enabledProviders.includes(p.id)).map((p) => {
+                        const ready = isProviderHealthy(health, p.id);
+                        return (
+                          <span
+                            key={p.id}
+                            className={
+                              ready
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-neutral-400'
+                            }
+                          >
+                            {p.label}: {ready ? 'Ready' : 'Chưa có key'}
+                          </span>
+                        );
+                      })}
+                      <span
+                        className={
+                          pinRequired || health.pinRequired
+                            ? 'text-amber-600 dark:text-[#60A5FA]'
+                            : 'text-neutral-400'
+                        }
+                      >
+                        PIN: {pinRequired || health.pinRequired ? 'Protected' : 'Off'}
+                      </span>
                     </div>
-                    <div className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
-                      Dừng lại xem nhanh thẻ cảnh &amp; hồ sơ trước khi AI viết Bước 3.
-                    </div>
+                    {(pinRequired || health.pinRequired) && onLockApp && (
+                      <button
+                        type="button"
+                        onClick={onLockApp}
+                        className="mt-1 inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border sepia:border-[#C89B54]/40 dark:border-[#3B82F6]/40 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] font-medium cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Khóa ngay</span>
+                      </button>
+                    )}
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={draft.checkpoint1PauseEnabled}
-                    onChange={(e) =>
-                      setDraft({ ...draft, checkpoint1PauseEnabled: e.target.checked })
-                    }
-                    aria-label="Bật điểm dừng 1 sau Bước 2"
-                    className="w-5 h-5 sepia:accent-[#C89B54] dark:accent-[#3B82F6] cursor-pointer"
-                  />
+
+                  {/* Checkpoint 1 */}
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <div>
+                      <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
+                        Điểm dừng 1 (Tạm dừng sau Bước 2 Soi dàn ý)
+                      </div>
+                      <div className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
+                        Dừng lại xem nhanh thẻ cảnh &amp; hồ sơ trước khi AI viết Bước 3.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.checkpoint1PauseEnabled}
+                      onChange={(e) =>
+                        setDraft({ ...draft, checkpoint1PauseEnabled: e.target.checked })
+                      }
+                      aria-label="Bật điểm dừng 1 sau Bước 2"
+                      className="w-5 h-5 sepia:accent-[#C89B54] dark:accent-[#3B82F6] cursor-pointer shrink-0"
+                    />
+                  </div>
+
+                  {/* Explicit Gemini Cache — ONLY shown when Gemini is enabled */}
+                  {isGeminiEnabled && (
+                    <>
+                      <div className="pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#242424] flex items-center justify-between gap-3">
+                        <div>
+                          <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
+                            Bộ nhớ đệm Gemini (tối thiểu 2.048 token)
+                          </div>
+                          <div className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
+                            Giữ cố định phần luật tĩnh (30–60 phút) để tiết kiệm chi phí.
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={draft.explicitGeminiCacheEnabled}
+                          onChange={(e) =>
+                            setDraft({ ...draft, explicitGeminiCacheEnabled: e.target.checked })
+                          }
+                          aria-label="Bật bộ nhớ đệm ngữ cảnh Gemini"
+                          className="w-5 h-5 sepia:accent-[#C89B54] dark:accent-[#3B82F6] cursor-pointer shrink-0"
+                        />
+                      </div>
+
+                      {draft.explicitGeminiCacheEnabled && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-neutral-500 dark:text-[#A1A1AA]">
+                            Thời hạn giữ đệm
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {[30, 45, 60].map((mins) => (
+                              <button
+                                key={mins}
+                                type="button"
+                                onClick={() => setDraft({ ...draft, explicitCacheTtlMinutes: mins })}
+                                className={`min-h-[34px] px-2.5 rounded-lg font-mono text-[11px] border cursor-pointer ${
+                                  draft.explicitCacheTtlMinutes === mins
+                                    ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#9A6B26] dark:text-[#60A5FA]'
+                                    : 'sepia:border-[#DFD2B6] dark:border-[#303030] text-neutral-500'
+                                }`}
+                              >
+                                {mins} phút
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* Execution Mode */}
+                  <label className="pt-2 border-t sepia:border-[#EAE0C8] dark:border-[#242424] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-neutral-600 dark:text-[#A6ADB9]">Chế độ thực thi</span>
+                    <select
+                      value={draft.executionMode}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          executionMode: e.target.value as 'client' | 'worker',
+                        })
+                      }
+                      className="min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3"
+                    >
+                      <option value="client">Chạy từng bước trên thiết bị</option>
+                      <option value="worker">Chạy nền trên máy chủ</option>
+                    </select>
+                  </label>
                 </div>
-
-                <div className="pt-2 border-t border-neutral-100 dark:border-[#242424] flex items-center justify-between gap-2">
-                  <div>
-                    <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
-                      Bộ nhớ đệm Gemini (tối thiểu 2.048 token)
-                    </div>
-                    <div className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
-                      Giữ cố định phần luật tĩnh (30–60 phút) để tiết kiệm chi phí.
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={draft.explicitGeminiCacheEnabled}
-                    onChange={(e) =>
-                      setDraft({ ...draft, explicitGeminiCacheEnabled: e.target.checked })
-                    }
-                    aria-label="Bật bộ nhớ đệm ngữ cảnh Gemini"
-                    className="w-5 h-5 sepia:accent-[#C89B54] dark:accent-[#3B82F6] cursor-pointer"
-                  />
-                </div>
-
-                {draft.explicitGeminiCacheEnabled && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-neutral-500 dark:text-[#A1A1AA]">Thời hạn giữ đệm</span>
-                    <div className="flex items-center gap-1.5">
-                      {[30, 45, 60].map((mins) => (
-                        <button
-                          key={mins}
-                          type="button"
-                          onClick={() => setDraft({ ...draft, explicitCacheTtlMinutes: mins })}
-                          className={`min-h-[32px] px-2.5 rounded-lg font-mono text-[11px] border cursor-pointer ${
-                            draft.explicitCacheTtlMinutes === mins
-                              ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#9A6B26] dark:text-[#60A5FA]'
-                              : 'sepia:border-[#DFD2B6] dark:border-[#303030] text-neutral-500'
-                          }`}
-                        >
-                          {mins} phút
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <label className="pt-2 border-t border-neutral-100 dark:border-[#242424] flex items-center justify-between gap-3">
-                  <span className="text-neutral-600 dark:text-[#A6ADB9]">Chế độ thực thi</span>
-                  <select
-                    value={draft.executionMode}
-                    onChange={(e) =>
-                      setDraft({ ...draft, executionMode: e.target.value as 'client' | 'worker' })
-                    }
-                    className="min-h-[36px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3"
-                  >
-                    <option value="client">Chạy từng bước trên thiết bị</option>
-                    <option value="worker">Chạy nền trên máy chủ</option>
-                  </select>
-                </label>
-              </div>
+              </CollapsibleSection>
             </div>
           )}
 
           {/* TAB 2: DUAL STORAGE & SUPABASE SYNC */}
           {tab === 'storage' && (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
+              {/* Storage Mode Switcher */}
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
@@ -698,7 +1109,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       key={mode.id}
                       type="button"
-                      onClick={() => setDraft({ ...draft, storageMode: mode.id })}
+                      onClick={() => {
+                        setDraft({ ...draft, storageMode: mode.id });
+                        if (mode.id === 'cloud') {
+                          setSupabaseOpen(true);
+                        }
+                      }}
                       className={`min-h-[52px] rounded-2xl border p-3 flex items-center gap-2 text-xs font-medium cursor-pointer ${
                         draft.storageMode === mode.id
                           ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-[#9A6B26] dark:text-[#60A5FA]'
@@ -712,198 +1128,422 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })}
               </div>
 
-              <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3 text-xs">
-                <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
-                  Cấu hình Supabase (URL &amp; Khóa Anon)
-                </div>
-                <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
-                  Khi nhập đủ URL và khóa Anon rồi lưu, ứng dụng tự động chuyển sang lưu đám mây (có thể chuyển lại trên máy bất cứ lúc nào).
-                </p>
-                <input
-                  value={draft.supabase.url}
-                  onChange={(e) => {
-                    const nextUrl = e.target.value;
-                    const shouldAutoCloud =
-                      Boolean(nextUrl.trim()) &&
-                      Boolean(draft.supabase.anonKey.trim()) &&
-                      !settings.supabase.url;
-                    setDraft({
-                      ...draft,
-                      storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
-                      supabase: { ...draft.supabase, url: nextUrl },
-                    });
-                  }}
-                  placeholder="https://your-project.supabase.co"
-                  className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
-                />
-                <input
-                  value={draft.supabase.anonKey}
-                  onChange={(e) => {
-                    const nextKey = e.target.value;
-                    const shouldAutoCloud =
-                      Boolean(draft.supabase.url.trim()) &&
-                      Boolean(nextKey.trim()) &&
-                      !settings.supabase.anonKey;
-                    setDraft({
-                      ...draft,
-                      storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
-                      supabase: { ...draft.supabase, anonKey: nextKey },
-                    });
-                  }}
-                  placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
-                  className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
-                />
+              {/* Supabase CollapsibleSection — default closed when storageMode === 'local' */}
+              <CollapsibleSection
+                title="Đám mây Supabase"
+                subtitle={supabaseSummary}
+                icon={<Cloud className="w-4 h-4" />}
+                open={supabaseOpen}
+                onToggle={setSupabaseOpen}
+              >
+                <div className="space-y-3 text-xs pt-1">
+                  <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
+                    Khi nhập đủ URL và khóa Anon rồi lưu, ứng dụng tự động chuyển sang lưu đám mây (có thể chuyển lại trên máy bất cứ lúc nào).
+                  </p>
+                  <input
+                    value={draft.supabase.url}
+                    onChange={(e) => {
+                      const nextUrl = e.target.value;
+                      const shouldAutoCloud =
+                        Boolean(nextUrl.trim()) &&
+                        Boolean(draft.supabase.anonKey.trim()) &&
+                        !settings.supabase.url;
+                      setDraft({
+                        ...draft,
+                        storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
+                        supabase: { ...draft.supabase, url: nextUrl },
+                      });
+                    }}
+                    placeholder="https://your-project.supabase.co"
+                    className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                  />
+                  <input
+                    value={draft.supabase.anonKey}
+                    onChange={(e) => {
+                      const nextKey = e.target.value;
+                      const shouldAutoCloud =
+                        Boolean(draft.supabase.url.trim()) &&
+                        Boolean(nextKey.trim()) &&
+                        !settings.supabase.anonKey;
+                      setDraft({
+                        ...draft,
+                        storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
+                        supabase: { ...draft.supabase, anonKey: nextKey },
+                      });
+                    }}
+                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+                    className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                  />
 
-                <button
-                  type="button"
-                  disabled={!draft.supabase.url || !draft.supabase.anonKey}
-                  onClick={() => onSyncLocalToCloud(draft.supabase.url, draft.supabase.anonKey)}
-                  className="w-full min-h-[44px] rounded-xl sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#9A6B26] dark:text-[#60A5FA] font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#C89B54]/25 dark:hover:bg-[#3B82F6]/30 disabled:opacity-40 cursor-pointer"
-                >
-                  <CloudUpload className="w-4 h-4" />
-                  <span>Đồng bộ dữ liệu từ máy lên đám mây</span>
-                </button>
+                  {supabaseConfigured && (
+                    <button
+                      type="button"
+                      onClick={() => onSyncLocalToCloud(draft.supabase.url, draft.supabase.anonKey)}
+                      className="w-full min-h-[44px] rounded-xl sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#9A6B26] dark:text-[#60A5FA] font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#C89B54]/25 dark:hover:bg-[#3B82F6]/30 cursor-pointer"
+                    >
+                      <CloudUpload className="w-4 h-4" />
+                      <span>Đồng bộ dữ liệu từ máy lên đám mây</span>
+                    </button>
+                  )}
 
-                {syncProgress && (
-                  <div className="rounded-xl sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-3 text-[11px] font-mono">
-                    <div>
-                      [{syncProgress.stage}] {syncProgress.message} ({syncProgress.syncedCount}/
-                      {syncProgress.totalCount})
+                  {syncProgress && (
+                    <div className="rounded-xl sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-3 text-[11px] font-mono">
+                      <div>
+                        [{syncProgress.stage}] {syncProgress.message} ({syncProgress.syncedCount}/
+                        {syncProgress.totalCount})
+                      </div>
+                      {syncProgress.error && (
+                        <div className="text-red-500 mt-1">{syncProgress.error}</div>
+                      )}
                     </div>
-                    {syncProgress.error && (
-                      <div className="text-red-500 mt-1">{syncProgress.error}</div>
-                    )}
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              </CollapsibleSection>
 
-              {/* Đồng bộ Google Drive */}
+              {/* Google Drive CollapsibleSection — default closed, hides 3 action buttons when disconnected */}
               {(() => {
                 const driveMode = resolveDriveSyncMode(draft.driveBridge);
                 const effectiveClientId = getEffectiveOAuthClientId(draft.driveBridge);
                 const driveReady = isDriveBridgeConfigured(draft.driveBridge);
                 const currentOrigin =
                   typeof window !== 'undefined' ? window.location.origin : '';
+                const driveSummary =
+                  driveMode === 'oauth'
+                    ? driveAuth.connected
+                      ? `Đã kết nối: ${driveAuth.email || 'Google Drive'}`
+                      : 'Chưa kết nối · Chạm để thiết lập'
+                    : driveReady
+                      ? 'Apps Script đã cấu hình'
+                      : 'Chưa kết nối · Chạm để thiết lập';
 
                 return (
-                  <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-[#F5F5F5]">
-                        <HardDrive className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
-                        <span>Đồng bộ Google Drive</span>
+                  <CollapsibleSection
+                    title="Đồng bộ Google Drive"
+                    subtitle={driveSummary}
+                    icon={<HardDrive className="w-4 h-4" />}
+                    open={driveOpen}
+                    onToggle={setDriveOpen}
+                  >
+                    <div className="space-y-3 text-xs pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                          Phương thức kết nối
+                        </span>
+                        <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#171717] border sepia:border-[#DFD2B6] dark:border-[#303030]">
+                          {(
+                            [
+                              { id: 'oauth', label: 'Đăng nhập Google' },
+                              { id: 'apps_script', label: 'Apps Script' },
+                            ] as const
+                          ).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() =>
+                                setDraft({
+                                  ...draft,
+                                  driveBridge: { ...draft.driveBridge, mode: m.id },
+                                })
+                              }
+                              className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                                driveMode === m.id
+                                  ? 'sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#2E2E2E] text-neutral-950 dark:text-[#FFFFFF] shadow-xs'
+                                  : 'text-neutral-500 dark:text-[#A1A1AA]'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <div className="flex items-center p-0.5 rounded-xl sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#171717] border sepia:border-[#DFD2B6] dark:border-[#303030]">
-                        {(
-                          [
-                            { id: 'oauth', label: 'Đăng nhập Google' },
-                            { id: 'apps_script', label: 'Apps Script' },
-                          ] as const
-                        ).map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() =>
+
+                      {driveMode === 'oauth' ? (
+                        <>
+                          <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] leading-relaxed">
+                            Kết nối trực tiếp Google Drive API bằng <strong>OAuth 2.0</strong> ngay
+                            trên điện thoại — không cần Google Apps Script.
+                          </p>
+
+                          <input
+                            value={draft.driveBridge.oauthClientId ?? ''}
+                            onChange={(e) =>
                               setDraft({
                                 ...draft,
-                                driveBridge: { ...draft.driveBridge, mode: m.id },
+                                driveBridge: {
+                                  ...draft.driveBridge,
+                                  mode: 'oauth',
+                                  oauthClientId: e.target.value,
+                                },
                               })
                             }
-                            className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
-                              driveMode === m.id
-                                ? 'sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#2E2E2E] text-neutral-950 dark:text-[#FFFFFF] shadow-xs'
-                                : 'text-neutral-500 dark:text-[#A1A1AA]'
-                            }`}
-                          >
-                            {m.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                            placeholder={
+                              effectiveClientId && !draft.driveBridge.oauthClientId
+                                ? 'Đang dùng VITE_GOOGLE_DRIVE_CLIENT_ID từ máy chủ'
+                                : 'Google OAuth Client ID (xxx.apps.googleusercontent.com)'
+                            }
+                            className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                          />
 
-                    {driveMode === 'oauth' ? (
-                      <>
-                        <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] leading-relaxed">
-                          Kết nối trực tiếp Google Drive API bằng <strong>OAuth 2.0</strong> ngay
-                          trên điện thoại — không cần Google Apps Script. Đọc trực tiếp Google Docs
-                          (xuất Markdown) &amp; đẩy Backup lên Drive.
-                        </p>
+                          <input
+                            value={draft.driveBridge.folderId}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                driveBridge: { ...draft.driveBridge, folderId: e.target.value },
+                              })
+                            }
+                            placeholder="Dán link hoặc ID thư mục Drive (tùy chọn)"
+                            className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                          />
 
-                        <input
-                          value={draft.driveBridge.oauthClientId ?? ''}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              driveBridge: {
-                                ...draft.driveBridge,
-                                mode: 'oauth',
-                                oauthClientId: e.target.value,
-                              },
-                            })
-                          }
-                          placeholder={
-                            effectiveClientId && !draft.driveBridge.oauthClientId
-                              ? 'Đang dùng VITE_GOOGLE_DRIVE_CLIENT_ID từ máy chủ'
-                              : 'Google OAuth Client ID (xxx.apps.googleusercontent.com)'
-                          }
-                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
-                        />
-
-                        <input
-                          value={draft.driveBridge.folderId}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              driveBridge: { ...draft.driveBridge, folderId: e.target.value },
-                            })
-                          }
-                          placeholder="Dán link hoặc ID thư mục Drive (tùy chọn — bỏ trống để tìm toàn Drive)"
-                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
-                        />
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          {driveAuth.connected ? (
-                            <>
-                              <div className="flex-1 min-w-[180px] min-h-[40px] px-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 text-[11px] font-medium truncate">
-                                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                <span className="truncate">
-                                  Đã kết nối: {driveAuth.email || 'Google Drive'}
-                                </span>
-                              </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {driveAuth.connected ? (
+                              <>
+                                <div className="flex-1 min-w-[180px] min-h-[42px] px-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 text-[11px] font-medium truncate">
+                                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                  <span className="truncate">
+                                    Đã kết nối: {driveAuth.email || 'Google Drive'}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    signOutGoogleDrive();
+                                    setDriveAuth(getGoogleDriveAuthState());
+                                    setDriveTestState({
+                                      busy: false,
+                                      ok: true,
+                                      message: 'Đã đăng xuất Google Drive.',
+                                    });
+                                  }}
+                                  className="min-h-[42px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-neutral-600 dark:text-[#A6ADB9] hover:text-red-500 flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+                                >
+                                  <LogOut className="w-3.5 h-3.5" />
+                                  <span>Đăng xuất</span>
+                                </button>
+                              </>
+                            ) : (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  signOutGoogleDrive();
-                                  setDriveAuth(getGoogleDriveAuthState());
-                                  setDriveTestState({
-                                    busy: false,
-                                    ok: true,
-                                    message: 'Đã đăng xuất Google Drive.',
-                                  });
+                                disabled={!effectiveClientId || driveAuthBusy}
+                                onClick={async () => {
+                                  setDriveAuthBusy(true);
+                                  setDriveTestState({ busy: false });
+                                  try {
+                                    const nextAuth = await signInGoogleDrive(effectiveClientId);
+                                    setDriveAuth(nextAuth);
+                                    await onSaveSettings({
+                                      ...draft,
+                                      driveBridge: { ...draft.driveBridge, mode: 'oauth' },
+                                    });
+                                    setDriveTestState({
+                                      busy: false,
+                                      ok: true,
+                                      message: `Đăng nhập thành công (${nextAuth.email || 'Google Drive'}). Đã sẵn sàng tải & đồng bộ tệp!`,
+                                    });
+                                  } catch (err) {
+                                    setDriveTestState({
+                                      busy: false,
+                                      ok: false,
+                                      message:
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Đăng nhập Google Drive thất bại.',
+                                    });
+                                  } finally {
+                                    setDriveAuthBusy(false);
+                                  }
                                 }}
-                                className="min-h-[40px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-neutral-600 dark:text-[#A6ADB9] hover:text-red-500 flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+                                className="w-full min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 cursor-pointer"
                               >
-                                <LogOut className="w-3.5 h-3.5" />
-                                <span>Đăng xuất</span>
+                                {driveAuthBusy ? (
+                                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                                ) : (
+                                  <LogIn className="w-4 h-4 shrink-0" />
+                                )}
+                                <span>Đăng nhập Google Drive</span>
                               </button>
-                            </>
-                          ) : (
+                            )}
+                          </div>
+
+                          <details className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2F2F2F] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 py-2 text-[11px] text-neutral-600 dark:text-[#A1A1AA]">
+                            <summary className="cursor-pointer font-medium text-neutral-800 dark:text-[#E5E0D5]">
+                              Hướng dẫn tạo OAuth Client ID (chỉ làm 1 lần)
+                            </summary>
+                            <ol className="list-decimal pl-4 mt-2 space-y-1.5 leading-relaxed">
+                              <li>
+                                Mở <span className="font-mono">console.cloud.google.com</span> → tạo
+                                Project mới → bật <strong>Google Drive API</strong>.
+                              </li>
+                              <li>
+                                Vào <strong>OAuth consent screen</strong> → chọn{' '}
+                                <strong>External</strong> → thêm Gmail của bạn vào mục{' '}
+                                <strong>Test users</strong>.
+                              </li>
+                              <li>
+                                Vào <strong>Credentials</strong> →{' '}
+                                <strong>Create OAuth client ID</strong> → chọn{' '}
+                                <strong>Web application</strong>.
+                              </li>
+                              <li>
+                                Ở mục <strong>Authorized JavaScript origins</strong>, thêm đúng địa chỉ:
+                                {currentOrigin && (
+                                  <div className="mt-1 flex items-center gap-1.5">
+                                    <code className="flex-1 truncate rounded-lg sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] border sepia:border-[#DFD2B6] dark:border-[#303030] px-2 py-1 font-mono text-[10px]">
+                                      {currentOrigin}
+                                    </code>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        try {
+                                          await navigator.clipboard.writeText(currentOrigin);
+                                          setCopiedOrigin(true);
+                                          setTimeout(() => setCopiedOrigin(false), 1600);
+                                        } catch {
+                                          // ignore clipboard error
+                                        }
+                                      }}
+                                      className="min-h-[28px] px-2 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
+                                    >
+                                      <Copy className="w-3 h-3" />
+                                      <span>{copiedOrigin ? 'Đã chép' : 'Chép'}</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </li>
+                              <li>
+                                Copy <strong>Client ID</strong> dán vào ô phía trên và nhấn{' '}
+                                <strong>Đăng nhập Google Drive</strong>.
+                              </li>
+                            </ol>
+                          </details>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] leading-relaxed">
+                            Dán URL Web App (<span className="font-mono">/exec</span>) và{' '}
+                            <span className="font-mono">BRIDGE_SECRET</span> triển khai từ{' '}
+                            <code className="font-mono break-all px-1 py-0.5 rounded sepia:bg-[#EAE0C8]/70 dark:bg-[#2A2A2A] oled:bg-[#212121]">
+                              scripts/google_apps_script_bridge.gs
+                            </code>
+                            .
+                          </p>
+                          <input
+                            value={draft.driveBridge.bridgeUrl}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                driveBridge: { ...draft.driveBridge, bridgeUrl: e.target.value },
+                              })
+                            }
+                            placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                            className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                          />
+                          <div className="relative flex items-center">
+                            <input
+                              type={showDriveSecret ? 'text' : 'password'}
+                              value={draft.driveBridge.bridgeSecret}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  driveBridge: {
+                                    ...draft.driveBridge,
+                                    bridgeSecret: e.target.value,
+                                  },
+                                })
+                              }
+                              placeholder="BRIDGE_SECRET (Script Properties)"
+                              className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] pl-3 pr-10 font-mono text-[11px]"
+                            />
                             <button
                               type="button"
-                              disabled={!effectiveClientId || driveAuthBusy}
+                              onClick={() => setShowDriveSecret((v) => !v)}
+                              aria-label={
+                                showDriveSecret ? 'Ẩn BRIDGE_SECRET' : 'Hiện BRIDGE_SECRET'
+                              }
+                              className="absolute right-1 min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
+                            >
+                              {showDriveSecret ? (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                          <input
+                            value={draft.driveBridge.folderId}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                driveBridge: { ...draft.driveBridge, folderId: e.target.value },
+                              })
+                            }
+                            placeholder="ID thư mục gốc trên Drive (tùy chọn)"
+                            className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                          />
+                        </>
+                      )}
+
+                      {/* Only show the 3 Drive action buttons when Drive is actually connected/configured */}
+                      {driveReady && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={driveTestState.busy}
+                            onClick={async () => {
+                              setDriveTestState({ busy: true });
+                              try {
+                                const res = await pingDriveBridge(draft.driveBridge);
+                                setDriveTestState({
+                                  busy: false,
+                                  ok: true,
+                                  message: `Kết nối thành công (${res.service || 'Google Drive'}) · Thư mục gốc: ${
+                                    res.hasRootFolder ? 'OK' : 'Tìm toàn Drive'
+                                  }. Nhấn Lưu cấu hình để ghi nhớ.`,
+                                });
+                              } catch (err) {
+                                setDriveTestState({
+                                  busy: false,
+                                  ok: false,
+                                  message:
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Kiểm tra kết nối thất bại.',
+                                });
+                              }
+                            }}
+                            className="flex-1 min-h-[42px] px-3 rounded-xl border sepia:border-[#C89B54]/40 dark:border-[#3B82F6]/40 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] font-semibold flex items-center justify-center gap-1.5 sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                          >
+                            {driveTestState.busy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>Test kết nối</span>
+                          </button>
+                          {onOpenDriveBatchDrawer && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenDriveBatchDrawer(draft.driveBridge)}
+                              className="flex-1 min-h-[42px] px-3 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-1.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] whitespace-nowrap cursor-pointer"
+                            >
+                              <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                              <span>Đồng bộ nhiều tệp</span>
+                            </button>
+                          )}
+                          {onPushBackupToDrive && (
+                            <button
+                              type="button"
+                              disabled={driveBackupBusy}
                               onClick={async () => {
-                                setDriveAuthBusy(true);
+                                setDriveBackupBusy(true);
                                 setDriveTestState({ busy: false });
                                 try {
-                                  const nextAuth = await signInGoogleDrive(effectiveClientId);
-                                  setDriveAuth(nextAuth);
-                                  await onSaveSettings({
-                                    ...draft,
-                                    driveBridge: { ...draft.driveBridge, mode: 'oauth' },
-                                  });
+                                  const saved = await onPushBackupToDrive(draft.driveBridge);
                                   setDriveTestState({
                                     busy: false,
                                     ok: true,
-                                    message: `Đăng nhập thành công (${nextAuth.email || 'Google Drive'}). Đã sẵn sàng tải & đồng bộ tệp!`,
+                                    message: `Đã lưu backup "${saved.name}" lên Google Drive.`,
                                   });
                                 } catch (err) {
                                   setDriveTestState({
@@ -912,255 +1552,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     message:
                                       err instanceof Error
                                         ? err.message
-                                        : 'Đăng nhập Google Drive thất bại.',
+                                        : 'Lưu backup lên Drive thất bại.',
                                   });
                                 } finally {
-                                  setDriveAuthBusy(false);
+                                  setDriveBackupBusy(false);
                                 }
                               }}
-                              className="w-full min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 cursor-pointer"
+                              className="flex-1 min-h-[42px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] text-neutral-800 dark:text-[#E5E0D5] font-medium flex items-center justify-center gap-1.5 sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] disabled:opacity-40 whitespace-nowrap cursor-pointer"
                             >
-                              {driveAuthBusy ? (
-                                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                              {driveBackupBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                               ) : (
-                                <LogIn className="w-4 h-4 shrink-0" />
+                                <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                               )}
-                              <span>Đăng nhập Google Drive</span>
+                              <span>Đẩy Backup lên Drive</span>
                             </button>
                           )}
                         </div>
-
-                        <details className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2F2F2F] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 py-2 text-[11px] text-neutral-600 dark:text-[#A1A1AA]">
-                          <summary className="cursor-pointer font-medium text-neutral-800 dark:text-[#E5E0D5]">
-                            Hướng dẫn tạo OAuth Client ID (chỉ làm 1 lần)
-                          </summary>
-                          <ol className="list-decimal pl-4 mt-2 space-y-1.5 leading-relaxed">
-                            <li>
-                              Mở <span className="font-mono">console.cloud.google.com</span> → tạo
-                              Project mới → bật <strong>Google Drive API</strong>.
-                            </li>
-                            <li>
-                              Vào <strong>OAuth consent screen</strong> → chọn{' '}
-                              <strong>External</strong> → thêm Gmail của bạn vào mục{' '}
-                              <strong>Test users</strong>.
-                            </li>
-                            <li>
-                              Vào <strong>Credentials</strong> → <strong>Create OAuth client ID</strong>{' '}
-                              → chọn <strong>Web application</strong>.
-                            </li>
-                            <li>
-                              Ở mục <strong>Authorized JavaScript origins</strong>, thêm đúng địa chỉ
-                              này:
-                              {currentOrigin && (
-                                <div className="mt-1 flex items-center gap-1.5">
-                                  <code className="flex-1 truncate rounded-lg sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] border sepia:border-[#DFD2B6] dark:border-[#303030] px-2 py-1 font-mono text-[10px]">
-                                    {currentOrigin}
-                                  </code>
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      try {
-                                        await navigator.clipboard.writeText(currentOrigin);
-                                        setCopiedOrigin(true);
-                                        setTimeout(() => setCopiedOrigin(false), 1600);
-                                      } catch {
-                                        // ignore clipboard error
-                                      }
-                                    }}
-                                    className="min-h-[28px] px-2 rounded-lg border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
-                                  >
-                                    <Copy className="w-3 h-3" />
-                                    <span>{copiedOrigin ? 'Đã chép' : 'Chép'}</span>
-                                  </button>
-                                </div>
-                              )}
-                            </li>
-                            <li>
-                              Copy <strong>Client ID</strong> dán vào ô phía trên và nhấn{' '}
-                              <strong>Đăng nhập Google Drive</strong>.
-                            </li>
-                          </ol>
-                        </details>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA] leading-relaxed">
-                          Dán URL Web App (<span className="font-mono">/exec</span>) và{' '}
-                          <span className="font-mono">BRIDGE_SECRET</span> triển khai từ{' '}
-                          <code className="font-mono break-all px-1 py-0.5 rounded sepia:bg-[#EAE0C8]/70 dark:bg-[#2A2A2A] oled:bg-[#212121]">
-                            scripts/google_apps_script_bridge.gs
-                          </code>
-                          . Gọi qua proxy{' '}
-                          <code className="font-mono break-all px-1 py-0.5 rounded sepia:bg-[#EAE0C8]/70 dark:bg-[#2A2A2A] oled:bg-[#212121]">
-                            /api/drive-sync
-                          </code>
-                          .
-                        </p>
-                        <input
-                          value={draft.driveBridge.bridgeUrl}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              driveBridge: { ...draft.driveBridge, bridgeUrl: e.target.value },
-                            })
-                          }
-                          placeholder="https://script.google.com/macros/s/AKfycb.../exec"
-                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
-                        />
-                        <div className="relative flex items-center">
-                          <input
-                            type={showDriveSecret ? 'text' : 'password'}
-                            value={draft.driveBridge.bridgeSecret}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                driveBridge: {
-                                  ...draft.driveBridge,
-                                  bridgeSecret: e.target.value,
-                                },
-                              })
-                            }
-                            placeholder="BRIDGE_SECRET (Script Properties)"
-                            className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] pl-3 pr-10 font-mono text-[11px]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowDriveSecret((v) => !v)}
-                            aria-label={showDriveSecret ? 'Ẩn BRIDGE_SECRET' : 'Hiện BRIDGE_SECRET'}
-                            className="absolute right-1 min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-[#F3F0E8] cursor-pointer"
-                          >
-                            {showDriveSecret ? (
-                              <EyeOff className="w-3.5 h-3.5" />
-                            ) : (
-                              <Eye className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                        <input
-                          value={draft.driveBridge.folderId}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              driveBridge: { ...draft.driveBridge, folderId: e.target.value },
-                            })
-                          }
-                          placeholder="ID thư mục gốc trên Drive (tùy chọn — bỏ trống để tìm toàn Drive)"
-                          className="w-full min-h-[40px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
-                        />
-                      </>
-                    )}
-
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={!driveReady || driveTestState.busy}
-                        onClick={async () => {
-                          setDriveTestState({ busy: true });
-                          try {
-                            const res = await pingDriveBridge(draft.driveBridge);
-                            setDriveTestState({
-                              busy: false,
-                              ok: true,
-                              message: `Kết nối thành công (${res.service || 'Google Drive'}) · Thư mục gốc: ${
-                                res.hasRootFolder ? 'OK' : 'Tìm toàn Drive'
-                              }. Nhấn Lưu cấu hình để ghi nhớ.`,
-                            });
-                          } catch (err) {
-                            setDriveTestState({
-                              busy: false,
-                              ok: false,
-                              message: err instanceof Error ? err.message : 'Kiểm tra kết nối thất bại.',
-                            });
-                          }
-                        }}
-                        className="flex-1 min-h-[40px] px-3 rounded-xl border sepia:border-[#C89B54]/40 dark:border-[#3B82F6]/40 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] font-semibold flex items-center justify-center gap-1.5 sepia:hover:bg-[#C89B54]/20 dark:hover:bg-[#3B82F6]/24 disabled:opacity-40 whitespace-nowrap cursor-pointer"
-                      >
-                        {driveTestState.busy ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                        ) : (
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        )}
-                        <span>Test kết nối</span>
-                      </button>
-                      {onOpenDriveBatchDrawer && (
-                        <button
-                          type="button"
-                          disabled={!driveReady}
-                          onClick={() => onOpenDriveBatchDrawer(draft.driveBridge)}
-                          className="flex-1 min-h-[40px] px-3 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-1.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 whitespace-nowrap cursor-pointer"
-                        >
-                          <CloudDownload className="w-3.5 h-3.5 shrink-0" />
-                          <span>Đồng bộ nhiều tệp</span>
-                        </button>
                       )}
-                      {onPushBackupToDrive && (
-                        <button
-                          type="button"
-                          disabled={!driveReady || driveBackupBusy}
-                          onClick={async () => {
-                            setDriveBackupBusy(true);
-                            setDriveTestState({ busy: false });
-                            try {
-                              const saved = await onPushBackupToDrive(draft.driveBridge);
-                              setDriveTestState({
-                                busy: false,
-                                ok: true,
-                                message: `Đã lưu backup "${saved.name}" lên Google Drive.`,
-                              });
-                            } catch (err) {
-                              setDriveTestState({
-                                busy: false,
-                                ok: false,
-                                message:
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Lưu backup lên Drive thất bại.',
-                              });
-                            } finally {
-                              setDriveBackupBusy(false);
-                            }
-                          }}
-                          className="flex-1 min-h-[40px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] text-neutral-800 dark:text-[#E5E0D5] font-medium flex items-center justify-center gap-1.5 sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] disabled:opacity-40 whitespace-nowrap cursor-pointer"
+
+                      {driveTestState.message && (
+                        <div
+                          className={`rounded-xl px-3 py-2 text-[11px] border ${
+                            driveTestState.ok
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                              : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300'
+                          }`}
                         >
-                          {driveBackupBusy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          ) : (
-                            <CloudUpload className="w-3.5 h-3.5 shrink-0" />
-                          )}
-                          <span>Đẩy Backup lên Drive</span>
-                        </button>
+                          {driveTestState.message}
+                        </div>
                       )}
                     </div>
-
-                    {driveTestState.message && (
-                      <div
-                        className={`rounded-xl px-3 py-2 text-[11px] border ${
-                          driveTestState.ok
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300'
-                        }`}
-                      >
-                        {driveTestState.message}
-                      </div>
-                    )}
-                  </div>
+                  </CollapsibleSection>
                 );
               })()}
 
-              <div className="flex items-center justify-between rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4">
-                <div className="text-xs">
+              {/* Compact PWA Install Card */}
+              <div className="flex items-center justify-between gap-3 rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5">
+                <div className="text-xs min-w-0">
                   <div className="font-medium text-neutral-900 dark:text-[#F5F5F5]">
                     Cài đặt ứng dụng PWA
                   </div>
-                  <div className="text-neutral-500 dark:text-[#A1A1AA]">
-                    Chạy toàn màn hình trên điện thoại & hỗ trợ offline IndexedDB.
+                  <div className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
+                    Chạy toàn màn hình &amp; hỗ trợ offline IndexedDB.
                   </div>
                 </div>
                 <PWAInstallButton />
               </div>
             </div>
           )}
-
         </div>
 
         {/* Footer */}
@@ -1168,14 +1608,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[42px] px-4 rounded-full text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            className="min-h-[44px] px-4 rounded-full text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
           >
             Đóng
           </button>
           <button
             type="button"
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 min-h-[42px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold nf-tap cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold nf-tap cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             <span>Lưu Cài đặt</span>

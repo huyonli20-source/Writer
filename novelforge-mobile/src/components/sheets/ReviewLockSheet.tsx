@@ -23,6 +23,7 @@ import { computeBridgeExcerpt, computeRetentionRate, countWords } from '../../en
 import { ALL_RULE_DOC_OPTIONS } from '../../storage/pipelineMeta';
 import { createUuid } from '../../utils/uuid';
 import { CollapsibleSection } from '../ui/MobilePrimitives';
+import { CleanMarkdownViewer } from '../ui/CleanMarkdownViewer';
 import { LockinDeltaReviewPanel } from '../ui/LockinDeltaReviewPanel';
 import { RuleFocusEditorModal } from '../ui/RuleFocusEditorModal';
 import type {
@@ -860,12 +861,16 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               </div>
             )}
 
-            <textarea
-              rows={8}
-              value={ruleDraft}
-              onChange={(e) => setRuleDraft(e.target.value)}
-              spellCheck={false}
-              className="w-full rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-3 font-mono text-xs leading-relaxed text-neutral-800 dark:text-[#ECECEC] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+            <CleanMarkdownViewer
+              key={selectedRuleKey}
+              markdown={ruleDraft}
+              editable
+              defaultMode="read"
+              onChange={setRuleDraft}
+              maxHeightClass="max-h-[55vh]"
+              editRows={12}
+              placeholder="Nội dung tài liệu luật hoặc tông giọng..."
+              ariaLabel="Nội dung tài liệu luật và tông"
             />
 
             <div className="flex items-center justify-between gap-2">

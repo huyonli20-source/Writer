@@ -171,6 +171,8 @@ async function fetchWithRetryAndTimeout(
 export interface ProxyHealthStatus {
   gemini: boolean;
   deepseek: boolean;
+  openai?: boolean;
+  anthropic?: boolean;
   pinRequired: boolean;
   pinValid: boolean;
 }
@@ -451,11 +453,12 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
       ? Math.round(data.telemetry.latencyMs)
       : Math.round(performance.now() - startedAt);
 
+  const tokenEstimatorProvider = params.provider === 'gemini' ? 'gemini' : 'deepseek';
   const inputTokens =
     data.telemetry?.inputTokens ??
-    estimateTokensAccurate(params.layer1FrozenPrefix + orderedUserPrompt, params.provider);
+    estimateTokensAccurate(params.layer1FrozenPrefix + orderedUserPrompt, tokenEstimatorProvider);
   const outputTokens =
-    data.telemetry?.outputTokens ?? estimateTokensAccurate(data.text, params.provider);
+    data.telemetry?.outputTokens ?? estimateTokensAccurate(data.text, tokenEstimatorProvider);
   const cachedTokens = data.telemetry?.cachedTokens ?? 0;
   const cacheHitPct =
     inputTokens > 0 ? Math.min(100, Math.round((cachedTokens / inputTokens) * 100)) : 0;
@@ -476,7 +479,11 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
       (cachedTokens > 0
         ? params.provider === 'deepseek'
           ? 'deepseek_disk'
-          : 'implicit'
+          : params.provider === 'openai'
+            ? 'openai_auto'
+            : params.provider === 'anthropic'
+              ? 'anthropic_ephemeral'
+              : 'implicit'
         : 'none'),
     output_tokens: outputTokens,
     est_cost_usd:
@@ -515,26 +522,54 @@ export async function fetchProxyHealth(
       signal: controller?.signal,
     });
     if (!res.ok) {
-      return { gemini: false, deepseek: false, pinRequired: false, pinValid: true };
+      return {
+        gemini: false,
+        deepseek: false,
+        openai: false,
+        anthropic: false,
+        pinRequired: false,
+        pinValid: true,
+      };
     }
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return { gemini: false, deepseek: false, pinRequired: false, pinValid: true };
+      return {
+        gemini: false,
+        deepseek: false,
+        openai: false,
+        anthropic: false,
+        pinRequired: false,
+        pinValid: true,
+      };
     }
     const data = (await res.json()) as {
       pinRequired?: boolean;
       pinValid?: boolean;
-      providers?: { gemini?: boolean; deepseek?: boolean };
+      providers?: {
+        gemini?: boolean;
+        deepseek?: boolean;
+        openai?: boolean;
+        anthropic?: boolean;
+      };
     };
     const pinRequired = Boolean(data.pinRequired);
     return {
       gemini: Boolean(data.providers?.gemini),
       deepseek: Boolean(data.providers?.deepseek),
+      openai: Boolean(data.providers?.openai),
+      anthropic: Boolean(data.providers?.anthropic),
       pinRequired,
       pinValid: pinRequired ? Boolean(data.pinValid) : true,
     };
   } catch {
-    return { gemini: false, deepseek: false, pinRequired: false, pinValid: true };
+    return {
+      gemini: false,
+      deepseek: false,
+      openai: false,
+      anthropic: false,
+      pinRequired: false,
+      pinValid: true,
+    };
   } finally {
     if (timer) clearTimeout(timer);
   }

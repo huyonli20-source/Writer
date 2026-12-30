@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Loader2, Plus, Save, Search, Shield, Sparkles, X } from 'lucide-react';
+import { ChevronDown, Loader2, Lock, Plus, Save, Search, Shield, Sparkles, X } from 'lucide-react';
 import {
   diffLawCodexImport,
   parse00bMarkdownToLawItems,
@@ -293,6 +293,18 @@ export const CodexLawsTab: React.FC<CodexLawsTabProps> = ({
                         {entry.public_layer}
                       </p>
                     )}
+                    {typeof entry.metadata?.private_notes === 'string' &&
+                      entry.metadata.private_notes.trim() && (
+                        <div className="rounded-xl border sepia:border-[#DDD0B3] sepia:bg-[#F4ECD8]/75 dark:border-[#2E2E2E] dark:bg-[#141414] oled:border-[#262626] oled:bg-black px-3 py-2 text-xs space-y-0.5">
+                          <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-[#6F5F4B] dark:text-[#A1A1AA]">
+                            <Lock className="w-3 h-3 shrink-0" />
+                            <span>Ghi chú riêng (ẩn với AI)</span>
+                          </div>
+                          <p className="text-[#4E3F2E] dark:text-[#D4D4D8] whitespace-pre-line leading-relaxed">
+                            {entry.metadata.private_notes}
+                          </p>
+                        </div>
+                      )}
                     {(entry.aliases ?? []).length > 0 && (
                       <div className="flex flex-wrap gap-1 pt-0.5">
                         {(entry.aliases ?? []).slice(0, 8).map((a) => (

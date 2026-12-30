@@ -364,6 +364,22 @@ export function resolveCheapIngestionSlot(settings: StudioSettings): CheapIngest
     };
   }
 
+  if (preferredProvider === 'openai') {
+    return {
+      provider: 'openai',
+      model: 'gpt-5-mini',
+      thinkingLevel: 'low',
+    };
+  }
+
+  if (preferredProvider === 'anthropic') {
+    return {
+      provider: 'anthropic',
+      model: 'claude-haiku-4-5',
+      thinkingLevel: 'off',
+    };
+  }
+
   return {
     provider: 'gemini',
     model: 'gemini-3.5-flash-lite',
