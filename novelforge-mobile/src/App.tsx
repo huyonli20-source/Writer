@@ -12,6 +12,7 @@ import type { DriveDocMarkdownResult } from './engines/driveSyncClient';
 import type { ParsedCodex01Item, ParsedHotProfile01 } from './engines/codex01Parser';
 import { compileStructuredRulesForDoc } from './engines/ruleDocParser';
 import { createUuid } from './utils/uuid';
+import { mergeChapterPremise } from './utils/editorHelpers';
 import {
   computeBridgeExcerpt,
   computeRetentionRate,
@@ -1101,6 +1102,30 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
     [activeChapter, persistChapter],
   );
 
+  const handlePushToChapterPremise = useCallback(
+    async (incomingText: string, mode: 'append' | 'replace') => {
+      if (!activeChapter) return;
+      const nextPremise = mergeChapterPremise(
+        activeChapter.outline_json?.premise,
+        incomingText,
+        mode,
+      );
+      await persistChapter({
+        ...activeChapter,
+        outline_json: {
+          ...activeChapter.outline_json,
+          premise: nextPremise,
+        },
+      });
+      showToast(
+        mode === 'replace'
+          ? `Đã thay Trọng tâm Ch.${activeChapter.chapter_num}.`
+          : `Đã nối vào Trọng tâm Ch.${activeChapter.chapter_num}.`,
+      );
+    },
+    [activeChapter, persistChapter, showToast],
+  );
+
   // Section 5.3 Step 7 — 4-Step Atomic Commit Sequence (after Checkpoint 2 Preview)
   const handleCommitLockinDelta = useCallback(
     async (delta: LockinDelta) => {
@@ -2130,6 +2155,8 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
 
     const remaining = projects.filter((p) => p.id !== projectId);
     if (project && project.id === projectId) {
+      await flushPendingChapterSaves();
+      abortActivePipeline();
       const fallback = remaining[0];
       await loadProjectData(adapter, fallback);
     }
@@ -2355,6 +2382,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
             onAcceptAllSoftFixes={handleAcceptAllSoftFixes}
             onCommitLockinDelta={handleCommitLockinDelta}
             onQuickAddBannedPhrase={handleQuickAddBannedPhrase}
+            onPushToChapterPremise={handlePushToChapterPremise}
           />
         </Suspense>
       )}
@@ -2427,6 +2455,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
                   }}
                   backupSnapshots={backupSnapshots}
                   externalSubTab={vaultSubTab}
+                  onSubTabChange={setVaultSubTab}
                   hideInternalTabBar
                   onSaveCodexEntry={handleSaveCodexEntry}
                   onDeleteCodexEntry={handleDeleteCodexEntry}

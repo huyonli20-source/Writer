@@ -74,7 +74,7 @@ import {
   onRequestPost as driveSyncPost,
 } from '../functions/api/drive-sync';
 import { MOCK_STUDIO_FIXTURE } from './mockFixture';
-import type { ArcOutlineRecord, RuleDocRecord } from '../src/types/database';
+import type { ArcOutlineRecord, ChapterRecord, RuleDocRecord } from '../src/types/database';
 import type { LintMatch } from '../src/types/linter';
 import {
   commitAtomicLockinDelta,
@@ -105,6 +105,27 @@ import { buildDefaultSkillRuleDocs } from '../src/storage/defaultAppSkills';
 import { DEEPSEEK_OPTIMAL_MATRIX } from '../src/storage/pipelineMeta';
 import type { StorageAdapter } from '../src/storage/StorageAdapter';
 import type { LockinDelta, LogicErrorCard, OutlineSpec, StyleErrorCard } from '../src/types/pipeline';
+import {
+  DRAFT_RESCUE_STORAGE_KEY,
+  readDraftRescueMap,
+  recoverChaptersFromRescue,
+  removeDraftRescue,
+  upsertDraftRescue,
+} from '../src/hooks/useChapterAutoSave';
+import {
+  FREE_CHAT_STORAGE_KEY,
+  MAX_MESSAGES_PER_PROJECT,
+  loadProjectFreeChat,
+  readFreeChatStore,
+  sanitizeMessagesForStorage,
+  writeProjectFreeChat,
+  type FreeChatMessage,
+} from '../src/hooks/useFreeChat';
+import {
+  DEFAULT_CHAPTER_PREMISE,
+  getWordGoalStatus,
+  mergeChapterPremise,
+} from '../src/utils/editorHelpers';
 
 function cloneSeed() {
   return structuredClone(MOCK_STUDIO_FIXTURE);
@@ -4601,3 +4622,498 @@ describe('deadlockTester line metadata & allow-in-tone exceptions', () => {
 });
 
 
+
+function createMockLocalStorage(options?: {
+  initial?: Record<string, string>;
+  shouldThrowQuota?: (key: string, value: string, writeAttempt: number) => boolean;
+}) {
+  const store = new Map<string, string>(Object.entries(options?.initial ?? {}));
+  let writeAttempt = 0;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+  const mock: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      writeAttempt += 1;
+      if (options?.shouldThrowQuota?.(key, value, writeAttempt)) {
+        throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+      }
+      store.set(key, String(value));
+    },
+  };
+
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: mock,
+    configurable: true,
+    writable: true,
+  });
+
+  const restore = () => {
+    if (originalDescriptor) {
+      Object.defineProperty(globalThis, 'localStorage', originalDescriptor);
+    } else {
+      delete (globalThis as Record<string, unknown>).localStorage;
+    }
+  };
+
+  return { store, restore, getWriteAttempts: () => writeAttempt };
+}
+
+function makeTestChapter(id: string, draft: string, overrides?: Partial<ChapterRecord>): ChapterRecord {
+  return {
+    id,
+    project_id: 'proj-1',
+    arc_code: '01.',
+    chapter_num: 1,
+    title: 'Chương thử nghiệm',
+    status: 'drafting',
+    outline_json: {
+      pov_code: '',
+      tone: 'tone_1',
+      premise: '',
+      cliffhanger_goal: '',
+      scene_cards: [],
+    },
+    scenes_json: [],
+    ai_clean_draft: '',
+    human_final_draft: draft,
+    summary_short: '',
+    no_repeat_checklist: '',
+    bridge_excerpt: computeBridgeExcerpt(draft),
+    delta_log: [],
+    word_count: countWords(draft),
+    locked_at: null,
+    ...overrides,
+  };
+}
+
+describe('useChapterAutoSave draft rescue & migration', () => {
+  it('reads legacy v1 format and migrates to v2 without losing existing chapter', () => {
+    const legacy = JSON.stringify({
+      chapterId: 'ch-1',
+      content: 'Bản thảo chương một cũ',
+      savedAt: 1700000000000,
+    });
+    const mock = createMockLocalStorage({
+      initial: { [DRAFT_RESCUE_STORAGE_KEY]: legacy },
+    });
+
+    try {
+      const readV1 = readDraftRescueMap();
+      assert.deepEqual(readV1, {
+        'ch-1': { content: 'Bản thảo chương một cũ', savedAt: 1700000000000 },
+      });
+
+      upsertDraftRescue('ch-2', 'Bản thảo chương hai mới');
+
+      const raw = mock.store.get(DRAFT_RESCUE_STORAGE_KEY);
+      assert.ok(raw, 'Expected rescue payload to be stored');
+      const parsed = JSON.parse(raw) as {
+        version: number;
+        drafts: Record<string, { content: string; savedAt: number }>;
+      };
+      assert.equal(parsed.version, 2);
+      assert.equal(parsed.drafts['ch-1']?.content, 'Bản thảo chương một cũ');
+      assert.equal(parsed.drafts['ch-1']?.savedAt, 1700000000000);
+      assert.equal(parsed.drafts['ch-2']?.content, 'Bản thảo chương hai mới');
+      assert.equal(typeof parsed.drafts['ch-2']?.savedAt, 'number');
+    } finally {
+      mock.restore();
+    }
+  });
+
+  it('isolates multiple chapters on selective removal and deletes key when empty', () => {
+    const mock = createMockLocalStorage();
+    try {
+      upsertDraftRescue('ch-1', 'Nội dung 1');
+      upsertDraftRescue('ch-2', 'Nội dung 2');
+
+      removeDraftRescue('ch-1');
+      const afterFirst = readDraftRescueMap();
+      assert.equal('ch-1' in afterFirst, false);
+      assert.equal(afterFirst['ch-2']?.content, 'Nội dung 2');
+      assert.ok(mock.store.has(DRAFT_RESCUE_STORAGE_KEY));
+
+      removeDraftRescue('ch-2');
+      assert.equal(mock.store.has(DRAFT_RESCUE_STORAGE_KEY), false);
+      assert.deepEqual(readDraftRescueMap(), {});
+    } finally {
+      mock.restore();
+    }
+  });
+
+  it('prunes oldest chapters on QuotaExceededError and succeeds for active chapter', () => {
+    const seed = JSON.stringify({
+      version: 2,
+      drafts: {
+        'ch-old-1': { content: 'A'.repeat(200), savedAt: 100 },
+        'ch-old-2': { content: 'B'.repeat(200), savedAt: 200 },
+        'ch-recent': { content: 'C'.repeat(50), savedAt: 300 },
+      },
+    });
+    const mock = createMockLocalStorage({
+      initial: { [DRAFT_RESCUE_STORAGE_KEY]: seed },
+      shouldThrowQuota: (_key, value) => {
+        const parsed = JSON.parse(value) as { drafts: Record<string, unknown> };
+        return 'ch-old-1' in parsed.drafts || 'ch-old-2' in parsed.drafts;
+      },
+    });
+
+    try {
+      upsertDraftRescue('ch-active', 'Bản thảo đang gõ');
+      const result = readDraftRescueMap();
+      assert.equal('ch-old-1' in result, false);
+      assert.equal('ch-old-2' in result, false);
+      assert.equal(result['ch-recent']?.content, 'C'.repeat(50));
+      assert.equal(result['ch-active']?.content, 'Bản thảo đang gõ');
+      assert.ok(mock.getWriteAttempts() >= 3);
+    } finally {
+      mock.restore();
+    }
+  });
+
+  it('recovers newer draft, updates word_count & bridge_excerpt, saves and clears rescue entry', async () => {
+    const rescueContent = 'Đây là bản thảo cứu hộ mới hơn với nhiều từ hơn bản cũ.';
+    const mock = createMockLocalStorage({
+      initial: {
+        [DRAFT_RESCUE_STORAGE_KEY]: JSON.stringify({
+          version: 2,
+          drafts: {
+            'ch-1': { content: rescueContent, savedAt: 1000 },
+            'ch-other-project': { content: 'Chương thuộc dự án khác', savedAt: 1500 },
+          },
+        }),
+      },
+    });
+
+    try {
+      const saved: ChapterRecord[] = [];
+      const queued: ChapterRecord[] = [];
+      const adapter = {
+        saveChapter: async (ch: ChapterRecord) => {
+          saved.push(ch);
+        },
+      } as unknown as StorageAdapter;
+
+      const loaded = [makeTestChapter('ch-1', 'Bản cũ')];
+      const recovered = recoverChaptersFromRescue(loaded, adapter, (ch) => queued.push(ch));
+
+      assert.equal(recovered[0].human_final_draft, rescueContent);
+      assert.equal(recovered[0].word_count, countWords(rescueContent));
+      assert.equal(recovered[0].bridge_excerpt, computeBridgeExcerpt(rescueContent));
+      assert.equal(saved.length, 1);
+      assert.equal(saved[0].human_final_draft, rescueContent);
+
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      assert.equal(queued.length, 0);
+      const afterMap = readDraftRescueMap();
+      assert.equal('ch-1' in afterMap, false);
+      assert.equal(afterMap['ch-other-project']?.content, 'Chương thuộc dự án khác');
+    } finally {
+      mock.restore();
+    }
+  });
+
+  it('drops matching rescue entry without calling saveChapter', () => {
+    const content = 'Nội dung đã lưu đầy đủ';
+    const mock = createMockLocalStorage({
+      initial: {
+        [DRAFT_RESCUE_STORAGE_KEY]: JSON.stringify({
+          version: 2,
+          drafts: {
+            'ch-same': { content, savedAt: 2000 },
+          },
+        }),
+      },
+    });
+
+    try {
+      let saveCalls = 0;
+      const adapter = {
+        saveChapter: async () => {
+          saveCalls += 1;
+        },
+      } as unknown as StorageAdapter;
+
+      const loaded = [makeTestChapter('ch-same', content)];
+      const result = recoverChaptersFromRescue(loaded, adapter, () => {});
+      assert.equal(result[0].human_final_draft, content);
+      assert.equal(saveCalls, 0);
+      assert.equal(mock.store.has(DRAFT_RESCUE_STORAGE_KEY), false);
+    } finally {
+      mock.restore();
+    }
+  });
+
+  it('queues pending save and retains rescue entry when adapter.saveChapter rejects', async () => {
+    const mock = createMockLocalStorage({
+      initial: {
+        [DRAFT_RESCUE_STORAGE_KEY]: JSON.stringify({
+          version: 2,
+          drafts: {
+            'ch-fail': { content: 'Nội dung chưa kịp lưu', savedAt: 3000 },
+          },
+        }),
+      },
+    });
+
+    try {
+      const queued: ChapterRecord[] = [];
+      const adapter = {
+        saveChapter: async () => {
+          throw new Error('Network offline');
+        },
+      } as unknown as StorageAdapter;
+
+      const loaded = [makeTestChapter('ch-fail', 'Bản cũ')];
+      const recovered = recoverChaptersFromRescue(loaded, adapter, (ch) => queued.push(ch));
+      assert.equal(recovered[0].human_final_draft, 'Nội dung chưa kịp lưu');
+
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      assert.equal(queued.length, 1);
+      assert.equal(queued[0].id, 'ch-fail');
+      assert.equal(queued[0].human_final_draft, 'Nội dung chưa kịp lưu');
+      assert.equal(readDraftRescueMap()['ch-fail']?.content, 'Nội dung chưa kịp lưu');
+    } finally {
+      mock.restore();
+    }
+  });
+});
+
+describe('useFreeChat persistence & quota recovery', () => {
+  it('sanitizeMessagesForStorage removes empty streaming placeholders, clears isStreaming, and caps at MAX_MESSAGES_PER_PROJECT', () => {
+    const emptyStreaming: FreeChatMessage = {
+      id: 'm-empty-stream',
+      role: 'assistant',
+      text: '   ',
+      isStreaming: true,
+      createdAt: '2026-01-01T00:00:00Z',
+    };
+    const partialStreaming: FreeChatMessage = {
+      id: 'm-partial-stream',
+      role: 'assistant',
+      text: 'Đang viết dở...',
+      isStreaming: true,
+      createdAt: '2026-01-01T00:00:01Z',
+    };
+    const errorStreaming: FreeChatMessage = {
+      id: 'm-error-stream',
+      role: 'assistant',
+      text: '',
+      error: 'Timeout',
+      isStreaming: true,
+      createdAt: '2026-01-01T00:00:02Z',
+    };
+
+    const many: FreeChatMessage[] = Array.from({ length: MAX_MESSAGES_PER_PROJECT + 5 }, (_, i) => ({
+      id: `m-${i}`,
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      text: `Tin nhắn ${i}`,
+      createdAt: `2026-01-01T00:01:${String(i).padStart(2, '0')}Z`,
+    }));
+
+    const sanitized = sanitizeMessagesForStorage([
+      emptyStreaming,
+      partialStreaming,
+      errorStreaming,
+      ...many,
+    ]);
+
+    assert.equal(sanitized.length, MAX_MESSAGES_PER_PROJECT);
+    assert.equal(sanitized.some((m) => m.id === 'm-empty-stream'), false);
+    assert.equal(sanitized[0].id, 'm-5');
+    assert.equal(sanitized[sanitized.length - 1].id, `m-${MAX_MESSAGES_PER_PROJECT + 4}`);
+
+    const sanitizedSmall = sanitizeMessagesForStorage([emptyStreaming, partialStreaming, errorStreaming]);
+    assert.equal(sanitizedSmall.length, 2);
+    assert.equal(sanitizedSmall[0].id, 'm-partial-stream');
+    assert.equal(sanitizedSmall[0].isStreaming, false);
+    assert.equal(sanitizedSmall[1].id, 'm-error-stream');
+    assert.equal(sanitizedSmall[1].isStreaming, false);
+  });
+
+  it('persists separate history and context flag per project and handles corrupted JSON safely', () => {
+    const mock = createMockLocalStorage();
+    try {
+      const msgA: FreeChatMessage = {
+        id: 'a-1',
+        role: 'user',
+        text: 'Hỏi ở dự án A',
+        createdAt: '2026-01-01T00:00:00Z',
+      };
+      const msgB: FreeChatMessage = {
+        id: 'b-1',
+        role: 'assistant',
+        text: 'Trả lời ở dự án B',
+        createdAt: '2026-01-01T00:00:01Z',
+      };
+
+      writeProjectFreeChat('proj-a', true, [msgA]);
+      writeProjectFreeChat('proj-b', false, [msgB]);
+
+      const loadedA = loadProjectFreeChat('proj-a');
+      const loadedB = loadProjectFreeChat('proj-b');
+      assert.equal(loadedA.includeStoryContext, true);
+      assert.deepEqual(loadedA.messages.map((m) => m.id), ['a-1']);
+      assert.equal(loadedB.includeStoryContext, false);
+      assert.deepEqual(loadedB.messages.map((m) => m.id), ['b-1']);
+
+      // Corrupted JSON fallback
+      mock.store.set(FREE_CHAT_STORAGE_KEY, '{not-valid-json');
+      assert.deepEqual(readFreeChatStore(), { version: 1, byProject: {} });
+      const fallback = loadProjectFreeChat('proj-a');
+      assert.equal(fallback.includeStoryContext, false);
+      assert.deepEqual(fallback.messages, []);
+    } finally {
+      mock.restore();
+    }
+  });
+
+  it('prunes multiple oldest projects via while loop on QuotaExceededError before trimming active project to 10 messages', () => {
+    const makeMsgs = (prefix: string, count: number): FreeChatMessage[] =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `${prefix}-${i}`,
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        text: `${prefix} msg ${i}`,
+        createdAt: '2026-01-01T00:00:00Z',
+      }));
+
+    // Case 1: pruning two oldest projects resolves quota without trimming active project
+    const initialCase1 = JSON.stringify({
+      version: 1,
+      byProject: {
+        'proj-oldest-1': { includeStoryContext: false, messages: makeMsgs('o1', 3), updatedAt: 100 },
+        'proj-oldest-2': { includeStoryContext: false, messages: makeMsgs('o2', 3), updatedAt: 200 },
+        'proj-newer': { includeStoryContext: true, messages: makeMsgs('nw', 2), updatedAt: 300 },
+      },
+    });
+    const mock1 = createMockLocalStorage({
+      initial: { [FREE_CHAT_STORAGE_KEY]: initialCase1 },
+      shouldThrowQuota: (_key, value) => {
+        const parsed = JSON.parse(value) as { byProject: Record<string, unknown> };
+        return 'proj-oldest-1' in parsed.byProject || 'proj-oldest-2' in parsed.byProject;
+      },
+    });
+
+    try {
+      const activeMsgs = makeMsgs('act', 15);
+      writeProjectFreeChat('proj-active', true, activeMsgs);
+      const storeAfter = readFreeChatStore();
+      assert.equal('proj-oldest-1' in storeAfter.byProject, false);
+      assert.equal('proj-oldest-2' in storeAfter.byProject, false);
+      assert.equal('proj-newer' in storeAfter.byProject, true);
+      assert.equal(storeAfter.byProject['proj-active']?.messages.length, 15);
+      assert.ok(mock1.getWriteAttempts() >= 3);
+    } finally {
+      mock1.restore();
+    }
+
+    // Case 2: even after all other projects are pruned, still full -> trims active project to last 10 messages
+    const initialCase2 = JSON.stringify({
+      version: 1,
+      byProject: {
+        'proj-other': { includeStoryContext: false, messages: makeMsgs('ot', 2), updatedAt: 100 },
+      },
+    });
+    const mock2 = createMockLocalStorage({
+      initial: { [FREE_CHAT_STORAGE_KEY]: initialCase2 },
+      shouldThrowQuota: (_key, value) => {
+        const parsed = JSON.parse(value) as {
+          byProject: Record<string, { messages: FreeChatMessage[] }>;
+        };
+        return (
+          'proj-other' in parsed.byProject ||
+          (parsed.byProject['proj-active']?.messages.length ?? 0) > 10
+        );
+      },
+    });
+
+    try {
+      const activeMsgs = makeMsgs('trim', 16);
+      writeProjectFreeChat('proj-active', false, activeMsgs);
+      const storeAfter = readFreeChatStore();
+      assert.equal('proj-other' in storeAfter.byProject, false);
+      assert.equal(storeAfter.byProject['proj-active']?.messages.length, 10);
+      assert.equal(storeAfter.byProject['proj-active']?.messages[0].id, 'trim-6');
+      assert.equal(storeAfter.byProject['proj-active']?.messages[9].id, 'trim-15');
+    } finally {
+      mock2.restore();
+    }
+  });
+});
+
+describe('editorHelpers word goal & chapter premise merge', () => {
+  it('computes word goal status across empty, below, optimal, and over thresholds', () => {
+    const empty = getWordGoalStatus(0);
+    assert.equal(empty.state, 'empty');
+    assert.equal(empty.progressPct, 0);
+    assert.equal(empty.minMarkerPct, 75);
+    assert.equal(empty.remainingToMin, 1500);
+    assert.equal(empty.overMaxBy, 0);
+    assert.equal(empty.label, 'Mục tiêu 1.500–2.000 chữ');
+
+    const below = getWordGoalStatus(1200);
+    assert.equal(below.state, 'below');
+    assert.equal(below.progressPct, 60);
+    assert.equal(below.minMarkerPct, 75);
+    assert.equal(below.remainingToMin, 300);
+    assert.equal(below.overMaxBy, 0);
+    assert.equal(below.label, 'Còn 300 chữ đạt mốc');
+
+    const optimalMin = getWordGoalStatus(1500);
+    assert.equal(optimalMin.state, 'optimal');
+    assert.equal(optimalMin.progressPct, 75);
+    assert.equal(optimalMin.label, 'Đạt chuẩn đăng');
+
+    const optimalMax = getWordGoalStatus(2000);
+    assert.equal(optimalMax.state, 'optimal');
+    assert.equal(optimalMax.progressPct, 100);
+    assert.equal(optimalMax.label, 'Đạt chuẩn đăng');
+
+    const over = getWordGoalStatus(2350);
+    assert.equal(over.state, 'over');
+    assert.equal(over.progressPct, 100);
+    assert.equal(over.overMaxBy, 350);
+    assert.equal(over.label, 'Vượt +350 chữ');
+  });
+
+  it('merges and replaces chapter premise safely without duplicating default placeholder', () => {
+    assert.equal(mergeChapterPremise('', '  Ý tưởng mới  ', 'append'), 'Ý tưởng mới');
+    assert.equal(
+      mergeChapterPremise(DEFAULT_CHAPTER_PREMISE, 'Xung đột ở phủ thành chủ.', 'append'),
+      'Xung đột ở phủ thành chủ.',
+    );
+    assert.equal(
+      mergeChapterPremise('Mở đầu tại bến đò.', 'Cao trào lộ thân phận.', 'append'),
+      'Mở đầu tại bến đò.\n\nCao trào lộ thân phận.',
+    );
+    assert.equal(
+      mergeChapterPremise('Nội dung cũ.', 'Nội dung thay thế.', 'replace'),
+      'Nội dung thay thế.',
+    );
+    assert.equal(
+      mergeChapterPremise('Giữ nguyên premise cũ.', '   ', 'append'),
+      'Giữ nguyên premise cũ.',
+    );
+    assert.equal(
+      mergeChapterPremise('Giữ nguyên premise cũ.', '   ', 'replace'),
+      'Giữ nguyên premise cũ.',
+    );
+  });
+});

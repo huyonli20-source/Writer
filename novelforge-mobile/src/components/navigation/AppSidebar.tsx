@@ -325,7 +325,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
               onOpenSettings();
               onClose();
             }}
-            className="w-11 h-11 rounded-full border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] sepia:text-[#5D4E3B] dark:border-[#353535] dark:bg-[#262626] dark:text-white sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] dark:hover:border-[#4A4A4A] flex items-center justify-center nf-tap cursor-pointer shrink-0"
+            className="w-11 h-11 rounded-full border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] sepia:text-[#5D4E3B] dark:border-[#353535] dark:bg-[#262626] dark:text-white sepia:hover:border-[#C89B54] dark:hover:border-[#4A4A4A] flex items-center justify-center nf-tap cursor-pointer shrink-0"
             aria-label="Mở cài đặt phòng viết"
           >
             <Settings className="w-[18px] h-[18px]" />

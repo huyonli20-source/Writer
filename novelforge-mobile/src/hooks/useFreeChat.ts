@@ -12,7 +12,7 @@ import type {
 import { createUuid } from '../utils/uuid';
 
 export const FREE_CHAT_STORAGE_KEY = 'novelforge_free_chat_v1';
-const MAX_MESSAGES_PER_PROJECT = 40;
+export const MAX_MESSAGES_PER_PROJECT = 40;
 
 export interface FreeChatMessage {
   id: string;
@@ -48,14 +48,14 @@ function isQuotaExceededError(err: unknown): boolean {
   );
 }
 
-function sanitizeMessagesForStorage(messages: FreeChatMessage[]): FreeChatMessage[] {
+export function sanitizeMessagesForStorage(messages: FreeChatMessage[]): FreeChatMessage[] {
   return messages
     .filter((m) => !(m.role === 'assistant' && m.isStreaming && !m.text.trim() && !m.error))
     .slice(-MAX_MESSAGES_PER_PROJECT)
     .map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m));
 }
 
-function readFreeChatStore(): StoredFreeChatPayloadV1 {
+export function readFreeChatStore(): StoredFreeChatPayloadV1 {
   try {
     const raw = localStorage.getItem(FREE_CHAT_STORAGE_KEY);
     if (!raw) return { version: 1, byProject: {} };
@@ -91,7 +91,7 @@ function readFreeChatStore(): StoredFreeChatPayloadV1 {
   }
 }
 
-function writeProjectFreeChat(
+export function writeProjectFreeChat(
   projectId: string,
   includeStoryContext: boolean,
   messages: FreeChatMessage[],
@@ -118,8 +118,9 @@ function writeProjectFreeChat(
       .filter((id) => id !== projectId)
       .sort((a, b) => store.byProject[a].updatedAt - store.byProject[b].updatedAt);
 
-    if (otherProjectIds.length > 0) {
-      delete store.byProject[otherProjectIds[0]];
+    while (otherProjectIds.length > 0) {
+      const oldestId = otherProjectIds.shift();
+      if (oldestId) delete store.byProject[oldestId];
       try {
         localStorage.setItem(FREE_CHAT_STORAGE_KEY, JSON.stringify(store));
         return;
@@ -142,7 +143,7 @@ function writeProjectFreeChat(
   }
 }
 
-function loadProjectFreeChat(projectId: string): StoredProjectFreeChat {
+export function loadProjectFreeChat(projectId: string): StoredProjectFreeChat {
   const store = readFreeChatStore();
   return (
     store.byProject[projectId] ?? {

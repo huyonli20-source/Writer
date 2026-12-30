@@ -19,6 +19,7 @@ import {
 import { ChapterReferencePanel } from './ChapterReferencePanel';
 import { useVirtualKeyboardOpen } from '../../hooks/useVirtualKeyboardOpen';
 import { formatForPublish } from '../../utils/publishFormat';
+import { getWordGoalStatus } from '../../utils/editorHelpers';
 import type {
   ArcOutlineRecord,
   ChapterRecord,
@@ -126,6 +127,10 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const onScrollDirectionChangeRef = useRef(onScrollDirectionChange);
   onScrollDirectionChangeRef.current = onScrollDirectionChange;
+  const wordGoal = useMemo(
+    () => getWordGoalStatus(lintReport.wordCount),
+    [lintReport.wordCount],
+  );
 
   const selectCanvasMode = (nextMode: 'lint' | 'write') => {
     setCanvasMode(nextMode);
@@ -578,7 +583,22 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
       {/* Floating Focus Mode Exit Pill */}
       {focusMode && (
         <div className="fixed top-[calc(env(safe-area-inset-top)+0.65rem)] right-3 z-40 inline-flex items-center gap-1.5 rounded-full border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/95 dark:border-[#333333] dark:bg-[#1A1A1A]/95 oled:border-[#2F2F2F] oled:bg-[#141414]/95 backdrop-blur-md shadow-lg pl-3 pr-1 py-0.5 animate-nf-fade-in">
-          <span className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap">
+          <span
+            title={wordGoal.label}
+            className="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap"
+          >
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                wordGoal.state === 'optimal'
+                  ? 'bg-emerald-500'
+                  : wordGoal.state === 'over'
+                    ? 'bg-amber-500'
+                    : wordGoal.state === 'below'
+                      ? 'sepia:bg-[#C89B54] dark:bg-[#3B82F6]'
+                      : 'sepia:bg-[#CBBBA0] dark:bg-[#52525B]'
+              }`}
+            />
             {lintReport.wordCount.toLocaleString('vi-VN')} chữ
           </span>
           <button
@@ -676,6 +696,50 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   </h1>
                 );
               })()}
+
+              {/* Compact Word Count Goal Indicator (1.500–2.000 chữ) */}
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap">
+                    {lintReport.wordCount.toLocaleString('vi-VN')} / 1.500–2.000 chữ
+                  </span>
+                  <span
+                    className={`whitespace-nowrap font-medium ${
+                      wordGoal.state === 'optimal'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : wordGoal.state === 'over'
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
+                    }`}
+                  >
+                    {wordGoal.label}
+                  </span>
+                </div>
+                <div
+                  className="relative h-1.5 w-full rounded-full overflow-hidden sepia:bg-[#E7DCC3] dark:bg-[#242424] oled:bg-[#1E1E1E]"
+                  role="progressbar"
+                  aria-label="Tiến độ số chữ mục tiêu"
+                  aria-valuemin={0}
+                  aria-valuemax={2000}
+                  aria-valuenow={Math.min(lintReport.wordCount, 2000)}
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      wordGoal.state === 'optimal'
+                        ? 'bg-emerald-500'
+                        : wordGoal.state === 'over'
+                          ? 'bg-amber-500'
+                          : 'sepia:bg-[#C89B54] dark:bg-[#3B82F6]'
+                    }`}
+                    style={{ width: `${wordGoal.progressPct}%` }}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 bottom-0 w-[1.5px] sepia:bg-[#FAF5E8]/90 dark:bg-[#141414]/90 oled:bg-black/90"
+                    style={{ left: `${wordGoal.minMarkerPct}%` }}
+                  />
+                </div>
+              </div>
 
               {/* Segmented Mode Control + Mobile Quick Reference + Overflow Utility Menu (single row on mobile) */}
               <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -958,7 +1022,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setCanvasMode('write');
+                      selectCanvasMode('write');
                       setSelectedMatchId(null);
                       requestAnimationFrame(() => {
                         textareaRef.current?.focus();
