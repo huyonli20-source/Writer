@@ -692,7 +692,6 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
             <PipelineStepThread
               chapter={chapter}
               codexEntries={codexEntries}
-              rpgState={rpgState}
               activeRun={activeRun}
               chatSteps={chatSteps}
               logsByStep={logsByStep}

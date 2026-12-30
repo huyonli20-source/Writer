@@ -6952,6 +6952,192 @@ describe('Phase 7: 4-Provider Backend Parity (OpenAI & Anthropic), Caching & Slo
   });
 });
 
+describe('lint upgrade: parser 00d, suppression, and clean delete', () => {
+  it('ignores ambiguous Vietnamese single words like "câu" and preserves auto-delete arrow rules', () => {
+    const md = [
+      '## 2. Từ cấm văn phong',
+      '- Không dùng từ "câu" lặp trong giải thích collocation, cấm "ngài", cấm "lời" sáo rỗng.',
+      '- Cấm "từ" quá dài dòng và "mặt" vô hồn.',
+      '### Cụm từ cấm & thay thế tùy chỉnh',
+      '- "từ cấm xóa" → "" (tự động xóa bỏ)',
+      '- "hít một hơi sâu" → "hãm nhịp / thở nhẹ"',
+    ].join('\n');
+
+    const rules = parse00dMarkdownToRules(md);
+    const labels = rules.map((r) => r.label.toLowerCase());
+    const patterns = rules.map((r) => r.pattern.toLowerCase());
+
+    assert.ok(!patterns.some((p) => p.includes(')câu(')), 'should not ban standalone "câu"');
+    assert.ok(!patterns.some((p) => p.includes(')lời(')), 'should not ban standalone "lời"');
+    assert.ok(!patterns.some((p) => p.includes(')từ(')), 'should not ban standalone "từ"');
+    assert.ok(!patterns.some((p) => p.includes(')mặt(')), 'should not ban standalone "mặt"');
+    assert.ok(patterns.some((p) => p.includes('ngài')), 'should still capture "ngài"');
+
+    const deleteRule = rules.find((r) => r.pattern.toLowerCase().includes('từ cấm xóa'));
+    assert.ok(deleteRule, 'auto-delete rule with parenthetical note must be preserved');
+    assert.deepEqual(deleteRule?.replacements, ['']);
+
+    const replaceRule = rules.find((r) => r.pattern.toLowerCase().includes('hít một hơi sâu'));
+    assert.ok(replaceRule, 'arrow rule with slash replacements must be preserved');
+    assert.ok(replaceRule?.replacements && replaceRule.replacements.length >= 1);
+    assert.ok(labels.length > 0);
+  });
+
+  it('suppresses matches and cliché/adjacent alerts for ignoredTerms and disabledTerms', () => {
+    const rules = makeSyntheticRules();
+    const text =
+      'Ryan hít một hơi thật sâu rồi đột nhiên lùi lại. ' +
+      'Anh khẽ gật đầu. Cô khẽ mỉm cười. Họ khẽ thở phào.';
+
+    const baseline = runTier1Lint(text, rules);
+    assert.equal(baseline.matches.length, 2);
+    assert.ok(baseline.sceneClicheAlerts.some((a) => a.term === 'khẽ'));
+    assert.ok((baseline.adjacentRepeatAlerts ?? []).some((a) => a.term === 'khẽ'));
+
+    const suppressed = runTier1Lint(text, rules, undefined, {
+      ignoredTerms: ['hít một hơi thật sâu'],
+      disabledTerms: ['ĐỘT NHIÊN', 'khẽ'],
+    });
+    assert.ok(!suppressed.matches.some((m) => m.matchedText.toLowerCase() === 'hít một hơi thật sâu'));
+    assert.ok(!suppressed.matches.some((m) => m.matchedText.toLowerCase() === 'đột nhiên'));
+    assert.ok(!suppressed.sceneClicheAlerts.some((a) => a.term === 'khẽ'));
+    assert.ok(!(suppressed.adjacentRepeatAlerts ?? []).some((a) => a.term === 'khẽ'));
+  });
+
+  it('cleans extra whitespace around empty-string deletions in applySinglePatch', () => {
+    const sampleA = 'Nàng lầm bầm một câu , rồi đi';
+    const startA = sampleA.indexOf('câu');
+    const matchA: LintMatch = {
+      id: 'm1',
+      ruleId: 'r1',
+      ruleCode: '00d.01',
+      label: 'câu',
+      matchedText: 'câu',
+      start: startA,
+      end: startA + 'câu'.length,
+      severity: 'error',
+      note: '',
+      suggestions: [''],
+    };
+    const resA = applySinglePatch(sampleA, matchA, '');
+    assert.equal(resA.patchedText, 'Nàng lầm bầm một, rồi đi');
+
+    const sampleB = 'Hắn đứng một chỗ';
+    const startB = sampleB.indexOf('một');
+    const matchB: LintMatch = {
+      id: 'm2',
+      ruleId: 'r2',
+      ruleCode: '00d.02',
+      label: 'một',
+      matchedText: 'một',
+      start: startB,
+      end: startB + 'một'.length,
+      severity: 'error',
+      note: '',
+      suggestions: [''],
+    };
+    const resB = applySinglePatch(sampleB, matchB, '');
+    assert.equal(resB.patchedText, 'Hắn đứng chỗ');
+    assert.ok(!resB.patchedText.includes('  '));
+  });
+});
+
+describe('pipeline-worker 4-provider parity', () => {
+  it('forwards provider openai and anthropic with OPENAI_API_KEY / ANTHROPIC_API_KEY', async () => {
+    const origFetch = globalThis.fetch;
+    const seenUrls: string[] = [];
+    const seenAuthHeaders: string[] = [];
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      seenUrls.push(url);
+      const headers = new Headers(init?.headers);
+      seenAuthHeaders.push(headers.get('Authorization') || headers.get('x-api-key') || '');
+
+      if (url.includes('api.openai.com')) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'openai-worker-ok' } }],
+            usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 50 } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('api.anthropic.com')) {
+        return new Response(
+          JSON.stringify({
+            content: [{ type: 'text', text: 'anthropic-worker-ok' }],
+            usage: { input_tokens: 40, cache_read_input_tokens: 60, output_tokens: 25 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('unexpected url', { status: 500 });
+    }) as typeof fetch;
+
+    try {
+      const openaiRes = await workerPost({
+        request: new Request('https://example.test/api/pipeline-worker', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            runId: 'run-openai-1',
+            stepNumber: 1,
+            provider: 'openai',
+            model: 'gpt-5-mini',
+            thinkingLevel: 'max',
+            prompt: 'Viết dàn ý.',
+          }),
+        }),
+        env: { OPENAI_API_KEY: 'sk-test-openai' },
+      });
+      assert.equal(openaiRes.status, 200);
+      const openaiJson = (await openaiRes.json()) as {
+        ok: boolean;
+        text: string;
+        telemetry: { provider: string; cacheMode?: string };
+      };
+      assert.equal(openaiJson.ok, true);
+      assert.equal(openaiJson.text, 'openai-worker-ok');
+      assert.equal(openaiJson.telemetry.provider, 'openai');
+      assert.equal(openaiJson.telemetry.cacheMode, 'openai_auto');
+
+      const anthropicRes = await workerPost({
+        request: new Request('https://example.test/api/pipeline-worker', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            runId: 'run-anthropic-1',
+            stepNumber: 3,
+            provider: 'anthropic',
+            model: 'claude-sonnet-4-6',
+            thinkingLevel: 'high',
+            prompt: 'Viết cảnh 1.',
+          }),
+        }),
+        env: { ANTHROPIC_API_KEY: 'sk-ant-test' },
+      });
+      assert.equal(anthropicRes.status, 200);
+      const anthropicJson = (await anthropicRes.json()) as {
+        ok: boolean;
+        text: string;
+        telemetry: { provider: string; cacheMode?: string };
+      };
+      assert.equal(anthropicJson.ok, true);
+      assert.equal(anthropicJson.text, 'anthropic-worker-ok');
+      assert.equal(anthropicJson.telemetry.provider, 'anthropic');
+      assert.equal(anthropicJson.telemetry.cacheMode, 'anthropic_ephemeral');
+
+      assert.ok(seenUrls.some((u) => u.includes('api.openai.com')));
+      assert.ok(seenUrls.some((u) => u.includes('api.anthropic.com')));
+      assert.ok(seenAuthHeaders.some((h) => h.includes('sk-test-openai')));
+      assert.ok(seenAuthHeaders.some((h) => h.includes('sk-ant-test')));
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
 
 
 

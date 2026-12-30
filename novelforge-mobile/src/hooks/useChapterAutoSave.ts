@@ -183,6 +183,7 @@ export function recoverChaptersFromRescue(
 export interface UseChapterAutoSaveParams {
   adapterRef: MutableRefObject<StorageAdapter | null>;
   activeChapter: ChapterRecord | null;
+  chapters: ChapterRecord[];
   storageMode: StudioSettings['storageMode'];
   setChapters: Dispatch<SetStateAction<ChapterRecord[]>>;
 }
@@ -192,19 +193,22 @@ export interface UseChapterAutoSaveResult {
   queuePendingChapterSave: (chapter: ChapterRecord) => void;
   flushPendingChapterSaves: () => Promise<void>;
   persistChapter: (updated: ChapterRecord) => Promise<void>;
-  handleChangeContent: (nextContent: string) => void;
+  handleChangeContent: (nextContent: string, targetChapterId?: string) => void;
   recoverChapters: (loadedChapters: ChapterRecord[], activeAdapter: StorageAdapter) => ChapterRecord[];
 }
 
 export function useChapterAutoSave({
   adapterRef,
   activeChapter,
+  chapters,
   storageMode,
   setChapters,
 }: UseChapterAutoSaveParams): UseChapterAutoSaveResult {
   const [saveState, setSaveState] = useState<ChapterSaveState>('saved');
   const saveTimerRef = useRef<number | null>(null);
   const pendingChapterSavesRef = useRef<Map<string, ChapterRecord>>(new Map());
+  const chaptersRef = useRef<ChapterRecord[]>(chapters);
+  chaptersRef.current = chapters;
 
   const clearScheduledSave = useCallback(() => {
     if (saveTimerRef.current !== null) {
@@ -294,10 +298,15 @@ export function useChapterAutoSave({
   );
 
   const handleChangeContent = useCallback(
-    (nextContent: string) => {
-      if (!activeChapter) return;
+    (nextContent: string, targetChapterId?: string) => {
+      const targetId = targetChapterId ?? activeChapter?.id;
+      if (!targetId) return;
+      const targetChapter =
+        chaptersRef.current.find((c) => c.id === targetId) ??
+        (activeChapter?.id === targetId ? activeChapter : null);
+      if (!targetChapter) return;
       const updatedBase: ChapterRecord = {
-        ...activeChapter,
+        ...targetChapter,
         human_final_draft: nextContent,
         word_count: countWords(nextContent),
       };

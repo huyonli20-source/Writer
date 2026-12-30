@@ -7,7 +7,7 @@ import {
   Lock,
   ShieldAlert,
 } from 'lucide-react';
-import type { CodexEntry, RpgStateRecord } from '../../types/database';
+import type { CodexEntry } from '../../types/database';
 import type { LockinDelta } from '../../types/pipeline';
 import {
   createDefaultLockinSelection,
@@ -20,7 +20,6 @@ export interface LockinDeltaReviewPanelProps {
   chapterNum: number;
   delta: LockinDelta;
   codexEntries: CodexEntry[];
-  rpgState?: RpgStateRecord | null;
   committing?: boolean;
   submitLabel?: string;
   onCommit: (filteredDelta: LockinDelta) => Promise<void>;

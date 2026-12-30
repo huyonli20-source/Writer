@@ -61,13 +61,17 @@ interface ManuscriptEditorProps {
   readerFontSize: ReaderFontSize;
   wordCountMin?: number;
   wordCountMax?: number;
-  onChangeContent: (nextContent: string) => void;
+  onChangeContent: (nextContent: string, targetChapterId?: string) => void;
   onApplySingleFix: (match: LintMatch, replacement: string) => Promise<void>;
   onApplyAllDeterministicFixes: () => Promise<void>;
   onScrollDirectionChange: (hideTopBar: boolean) => void;
   onOpenAgentSheet: () => void;
   onOpenReviewSheet: () => void;
+  onOpenBannedWordsTab?: () => void;
   onOpenCodexRpg: () => void;
+  onSaveDefaultSuggestion?: (match: LintMatch, replacement: string) => void | Promise<void>;
+  onIgnoreLintTermForChapter?: (term: string) => void | Promise<void>;
+  onDisableLintTermGlobally?: (term: string) => void | Promise<void>;
   onRenameChapter?: (chapterId: string, newTitle: string) => void | Promise<void>;
   onExtractDeltaFromDraft?: () => void | Promise<void>;
   isExtractingDelta?: boolean;
@@ -128,7 +132,11 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   onScrollDirectionChange,
   onOpenAgentSheet,
   onOpenReviewSheet,
+  onOpenBannedWordsTab,
   onOpenCodexRpg,
+  onSaveDefaultSuggestion,
+  onIgnoreLintTermForChapter,
+  onDisableLintTermGlobally,
   onRenameChapter,
   onExtractDeltaFromDraft,
   isExtractingDelta = false,
@@ -249,6 +257,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const lastUndoAtRef = useRef<number>(0);
   const commitTimerRef = useRef<number | null>(null);
   const pendingDraftRef = useRef<string | null>(null);
+  const pendingChapterIdRef = useRef<string | null>(null);
   const lastCommittedRef = useRef<string>(chapter.human_final_draft || '');
   const onChangeContentRef = useRef(onChangeContent);
   onChangeContentRef.current = onChangeContent;
@@ -262,9 +271,11 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     }
     if (pendingDraftRef.current !== null) {
       const textToCommit = pendingDraftRef.current;
+      const targetChapterId = pendingChapterIdRef.current ?? undefined;
       pendingDraftRef.current = null;
+      pendingChapterIdRef.current = null;
       lastCommittedRef.current = textToCommit;
-      onChangeContentRef.current(textToCommit);
+      onChangeContentRef.current(textToCommit, targetChapterId);
     }
   };
 
@@ -310,18 +321,20 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
         commitTimerRef.current = null;
       }
       pendingDraftRef.current = null;
+      pendingChapterIdRef.current = null;
       lastCommittedRef.current = incoming;
       setLocalDraft(incoming);
     }
   }, [chapter.human_final_draft]);
 
-  // Reset undo/redo and stop TTS when switching chapter
+  // Reset undo/redo and stop TTS when switching chapter (flush pending edits for previous chapter first)
   useEffect(() => {
-    if (commitTimerRef.current !== null) {
+    if (pendingDraftRef.current !== null && pendingChapterIdRef.current !== chapter.id) {
+      flushPendingDraft();
+    } else if (commitTimerRef.current !== null) {
       window.clearTimeout(commitTimerRef.current);
       commitTimerRef.current = null;
     }
-    pendingDraftRef.current = null;
     const incoming = chapter.human_final_draft || '';
     lastCommittedRef.current = incoming;
     setLocalDraft(incoming);
@@ -465,6 +478,13 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     let cursor = 0;
 
     for (const match of lintReport.matches) {
+      if (
+        match.start < cursor ||
+        match.end > lintBaseText.length ||
+        lintBaseText.slice(match.start, match.end) !== match.matchedText
+      ) {
+        continue;
+      }
       if (match.start > cursor) {
         parts.push({
           type: 'text',
@@ -500,6 +520,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
 
   const scheduleCommit = (nextText: string) => {
     pendingDraftRef.current = nextText;
+    pendingChapterIdRef.current = chapter.id;
     if (commitTimerRef.current !== null) {
       window.clearTimeout(commitTimerRef.current);
     }
@@ -507,9 +528,11 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
       commitTimerRef.current = null;
       if (pendingDraftRef.current !== null) {
         const textToCommit = pendingDraftRef.current;
+        const targetChapterId = pendingChapterIdRef.current ?? undefined;
         pendingDraftRef.current = null;
+        pendingChapterIdRef.current = null;
         lastCommittedRef.current = textToCommit;
-        onChangeContentRef.current(textToCommit);
+        onChangeContentRef.current(textToCommit, targetChapterId);
       }
     }, 250);
   };
@@ -527,6 +550,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     setRedoStack((st) => [...st.slice(-29), manuscriptText]);
     setLocalDraft(prev);
     pendingDraftRef.current = prev;
+    pendingChapterIdRef.current = chapter.id;
     flushPendingDraft();
   };
 
@@ -537,6 +561,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     setUndoStack((st) => [...st.slice(-29), manuscriptText]);
     setLocalDraft(next);
     pendingDraftRef.current = next;
+    pendingChapterIdRef.current = chapter.id;
     flushPendingDraft();
   };
 
@@ -1225,21 +1250,38 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              {lintReport.matches.length > 0 && (
-                <div className="flex items-center justify-between gap-3 py-2.5 px-3 rounded-2xl sepia:bg-[#EFE4CC]/60 dark:bg-[#212121] oled:bg-[#0B0D12] border sepia:border-[#E2D6BC]/80 dark:border-[#2A2A2A] oled:border-[#181B24] text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
-                  <span className="min-w-0 leading-snug">
-                    Chạm từ gạch chân để sửa 1 chạm (00c).
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onApplyAllDeterministicFixes}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54]/16 dark:bg-[#3B82F6]/20 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold hover:bg-[#C89B54]/24 nf-tap whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Wand2 className="w-3.5 h-3.5" />
-                    <span>Sửa hết ({lintReport.matches.length})</span>
-                  </button>
-                </div>
-              )}
+              {lintReport.matches.length > 0 && (() => {
+                const autoFixableCount = lintReport.matches.filter(
+                  (m) => m.suggestions.length > 0 && !m.manualOnly,
+                ).length;
+                return (
+                  <div className="flex items-center justify-between gap-3 py-2.5 px-3 rounded-2xl sepia:bg-[#EFE4CC]/60 dark:bg-[#212121] oled:bg-[#0B0D12] border sepia:border-[#E2D6BC]/80 dark:border-[#2A2A2A] oled:border-[#181B24] text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
+                    <span className="min-w-0 leading-snug">
+                      {autoFixableCount > 0
+                        ? `Chạm từ gạch chân để sửa nhanh (${autoFixableCount} mục có gợi ý tự động).`
+                        : 'Chạm từ gạch chân để sửa tay, xóa hoặc bỏ qua — chưa có gợi ý tự động.'}
+                    </span>
+                    {autoFixableCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={onApplyAllDeterministicFixes}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54]/16 dark:bg-[#3B82F6]/20 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold hover:bg-[#C89B54]/24 nf-tap whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Wand2 className="w-3.5 h-3.5" />
+                        <span>Sửa tự động ({autoFixableCount})</span>
+                      </button>
+                    ) : onOpenBannedWordsTab ? (
+                      <button
+                        type="button"
+                        onClick={onOpenBannedWordsTab}
+                        className="inline-flex items-center justify-center min-h-[38px] px-3 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+                      >
+                        Mục Từ cấm →
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })()}
 
               <div
                 className={`min-h-[68vh] whitespace-pre-wrap text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9] ${proseTypographyClass}`}
@@ -1405,7 +1447,11 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
         <Suspense fallback={null}>
           <InlineLintPopup
             match={selectedMatch}
+            chapterNum={chapter.chapter_num}
             onApplyReplacement={handleTapReplacement}
+            onSaveDefaultSuggestion={onSaveDefaultSuggestion}
+            onIgnoreForChapter={onIgnoreLintTermForChapter}
+            onDisableGlobally={onDisableLintTermGlobally}
             onClose={() => setSelectedMatchId(null)}
           />
         </Suspense>

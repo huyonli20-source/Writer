@@ -1,20 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
   Check,
   CheckCircle2,
+  EyeOff,
   FileCode2,
   GitCompare,
   Lock,
+  Plus,
   Save,
   ShieldAlert,
   Sparkles,
+  Trash2,
   Undo2,
   Wand2,
   X,
 } from 'lucide-react';
 import { normalizeToneCompareText, runDeadlockTest } from '../../engines/deadlockTester';
-import { compileStructuredRulesForDoc } from '../../engines/ruleDocParser';
+import {
+  compileStructuredRulesForDoc,
+  extractRawLiteralFromPattern,
+} from '../../engines/ruleDocParser';
 import {
   MAINTENANCE_TASKS,
   resolveMaintenanceSlot,
@@ -26,6 +33,11 @@ import { CollapsibleSection } from '../ui/MobilePrimitives';
 import { CleanMarkdownViewer } from '../ui/CleanMarkdownViewer';
 import { LockinDeltaReviewPanel } from '../ui/LockinDeltaReviewPanel';
 import { RuleFocusEditorModal } from '../ui/RuleFocusEditorModal';
+import {
+  BannedWordsTab,
+  type BannedWordsFilter,
+  type SaveBannedRulePayload,
+} from './review/BannedWordsTab';
 import type {
   ChapterDeltaItem,
   ChapterRecord,
@@ -33,6 +45,7 @@ import type {
   HumanEditDiffRecord,
   RuleDocKey,
   RuleDocRecord,
+  StructuredRuleItem,
   StudioSettings,
 } from '../../types/database';
 import type { LintMatch, Tier1LintReport } from '../../types/linter';
@@ -52,7 +65,8 @@ interface ReviewLockSheetProps {
   humanEditDiffs: HumanEditDiffRecord[];
   activeRun: PipelineRunRecord | null;
   isPipelineRunning: boolean;
-  initialSubTab?: 'errors' | 'deadlock' | 'lockin' | 'evolution';
+  initialSubTab?: 'errors' | 'banned' | 'deadlock' | 'lockin' | 'evolution';
+  disabledLintTerms?: string[];
   onApplySingleFix: (match: LintMatch, replacement: string) => Promise<void>;
   onApplyAllDeterministicFixes: () => Promise<void>;
   onUndoHardPatch: (span: AppliedHardPatchSpan) => Promise<void>;
@@ -64,6 +78,11 @@ interface ReviewLockSheetProps {
   onCommitLockinDelta: (delta: LockinDelta) => Promise<void>;
   onLockChapter: () => Promise<void>;
   onSaveRuleDoc: (doc: RuleDocRecord) => Promise<void>;
+  onSaveBannedRule?: (input: SaveBannedRulePayload) => Promise<void>;
+  onDeleteBannedRule?: (rule: StructuredRuleItem) => Promise<void>;
+  onToggleDisabledLintTerm?: (term: string, disabled: boolean) => Promise<void>;
+  onIgnoreLintTermForChapter?: (term: string) => Promise<void>;
+  onRestoreChapterIgnoredTerms?: (term?: string) => Promise<void>;
   onOpenSkillsHub?: () => void;
   onJumpToLintMatch?: (matchId: string) => void;
 }
@@ -118,6 +137,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   activeRun,
   isPipelineRunning,
   initialSubTab = 'errors',
+  disabledLintTerms = [],
   onApplySingleFix,
   onApplyAllDeterministicFixes,
   onUndoHardPatch,
@@ -129,12 +149,24 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   onCommitLockinDelta,
   onLockChapter,
   onSaveRuleDoc,
+  onSaveBannedRule,
+  onDeleteBannedRule,
+  onToggleDisabledLintTerm,
+  onIgnoreLintTermForChapter,
+  onRestoreChapterIgnoredTerms,
   onOpenSkillsHub,
   onJumpToLintMatch,
 }) => {
-  const [subTab, setSubTab] = useState<'errors' | 'deadlock' | 'lockin' | 'evolution'>(
+  const [subTab, setSubTab] = useState<'errors' | 'banned' | 'deadlock' | 'lockin' | 'evolution'>(
     initialSubTab,
   );
+  const [bannedTabFilter, setBannedTabFilter] = useState<BannedWordsFilter>('all');
+  const [bannedPrefill, setBannedPrefill] = useState<{
+    nonce: number;
+    phrase: string;
+    ruleId?: string;
+    note?: string;
+  } | null>(null);
   const [errorFilter, setErrorFilter] = useState<'all' | 'error' | 'warning' | 'soft'>('all');
   const [deadlockFilter, setDeadlockFilter] = useState<'all' | 'critical' | 'warning'>('all');
   const [focusEditorState, setFocusEditorState] = useState<{
@@ -283,6 +315,25 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   const softCards = activeRun?.checkpoint_data.soft_fix_cards ?? [];
   const pendingSoftCount = softCards.filter((c) => c.status === 'pending').length;
   const lockinDelta = activeRun?.checkpoint_data.lockin_delta ?? null;
+  const ignoredTerms = chapter.outline_json?.ignored_lint_terms ?? [];
+
+  const autoFixableCount = useMemo(
+    () => lintReport.matches.filter((m) => m.suggestions.length > 0 && !m.manualOnly).length,
+    [lintReport.matches],
+  );
+
+  const activeBannedCount = useMemo(() => {
+    const doc00d = ruleDocs.find((d) => d.doc_key === '00d');
+    if (!doc00d) return 0;
+    const rules = Array.isArray(doc00d.structured_json)
+      ? doc00d.structured_json
+      : (compileStructuredRulesForDoc('00d', doc00d.content_md) ?? []);
+    const disabledSet = new Set(disabledLintTerms.map((t) => t.trim().toLowerCase()).filter(Boolean));
+    return rules.filter((r) => {
+      const lit = (r.pattern ? extractRawLiteralFromPattern(r.pattern) : '') || r.label;
+      return !disabledSet.has(lit.trim().toLowerCase());
+    }).length;
+  }, [ruleDocs, disabledLintTerms]);
 
   const handleLock = async () => {
     flushPendingMetaSave(chapter.id);
@@ -317,12 +368,13 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Sticky 4 Sub-Tabs (safe-area aware, horizontal scroll — never clips at 375px) */}
+      {/* Sticky 5 Sub-Tabs (safe-area aware, horizontal scroll — never clips at 375px) */}
       <div className="sticky top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 border-b sepia:border-[#E2D6BC]/80 dark:border-[#242424] oled:border-[#262626] sepia:bg-[#F4ECD8]/95 dark:bg-[#141414]/95 oled:bg-black/95 backdrop-blur-md">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap">
           {(
             [
               { id: 'errors', label: `Lỗi (${lintReport.matches.length + pendingSoftCount})` },
+              { id: 'banned', label: `Từ cấm (${activeBannedCount})` },
               { id: 'deadlock', label: 'Kho luật' },
               { id: 'lockin', label: 'Khóa sổ' },
               { id: 'evolution', label: 'Tiến hóa' },
@@ -374,17 +426,55 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                 </button>
               ))}
             </div>
-            {lintReport.matches.length > 0 && (
+            {autoFixableCount > 0 && (
               <button
                 type="button"
                 onClick={onApplyAllDeterministicFixes}
                 className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
               >
                 <Wand2 className="w-4 h-4 shrink-0" />
-                <span>Áp dụng sửa tất cả (0đ)</span>
+                <span>Áp dụng sửa tự động ({autoFixableCount}) · 0đ</span>
               </button>
             )}
           </div>
+
+          {/* Guidance row when matches exist but none have automatic replacements */}
+          {lintReport.matches.length > 0 && autoFixableCount === 0 && (
+            <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2A2A2A] dark:bg-[#1A1A1A] oled:border-[#262626] oled:bg-[#141414] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <span className="text-[#6F5F4B] dark:text-[#A1A1AA] min-w-0 leading-snug">
+                Chưa có lỗi nào gắn từ thay thế tự động.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setBannedTabFilter('no_rep');
+                  setSubTab('banned');
+                }}
+                className="min-h-[36px] px-3 rounded-lg border sepia:border-[#C89B54]/45 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:text-[#60A5FA] text-[11px] font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+              >
+                Gắn trong Từ cấm →
+              </button>
+            </div>
+          )}
+
+          {/* Compact chip row if current chapter has ignored terms */}
+          {ignoredTerms.length > 0 && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl sepia:bg-[#EDE3CB]/70 dark:bg-[#1F1F1F] oled:bg-[#141414] text-[11px]">
+              <span className="text-[#5D4E3B] dark:text-[#A1A1AA] truncate">
+                Đang bỏ qua <strong>{ignoredTerms.length}</strong> từ ở Ch.{chapter.chapter_num}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setBannedTabFilter('ignored');
+                  setSubTab('banned');
+                }}
+                className="min-h-[32px] px-2.5 rounded-full sepia:bg-[#C89B54]/18 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-[#60A5FA] font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+              >
+                Quản lý →
+              </button>
+            </div>
+          )}
 
           {/* Per-Scene AI Cliché Frequency Counter (> 2x/scene) */}
           {lintReport.sceneClicheAlerts.length > 0 && (
@@ -563,12 +653,12 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                         <span>{ctx.suffix}</span>
                       </div>
                       <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">{m.note}</p>
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         {onJumpToLintMatch && (
                           <button
                             type="button"
                             onClick={() => onJumpToLintMatch(m.id)}
-                            className="min-h-[40px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] sepia:bg-[#F1E8D2] dark:bg-[#232323] oled:bg-[#1B1B1B] text-xs font-semibold text-[#231B12] dark:text-[#E5E5E5] whitespace-nowrap nf-tap cursor-pointer"
+                            className="min-h-[38px] px-3 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] sepia:bg-[#F1E8D2] dark:bg-[#232323] oled:bg-[#1B1B1B] text-xs font-semibold text-[#231B12] dark:text-[#E5E5E5] whitespace-nowrap nf-tap cursor-pointer"
                           >
                             Xem trong bản thảo →
                           </button>
@@ -578,11 +668,61 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                             key={idx}
                             type="button"
                             onClick={() => onApplySingleFix(m, sug)}
-                            className="min-h-[40px] px-3.5 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-xs font-medium text-[#231B12] dark:text-[#F3F3F3] sepia:hover:bg-[#C89B54]/22 dark:hover:bg-[#3B82F6]/28 nf-tap cursor-pointer"
+                            className="min-h-[38px] px-3 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-xs font-medium text-[#231B12] dark:text-[#F3F3F3] sepia:hover:bg-[#C89B54]/22 dark:hover:bg-[#3B82F6]/28 nf-tap cursor-pointer"
                           >
                             → {sug || '(Xóa bỏ cụm này)'}
                           </button>
                         ))}
+                        {m.suggestions.length === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBannedPrefill({
+                                nonce: Date.now(),
+                                phrase: m.matchedText,
+                                ruleId:
+                                  m.ruleId && !m.ruleId.startsWith('fmt_') && !m.ruleId.startsWith('tone_')
+                                    ? m.ruleId
+                                    : undefined,
+                                note: m.note,
+                              });
+                              setBannedTabFilter('all');
+                              setSubTab('banned');
+                            }}
+                            className="inline-flex items-center gap-1 min-h-[38px] px-2.5 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#C89B54]/10 dark:bg-[#3B82F6]/14 text-[11px] font-semibold sepia:text-[#8C5E1A] dark:text-[#93C5FD] whitespace-nowrap nf-tap cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3 shrink-0" />
+                            <span>Gắn từ thay</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void onApplySingleFix(m, '')}
+                          className="inline-flex items-center gap-1 min-h-[38px] px-2.5 rounded-xl border border-red-500/30 bg-red-500/8 text-[11px] font-semibold text-red-700 dark:text-red-300 whitespace-nowrap nf-tap cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3 shrink-0" />
+                          <span>Xóa cụm này</span>
+                        </button>
+                        {onIgnoreLintTermForChapter && (
+                          <button
+                            type="button"
+                            onClick={() => void onIgnoreLintTermForChapter(m.matchedText)}
+                            className="inline-flex items-center gap-1 min-h-[38px] px-2.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-[11px] font-medium text-[#2A2117] dark:text-[#D4D4D8] whitespace-nowrap nf-tap cursor-pointer"
+                          >
+                            <EyeOff className="w-3 h-3 shrink-0" />
+                            <span>Bỏ qua Ch.{chapter.chapter_num}</span>
+                          </button>
+                        )}
+                        {onToggleDisabledLintTerm && (
+                          <button
+                            type="button"
+                            onClick={() => void onToggleDisabledLintTerm(m.matchedText, true)}
+                            className="inline-flex items-center gap-1 min-h-[38px] px-2.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] text-[11px] font-medium text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap nf-tap cursor-pointer"
+                          >
+                            <Ban className="w-3 h-3 shrink-0" />
+                            <span>Tắt từ cấm</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -591,6 +731,30 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             );
           })()}
         </div>
+      )}
+
+      {/* TAB 2: QUẢN LÝ THẺ TỪ CẤM & TỪ THAY THẾ */}
+      {subTab === 'banned' && (
+        <BannedWordsTab
+          ruleDocs={ruleDocs}
+          chapterNum={chapter.chapter_num}
+          disabledTerms={disabledLintTerms}
+          ignoredTerms={ignoredTerms}
+          initialFilter={bannedTabFilter}
+          prefillRequest={bannedPrefill}
+          onSaveBannedRule={async (payload) => {
+            if (onSaveBannedRule) await onSaveBannedRule(payload);
+          }}
+          onDeleteBannedRule={async (rule) => {
+            if (onDeleteBannedRule) await onDeleteBannedRule(rule);
+          }}
+          onToggleDisabledTerm={async (term, disabled) => {
+            if (onToggleDisabledLintTerm) await onToggleDisabledLintTerm(term, disabled);
+          }}
+          onRestoreIgnoredTerm={async (term) => {
+            if (onRestoreChapterIgnoredTerms) await onRestoreChapterIgnoredTerms(term);
+          }}
+        />
       )}
 
       {/* TAB 2: KHO LUẬT & TÔNG + KIỂM TRA XUNG ĐỘT TỪ CẤM */}

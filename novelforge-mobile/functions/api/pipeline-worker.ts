@@ -15,6 +15,8 @@ import {
 interface WorkerEnv {
   GEMINI_API_KEY?: string;
   DEEPSEEK_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
   APP_ACCESS_PIN?: string;
   PIPELINE_WEBHOOK_SECRET?: string;
   QSTASH_TOKEN?: string;
@@ -30,9 +32,9 @@ interface WorkerContext {
 interface WorkerPayload {
   runId: string;
   stepNumber: number;
-  provider?: 'gemini' | 'deepseek';
+  provider?: 'gemini' | 'deepseek' | 'openai' | 'anthropic';
   model?: string;
-  thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
+  thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'max' | 'on';
   layer1FrozenPrefix?: string;
   sharedContextPrefix?: string;
   layer2RoleTone?: string;
@@ -141,6 +143,8 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
     {
       GEMINI_API_KEY: context.env.GEMINI_API_KEY,
       DEEPSEEK_API_KEY: context.env.DEEPSEEK_API_KEY,
+      OPENAI_API_KEY: context.env.OPENAI_API_KEY,
+      ANTHROPIC_API_KEY: context.env.ANTHROPIC_API_KEY,
     },
   );
 
@@ -152,13 +156,19 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
   const aiResult = (await proxyRes.json()) as {
     text: string;
     telemetry: {
-      provider: 'gemini' | 'deepseek';
+      provider: 'gemini' | 'deepseek' | 'openai' | 'anthropic';
       model: string;
-      thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'on';
+      thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'max' | 'on';
       inputTokens: number;
       outputTokens: number;
       cachedTokens: number;
-      cacheMode?: 'explicit' | 'implicit' | 'deepseek_disk' | 'none';
+      cacheMode?:
+        | 'explicit'
+        | 'implicit'
+        | 'deepseek_disk'
+        | 'openai_auto'
+        | 'anthropic_ephemeral'
+        | 'none';
       cacheName?: string;
       totalTokens: number;
       latencyMs: number;

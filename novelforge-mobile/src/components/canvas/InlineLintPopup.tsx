@@ -1,25 +1,52 @@
-import React from 'react';
-import { ArrowRight, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, Ban, EyeOff, Trash2, X } from 'lucide-react';
 import type { LintMatch } from '../../types/linter';
 
 interface InlineLintPopupProps {
   match: LintMatch | null;
+  chapterNum?: number;
   onApplyReplacement: (match: LintMatch, replacement: string) => void;
+  onSaveDefaultSuggestion?: (match: LintMatch, replacement: string) => void | Promise<void>;
+  onIgnoreForChapter?: (term: string) => void | Promise<void>;
+  onDisableGlobally?: (term: string) => void | Promise<void>;
   onClose: () => void;
 }
 
 export const InlineLintPopup: React.FC<InlineLintPopupProps> = ({
   match,
+  chapterNum,
   onApplyReplacement,
+  onSaveDefaultSuggestion,
+  onIgnoreForChapter,
+  onDisableGlobally,
   onClose,
 }) => {
+  const [customRep, setCustomRep] = useState('');
+  const [saveAsDefault, setSaveAsDefault] = useState(false);
+
+  useEffect(() => {
+    if (!match) return;
+    setCustomRep('');
+    setSaveAsDefault(match.suggestions.length === 0);
+  }, [match]);
+
   if (!match) return null;
+
+  const handleQuickReplace = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = customRep.trim();
+    if (!clean) return;
+    onApplyReplacement(match, clean);
+    if (saveAsDefault && onSaveDefaultSuggestion) {
+      void onSaveDefaultSuggestion(match, clean);
+    }
+  };
 
   return (
     <div
       role="dialog"
       aria-label={`Sửa lỗi từ cấm ${match.ruleCode}`}
-      className="fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] lg:bottom-6 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40 rounded-3xl border sepia:border-[#D5C6A5]/90 sepia:bg-[#FAF5E8]/96 dark:border-[#2A303E] dark:bg-[#151923]/96 oled:border-[#2E2E2E] oled:bg-[#0B0D12]/96 backdrop-blur-xl shadow-2xl shadow-black/15 dark:shadow-black/50 p-4 space-y-3 animate-nf-sheet-up"
+      className="fixed bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] lg:bottom-6 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40 rounded-3xl border sepia:border-[#D5C6A5]/90 sepia:bg-[#FAF5E8]/96 dark:border-[#2A303E] dark:bg-[#151923]/96 oled:border-[#2E2E2E] oled:bg-[#0B0D12]/96 backdrop-blur-xl shadow-2xl shadow-black/15 dark:shadow-black/50 p-4 space-y-3 animate-nf-sheet-up"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
@@ -50,16 +77,16 @@ export const InlineLintPopup: React.FC<InlineLintPopupProps> = ({
         </button>
       </div>
 
-      <div className="text-xs px-3.5 py-2.5 rounded-xl bg-red-500/8 dark:bg-red-500/12 border border-red-500/25 dark:border-red-500/30 text-red-800 dark:text-red-200 font-mono break-words">
+      <div className="text-xs px-3.5 py-2 rounded-xl bg-red-500/8 dark:bg-red-500/12 border border-red-500/25 dark:border-red-500/30 text-red-800 dark:text-red-200 font-mono break-words">
         “{match.matchedText}”
       </div>
 
-      <div className="space-y-1.5">
-        <div className="text-[11px] font-medium text-[#6F5F4B] dark:text-[#A1A1AA]">
-          Chọn thay thế 1 chạm (00c)
-        </div>
-        {match.suggestions.length > 0 ? (
-          <div className="space-y-1.5">
+      {match.suggestions.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-[#6F5F4B] dark:text-[#A1A1AA]">
+            Thay thế 1 chạm (00c)
+          </div>
+          <div className="space-y-1.5 max-h-32 overflow-y-auto">
             {match.suggestions.map((suggestion, idx) => (
               <button
                 key={idx}
@@ -74,12 +101,81 @@ export const InlineLintPopup: React.FC<InlineLintPopupProps> = ({
               </button>
             ))}
           </div>
-        ) : (
-          <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
-            Chưa có gợi ý thay thế 00c cho mục này — bạn có thể thêm trong Kho luật &amp; Tông.
-          </p>
+        </div>
+      )}
+
+      {/* Inline Quick Replace + Save as default */}
+      <form onSubmit={handleQuickReplace} className="space-y-2">
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={customRep}
+            onChange={(e) => setCustomRep(e.target.value)}
+            placeholder={`Nhập từ thay cho “${match.matchedText}”...`}
+            aria-label="Từ thay thế nhanh"
+            className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#333333] dark:bg-[#10131A] oled:border-[#2F2F2F] oled:bg-black text-xs text-[#231B12] dark:text-[#F5F5F5] placeholder:text-[#8E7D68] dark:placeholder:text-[#737373] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+          />
+          <button
+            type="submit"
+            disabled={!customRep.trim()}
+            className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-45 nf-tap cursor-pointer"
+          >
+            Thay
+          </button>
+        </div>
+        {onSaveDefaultSuggestion && (
+          <label className="flex items-center gap-2 text-[11px] text-[#5D4E3B] dark:text-[#A1A1AA] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={saveAsDefault}
+              onChange={(e) => setSaveAsDefault(e.target.checked)}
+              className="w-4 h-4 rounded accent-[#C89B54] dark:accent-[#3B82F6] shrink-0"
+            />
+            <span className="truncate">
+              Lưu làm gợi ý mặc định cho “{match.matchedText}”
+            </span>
+          </label>
+        )}
+      </form>
+
+      {/* Secondary 1-tap actions: Delete / Ignore for chapter / Disable globally */}
+      <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+        <button
+          type="button"
+          onClick={() => onApplyReplacement(match, '')}
+          className="inline-flex items-center justify-center gap-1 min-h-[40px] px-1.5 rounded-xl border border-red-500/30 bg-red-500/8 text-red-700 dark:text-red-300 text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+        >
+          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+          <span>Xóa cụm này</span>
+        </button>
+        {onIgnoreForChapter && (
+          <button
+            type="button"
+            onClick={() => {
+              void onIgnoreForChapter(match.matchedText);
+              onClose();
+            }}
+            className="inline-flex items-center justify-center gap-1 min-h-[40px] px-1.5 rounded-xl border sepia:border-[#DDD0B3] dark:border-[#333333] sepia:bg-[#F4ECD8]/70 dark:bg-[#1E222D] oled:bg-[#171717] text-[#2A2117] dark:text-[#E5E5E5] text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+          >
+            <EyeOff className="w-3.5 h-3.5 shrink-0" />
+            <span>{chapterNum ? `Bỏ qua Ch.${chapterNum}` : 'Bỏ qua'}</span>
+          </button>
+        )}
+        {onDisableGlobally && (
+          <button
+            type="button"
+            onClick={() => {
+              void onDisableGlobally(match.matchedText);
+              onClose();
+            }}
+            className="inline-flex items-center justify-center gap-1 min-h-[40px] px-1.5 rounded-xl border sepia:border-[#DDD0B3] dark:border-[#333333] sepia:bg-[#F4ECD8]/70 dark:bg-[#1E222D] oled:bg-[#171717] text-[#5D4E3B] dark:text-[#A1A1AA] text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+          >
+            <Ban className="w-3.5 h-3.5 shrink-0" />
+            <span>Tắt từ cấm</span>
+          </button>
         )}
       </div>
     </div>
   );
 };
+

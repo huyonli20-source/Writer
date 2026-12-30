@@ -19,9 +19,16 @@ function normalizePhrase(raw: string): string {
     .trim();
 }
 
-function buildSafeWordBoundaryPattern(phrase: string): string {
+export function buildSafeWordBoundaryPattern(phrase: string): string {
   const escaped = escapeRegexLiteral(phrase);
   return `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`;
+}
+
+export function extractRawLiteralFromPattern(pattern: string): string {
+  const stripped = pattern
+    .replace(/^\(\?<!\[\\p\{L\}\\p\{N\}\]\)/, '')
+    .replace(/\(\?!\[\\p\{L\}\\p\{N\}\]\)$/, '');
+  return stripped.replace(/\\([.*+?^${}()|[\]\\])/g, '$1').trim().toLowerCase();
 }
 
 function splitCandidateTerms(raw: string): string[] {
@@ -97,6 +104,8 @@ const AMBIGUOUS_SINGLE_WORDS = new Set([
   'y', 'con', 'lão', 'ông', 'gã', 'chàng', 'mốc', 'thẻ', 'quét', 'cực', 'nhanh',
   'khẽ', 'gọn', 'kèo', 'gồng', 'nhé', 'mới', 'vội', 'tắt', 'bơm', 'vận', 'khựng',
   'phắt', 'trừ', 'chỉ', 'đo', 'cấm', 'vd',
+  'câu', 'từ', 'lời', 'chữ', 'người', 'tay', 'mắt', 'đầu', 'mặt', 'tiếng',
+  'chỗ', 'lúc', 'khi', 'đoạn', 'ý', 'chuyện', 'việc', 'cảnh', 'nơi', 'bước', 'nhịp',
 ]);
 
 const SKIP_COMMA_LIST_LABEL_RX =
@@ -406,19 +415,25 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
     }
 
     // 3. Standalone Arrow mapping bullet: - "cụm cấm" -> "cụm thay thế" (or => / →)
-    // Only when the line does NOT have multiple comma-separated items with parenthetical arrows
-    const arrowMatch =
-      !line.includes('(') ? line.match(/^[-*•●\d.)\s]*(.+?)\s*(?:->|=>|→)\s*(.+)$/) : null;
+    // Only skip when the LEFT side contains comma-separated items with parenthetical arrows (handled by branch 2).
+    const rawArrowMatch = line.match(/^[-*•●\d.)\s]*(.+?)\s*(?:->|=>|→)\s*(.+)$/);
+    const leftHasParenArrowList =
+      rawArrowMatch !== null &&
+      /,\s*[^()]+\([^)]*(?:->|=>|→)/.test(rawArrowMatch[1]);
+    const arrowMatch = rawArrowMatch && !leftHasParenArrowList ? rawArrowMatch : null;
     if (arrowMatch) {
       const left = arrowMatch[1].trim();
       const right = arrowMatch[2].trim();
       const leftQuoted = extractQuotedTerms(left);
       const banTerms = leftQuoted.length > 0 ? leftQuoted : splitCandidateTerms(left.replace(/^[^:]+:\s*/, ''));
-      const isDeleteOnly = /cắt bỏ|xóa|bỏ thẳng/i.test(right);
-      const rightQuoted = extractQuotedTerms(right);
+      const isDeleteOnly =
+        /cắt bỏ|xóa|bỏ thẳng/i.test(right) ||
+        /^["“”']{2}(?:\s*\(|$)/.test(right);
+      const rightWithoutNotes = right.replace(/\([^)]*\)/g, ' ').trim();
+      const rightQuoted = extractQuotedTerms(rightWithoutNotes);
       const reps = isDeleteOnly
         ? ['']
-        : (rightQuoted.length > 0 ? rightQuoted : splitCandidateTerms(right)).slice(0, 4);
+        : (rightQuoted.length > 0 ? rightQuoted : splitCandidateTerms(rightWithoutNotes)).slice(0, 4);
 
       if (banTerms.length > 0 && (!isSemanticSection || leftQuoted.length > 0)) {
         for (const t of banTerms) {

@@ -5,7 +5,7 @@ import type {
   SceneClicheAlert,
   Tier1LintReport,
 } from '../types/linter';
-import { compileStructuredRulesForDoc } from './ruleDocParser';
+import { compileStructuredRulesForDoc, extractRawLiteralFromPattern } from './ruleDocParser';
 
 export function countWords(text: string): number {
   const trimmed = text.trim();
@@ -107,13 +107,6 @@ function getStructuredRules(ruleDocs: RuleDocRecord[], docKey: '00c' | '00d'): S
     return doc.structured_json;
   }
   return compileStructuredRulesForDoc(docKey, doc.content_md) ?? [];
-}
-
-function extractRawLiteralFromPattern(pattern: string): string {
-  const stripped = pattern
-    .replace(/^\(\?<!\[\\p\{L\}\\p\{N\}\]\)/, '')
-    .replace(/\(\?!\[\\p\{L\}\\p\{N\}\]\)$/, '');
-  return stripped.replace(/\\([.*+?^${}()|[\]\\])/g, '$1').trim().toLowerCase();
 }
 
 // Section 5.3 Step 5 Tier-1 AI Cliché Frequency Counter (> 2 occurrences per scene)
@@ -327,6 +320,8 @@ function scanPerSceneCliches(
 
 export interface Tier1LintOptions {
   enableSystemBracketLint?: boolean;
+  ignoredTerms?: string[];   // bỏ qua ở chương này (case-insensitive normalized)
+  disabledTerms?: string[];  // đã tắt toàn dự án (case-insensitive normalized)
 }
 
 function collectDeterministicFormatMatches(
@@ -483,6 +478,15 @@ export function runTier1Lint(
   const compiledRules = getCompiledLintRules(ruleDocs);
   const freqEntries = buildFrequencyRegexes(ruleDocs);
   const enableSystemBracketLint = options?.enableSystemBracketLint ?? true;
+  const suppressedSet = new Set<string>();
+  for (const term of options?.ignoredTerms ?? []) {
+    const clean = term.trim().toLowerCase();
+    if (clean) suppressedSet.add(clean);
+  }
+  for (const term of options?.disabledTerms ?? []) {
+    const clean = term.trim().toLowerCase();
+    if (clean) suppressedSet.add(clean);
+  }
 
   const rawMatches: LintMatch[] = [
     ...collectDeterministicFormatMatches(text, enableSystemBracketLint),
@@ -490,12 +494,20 @@ export function runTier1Lint(
   const clicheMap = new Map<string, ClicheCount>();
 
   for (const { rule, regex, mergedSuggestions, replacementCode } of compiledRules) {
+    const rawLiteral = rule.pattern ? extractRawLiteralFromPattern(rule.pattern) : '';
+    if (rawLiteral && suppressedSet.has(rawLiteral)) {
+      continue;
+    }
+
     let hitCount = 0;
     let match: RegExpExecArray | null;
     regex.lastIndex = 0;
     while ((match = regex.exec(text)) !== null) {
       if (match[0].length === 0) {
         regex.lastIndex += 1;
+        continue;
+      }
+      if (suppressedSet.has(match[0].trim().toLowerCase())) {
         continue;
       }
       // Whitelist narrator "hắn" (3rd-person MC narration) — only flag inside dialogue quotes
@@ -564,12 +576,20 @@ export function runTier1Lint(
   }
 
   const { sceneClicheAlerts, adjacentRepeatAlerts } = scanPerSceneCliches(text, freqEntries);
+  const filteredSceneClicheAlerts =
+    suppressedSet.size > 0
+      ? sceneClicheAlerts.filter((a) => !suppressedSet.has(a.term.toLowerCase()))
+      : sceneClicheAlerts;
+  const filteredAdjacentRepeatAlerts =
+    suppressedSet.size > 0
+      ? adjacentRepeatAlerts.filter((a) => !suppressedSet.has(a.term.toLowerCase()))
+      : adjacentRepeatAlerts;
 
   return {
     matches: allMatches,
     clicheCounts: Array.from(clicheMap.values()).sort((a, b) => b.count - a.count),
-    sceneClicheAlerts,
-    adjacentRepeatAlerts,
+    sceneClicheAlerts: filteredSceneClicheAlerts,
+    adjacentRepeatAlerts: filteredAdjacentRepeatAlerts,
     errorCount,
     warningCount,
     styleCount,

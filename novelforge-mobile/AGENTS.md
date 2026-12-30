@@ -7,23 +7,23 @@ Tài liệu chuẩn bắt buộc tuân thủ cho mọi phiên làm việc trên 
 - **Tech stack thực tế (`package.json`):**
   - **UI & Build:** React `19` (`react@^19.0.1`), TypeScript (`^7.0.2`), Vite `8` (`vite@^8.3.0`), Tailwind CSS v4 (`@tailwindcss/vite@^4.3.3`), `lucide-react`.
   - **Dữ liệu & Offline:** `idb@^8.0.4` (IndexedDB local-first), `@supabase/supabase-js` (cloud sync + RLS), `vite-plugin-pwa`.
-  - **AI SDK:** gọi trực tiếp Gemini REST API và DeepSeek REST API qua `fetch` trong `functions/api/ai-proxy.ts` / `server.ts`.
+  - **AI SDK:** gọi trực tiếp REST API của 4 nhà cung cấp AI (**DeepSeek**, **Gemini**, **OpenAI / ChatGPT**, **Anthropic / Claude**) với Prompt Caching riêng qua `fetch` trong `functions/api/ai-proxy.ts`, `functions/api/pipeline-worker.ts` và `server.ts`.
   - **Dual runtime & tích hợp backend thực tế trên đĩa:**
     - Express local: `server.ts` (dev server & API proxy cục bộ).
     - Cloudflare Workers / Pages Functions: `worker.ts`, `wrangler.jsonc`, `functions/api/` (`ai-proxy.ts`, `drive-sync.ts`, `health.ts`, `pipeline-worker.ts`).
     - Google Apps Script bridge: `scripts/google_apps_script_bridge.gs` (đồng bộ Google Drive qua bridge).
 - **Cấu trúc thư mục chính (`src/`):**
-  - `src/App.tsx`: shell chính, hydrate dual-storage, **điều phối 6 view toàn màn hình** (`write | agent | vault | review | projects | skills`) + các modal/drawer lazy-loaded, **debounce lưu 2 tầng** (`250ms` ở `ManuscriptEditor.tsx` + `500ms` ở `useChapterAutoSave.ts`) và cứu hộ bản thảo khẩn cấp `novelforge_draft_rescue_v1`.
+  - `src/App.tsx`: shell chính, hydrate dual-storage, **điều phối 6 view toàn màn hình** (`write | agent | vault | review | projects | skills`) + các modal/drawer lazy-loaded, **debounce lưu 2 tầng** (`250ms` ở `ManuscriptEditor.tsx` kèm `pendingChapterIdRef` + `500ms` ở `useChapterAutoSave.ts`) và cứu hộ bản thảo khẩn cấp `novelforge_draft_rescue_v1`.
   - `src/components/`: `AppErrorBoundary.tsx`, `PinLockScreen.tsx`, `PWAInstallButton.tsx`.
   - `src/components/canvas/`: `ManuscriptEditor.tsx`, `ChapterFindReplaceBar.tsx`, `ChapterReferencePanel.tsx`, `TopMicroBar.tsx`, `InlineLintPopup.tsx`.
   - `src/components/navigation/`: `AppSidebar.tsx` (ngăn kéo điều hướng chính; `BottomPill.tsx` và `BottomSheet.tsx` đã được gỡ bỏ).
-  - `src/components/sheets/`: `AgentStudioView.tsx` (kèm `agent/`: `FreeChatThread.tsx`, `PipelineStepThread.tsx`, `AgentComposer.tsx`), `AgentSettingsSheet.tsx`, `PromptInspectorModal.tsx`, `ArcSheet.tsx`, `CodexSheet.tsx` (kèm `codex/`: `ExpandedCodexExtras.tsx`, `CodexEntryForm.tsx`, `CodexActiveTab.tsx`, `CodexLawsTab.tsx`, `CodexRpgTab.tsx`, `CodexArchiveTab.tsx`, `CodexVaultTab.tsx`), `DriveBatchSyncDrawer.tsx`, `DriveFilePickerPanel.tsx`, `ProjectsView.tsx`, `ReviewLockSheet.tsx`, `SettingsModal.tsx`, `SkillsHubView.tsx`, `UnifiedImportHubModal.tsx`.
-  - `src/components/ui/`: `CodexImportDiffModal.tsx`, `LockinDeltaReviewPanel.tsx`, `MobilePrimitives.tsx`, `QuickBanModal.tsx`, `RuleFocusEditorModal.tsx`.
-  - `src/engines/`: `aiClient.ts`, `backupVault.ts`, `codePatcher.ts`, `codex01Parser.ts`, `codexGraph.ts`, `codexScanner.ts`, `contextCompiler.ts`, `deadlockTester.ts`, `driveSyncClient.ts`, `extractionVerifier.ts`, `hybridIngestion.ts`, `maintenanceEngine.ts`, `markdownArcParser.ts`, `pipelineEngine.ts`, `ruleDocParser.ts`, `tier1Linter.ts`.
+  - `src/components/sheets/`: `AgentStudioView.tsx` (kèm `agent/`: `FreeChatThread.tsx`, `PipelineStepThread.tsx`, `AgentComposer.tsx`), `AgentSettingsSheet.tsx`, `PromptInspectorModal.tsx`, `ArcSheet.tsx` (kèm `arc/`: `ChaptersBinderTab.tsx`, `ArcsLibraryTab.tsx`), `CodexSheet.tsx` (kèm `codex/`: `ExpandedCodexExtras.tsx`, `CodexEntryForm.tsx`, `CodexActiveTab.tsx`, `CodexLawsTab.tsx`, `CodexRpgTab.tsx`, `CodexArchiveTab.tsx`, `CodexVaultTab.tsx`), `DriveBatchSyncDrawer.tsx`, `DriveFilePickerPanel.tsx`, `GlobalFindReplaceModal.tsx`, `ProjectsView.tsx`, `ReviewLockSheet.tsx` (kèm `review/`: `BannedWordsTab.tsx`), `SettingsModal.tsx`, `SkillsHubView.tsx`, `UnifiedImportHubModal.tsx`.
+  - `src/components/ui/`: `CleanMarkdownViewer.tsx`, `CodexImportDiffModal.tsx`, `LockinDeltaReviewPanel.tsx`, `MobilePrimitives.tsx`, `QuickBanModal.tsx`, `RuleFocusEditorModal.tsx`.
+  - `src/engines/`: `aiClient.ts`, `backupVault.ts`, `chapterImportParser.ts`, `codePatcher.ts`, `codex01Parser.ts`, `codexGraph.ts`, `codexScanner.ts`, `contextCompiler.ts`, `deadlockTester.ts`, `driveSyncClient.ts`, `extractionVerifier.ts`, `globalSearchEngine.ts`, `hybridIngestion.ts`, `maintenanceEngine.ts`, `markdownArcParser.ts`, `pipelineEngine.ts`, `ruleDocParser.ts`, `tier1Linter.ts`.
   - `src/hooks/`: `useChapterAutoSave.ts`, `usePipelineController.ts`, `useFreeChat.ts`, `useWorkspaceImportHandlers.ts`, `useProjectManager.ts`, `useVaultCrudHandlers.ts`, `usePWAInstall.ts`, `useVirtualKeyboardOpen.ts`.
   - `src/storage/`: `StorageAdapter.ts`, `IndexedDBAdapter.ts`, `SupabaseAdapter.ts`, `emptyWorkspace.ts`, `defaultAppSkills.ts`, `pipelineMeta.ts`.
   - `src/types/`: `database.ts`, `pipeline.ts`, `linter.ts`.
-  - `src/utils/`: `aiProxyShared.ts`, `editorHelpers.ts`, `publishFormat.ts`, `tokenCounter.ts`, `uuid.ts`.
+  - `src/utils/`: `aiProxyShared.ts`, `cleanMarkdown.ts`, `editorHelpers.ts`, `publishFormat.ts`, `tokenCounter.ts`, `uuid.ts`.
 - **Lệnh kiểm chứng bắt buộc** (chạy trong thư mục `novelforge-mobile/`):
   - `npm run lint` → `tsc --noEmit` (kiểm tra type toàn dự án).
   - `npm run test` → `tsx --test tests/engines.test.ts` (kiểm tra toàn bộ engine lõi).

@@ -4,7 +4,11 @@ import type { QuickBanEntry } from '../components/ui/QuickBanModal';
 import type { ParsedChapterImportItem } from '../engines/chapterImportParser';
 import type { ParsedCodex01Item, ParsedHotProfile01 } from '../engines/codex01Parser';
 import type { DriveDocMarkdownResult } from '../engines/driveSyncClient';
-import { compileStructuredRulesForDoc } from '../engines/ruleDocParser';
+import {
+  buildSafeWordBoundaryPattern,
+  compileStructuredRulesForDoc,
+  extractRawLiteralFromPattern,
+} from '../engines/ruleDocParser';
 import { computeBridgeExcerpt, countWords } from '../engines/tier1Linter';
 import type { StorageAdapter } from '../storage/StorageAdapter';
 import type {
@@ -42,6 +46,7 @@ export interface UseWorkspaceImportHandlersParams {
   setChapters: Dispatch<SetStateAction<ChapterRecord[]>>;
   setBackupSnapshots: Dispatch<SetStateAction<BackupSnapshotRecord[]>>;
   setProject?: Dispatch<SetStateAction<ProjectRecord | null>>;
+  setProjects?: Dispatch<SetStateAction<ProjectRecord[]>>;
   showToast: (msg: string) => void;
 }
 
@@ -64,15 +69,80 @@ export function useWorkspaceImportHandlers({
   setChapters,
   setBackupSnapshots,
   setProject,
+  setProjects,
   showToast,
 }: UseWorkspaceImportHandlersParams) {
-  const handleQuickAddBannedPhrase = useCallback(
-    async (entry: QuickBanEntry) => {
+  const syncDisabledLintTerms = useCallback(
+    async (updater: (prev: string[]) => string[]) => {
       if (!project || !adapterRef.current) return;
-      const phrase = entry.phrase.trim();
+      const prevTerms = project.settings?.disabledLintTerms ?? [];
+      const nextTerms = updater(prevTerms);
+      const changed =
+        nextTerms.length !== prevTerms.length ||
+        nextTerms.some((t, idx) => t !== prevTerms[idx]);
+      if (!changed) return;
+      const nextProject: ProjectRecord = {
+        ...project,
+        settings: {
+          ...project.settings,
+          disabledLintTerms: nextTerms,
+        },
+      };
+      await adapterRef.current.saveProject(nextProject);
+      setProject?.(nextProject);
+      setProjects?.((prev) => prev.map((p) => (p.id === nextProject.id ? nextProject : p)));
+    },
+    [adapterRef, project, setProject, setProjects],
+  );
+
+  const upsertCustomArrowLine = (
+    prevMd: string,
+    phrase: string,
+    mdLine: string | null,
+  ): { nextMd: string; removedCustomLine: boolean } => {
+    const escapedPhrase = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const lineRx = new RegExp(`^[-*•●]\\s*["“]${escapedPhrase}["”]\\s*(?:->|=>|→).*$`, 'i');
+    const lines = prevMd.split(/\r?\n/);
+    const existingIdx = lines.findIndex((line) => lineRx.test(line.trim()));
+
+    if (mdLine === null) {
+      if (existingIdx < 0) return { nextMd: prevMd, removedCustomLine: false };
+      lines.splice(existingIdx, 1);
+      return {
+        nextMd: lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd(),
+        removedCustomLine: true,
+      };
+    }
+
+    if (existingIdx >= 0) {
+      lines[existingIdx] = mdLine;
+      return { nextMd: lines.join('\n'), removedCustomLine: false };
+    }
+
+    if (
+      prevMd.includes('### Cụm từ cấm & thay thế tùy chỉnh') ||
+      prevMd.includes('### Cụm từ cấm thêm nhanh')
+    ) {
+      return { nextMd: `${prevMd.trimEnd()}\n${mdLine}`, removedCustomLine: false };
+    }
+    return {
+      nextMd: `${prevMd.trimEnd()}\n\n### Cụm từ cấm & thay thế tùy chỉnh\n${mdLine}`,
+      removedCustomLine: false,
+    };
+  };
+
+  const handleSaveBannedRule = useCallback(
+    async (input: {
+      existingRuleId?: string;
+      phrase: string;
+      mode: 'replace' | 'delete' | 'warn_only';
+      replacements: string[];
+      note?: string;
+    }) => {
+      if (!project || !adapterRef.current) return;
+      const phrase = input.phrase.trim();
       if (!phrase) return;
 
-      const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const existing00d = ruleDocs.find((d) => d.doc_key === '00d');
       const baseStructured: StructuredRuleItem[] = Array.isArray(existing00d?.structured_json)
         ? [...existing00d.structured_json]
@@ -81,47 +151,70 @@ export function useWorkspaceImportHandlers({
           : [];
 
       const phraseLower = phrase.toLowerCase();
-      const replacements =
-        entry.mode === 'delete'
+      const pattern = buildSafeWordBoundaryPattern(phrase);
+      const cleanedReps =
+        input.mode === 'delete'
           ? ['']
-          : entry.replacement
-              .split('/')
-              .map((s) => s.trim())
-              .filter(Boolean);
+          : input.mode === 'warn_only'
+            ? []
+            : Array.from(new Set(input.replacements.map((s) => s.trim()).filter(Boolean)));
 
+      const existingIdx = input.existingRuleId
+        ? baseStructured.findIndex((r) => r.id === input.existingRuleId)
+        : baseStructured.findIndex(
+            (r) =>
+              extractRawLiteralFromPattern(r.pattern) === phraseLower ||
+              r.label.trim().toLowerCase() === phraseLower,
+          );
+      const prevRule = existingIdx >= 0 ? baseStructured[existingIdx] : null;
       const nextUserRuleIndex = baseStructured.filter((r) => r.code.startsWith('00d.U')).length + 1;
-      const newRule: StructuredRuleItem = {
-        id: `manual_ban_${createUuid().slice(0, 8)}`,
-        code: `00d.U${nextUserRuleIndex}`,
-        label: phrase,
-        pattern: escapeRx(phrase),
-        flags: 'giu',
-        severity: 'error',
-        replacements,
-        note:
-          entry.note?.trim() ||
-          (entry.mode === 'delete'
-            ? 'Tự động xóa bỏ cụm từ cấm (thêm nhanh)'
-            : `Thay bằng: ${replacements.join(' / ')}`),
-      };
 
-      const dupIdx = baseStructured.findIndex(
-        (r) => r.label.trim().toLowerCase() === phraseLower || r.pattern === newRule.pattern,
-      );
+      const noteText =
+        input.note?.trim() ||
+        (input.mode === 'delete'
+          ? 'Tự động xóa bỏ cụm từ cấm'
+          : input.mode === 'warn_only'
+            ? prevRule?.note || 'Chỉ cảnh báo (không tự sửa)'
+            : `Thay bằng: ${cleanedReps.join(' / ')}`);
+
+      const updatedRule: StructuredRuleItem = prevRule
+        ? {
+            ...prevRule,
+            pattern: prevRule.pattern && extractRawLiteralFromPattern(prevRule.pattern) === phraseLower
+              ? prevRule.pattern
+              : pattern,
+            flags: prevRule.flags || 'giu',
+            severity: input.mode === 'warn_only' ? (prevRule.severity ?? 'warning') : 'error',
+            replacements: cleanedReps,
+            manualOnly: input.mode === 'warn_only' ? true : undefined,
+            note: noteText,
+          }
+        : {
+            id: `manual_ban_${createUuid().slice(0, 8)}`,
+            code: `00d.U${nextUserRuleIndex}`,
+            label: phrase,
+            pattern,
+            flags: 'giu',
+            severity: input.mode === 'warn_only' ? 'warning' : 'error',
+            replacements: cleanedReps,
+            ...(input.mode === 'warn_only' ? { manualOnly: true } : {}),
+            note: noteText,
+          };
+
       const nextStructured =
-        dupIdx >= 0
-          ? baseStructured.map((r, i) => (i === dupIdx ? { ...r, ...newRule, id: r.id, code: r.code } : r))
-          : [...baseStructured, newRule];
+        existingIdx >= 0
+          ? baseStructured.map((r, i) => (i === existingIdx ? updatedRule : r))
+          : [...baseStructured, updatedRule];
 
       const mdLine =
-        entry.mode === 'delete'
+        input.mode === 'delete'
           ? `- "${phrase}" → "" (tự động xóa bỏ)`
-          : `- "${phrase}" → "${replacements.join(' / ')}"`;
+          : input.mode === 'warn_only'
+            ? `- "${phrase}"`
+            : `- "${phrase}" → "${cleanedReps.join(' / ')}"`;
 
       const prevMd = existing00d?.content_md ?? '# 00d. Danh sách từ cấm';
-      const nextMd = prevMd.includes('### Cụm từ cấm thêm nhanh')
-        ? `${prevMd.trimEnd()}\n${mdLine}`
-        : `${prevMd.trimEnd()}\n\n### Cụm từ cấm thêm nhanh\n${mdLine}`;
+      const { nextMd } = upsertCustomArrowLine(prevMd, phrase, mdLine);
 
       const updatedDoc: RuleDocRecord = existing00d
         ? {
@@ -147,13 +240,93 @@ export function useWorkspaceImportHandlers({
           idx >= 0 ? prev.map((d, i) => (i === idx ? updatedDoc : d)) : [...prev, updatedDoc];
         return next.sort((a, b) => a.doc_key.localeCompare(b.doc_key));
       });
+
+      await syncDisabledLintTerms((prev) =>
+        prev.filter((t) => t.trim().toLowerCase() !== phraseLower),
+      );
+
       showToast(
-        entry.mode === 'delete'
-          ? `Đã thêm "${phrase}" (tự động xóa bỏ) vào 00d.`
-          : `Đã thêm "${phrase}" → "${replacements.join(' / ')}" vào 00d.`,
+        input.mode === 'delete'
+          ? `Đã lưu “${phrase}” (tự động xóa bỏ) vào 00d.`
+          : input.mode === 'warn_only'
+            ? `Đã lưu “${phrase}” (chỉ cảnh báo) vào 00d.`
+            : `Đã lưu “${phrase}” → “${cleanedReps.join(' / ')}” vào 00d.`,
       );
     },
-    [adapterRef, project, ruleDocs, setRuleDocs, showToast],
+    [adapterRef, project, ruleDocs, setRuleDocs, showToast, syncDisabledLintTerms],
+  );
+
+  const handleDeleteBannedRule = useCallback(
+    async (rule: StructuredRuleItem) => {
+      if (!project || !adapterRef.current) return;
+      const existing00d = ruleDocs.find((d) => d.doc_key === '00d');
+      const term = (extractRawLiteralFromPattern(rule.pattern) || rule.label).trim();
+      const termLower = term.toLowerCase();
+
+      if (existing00d) {
+        const baseStructured: StructuredRuleItem[] = Array.isArray(existing00d.structured_json)
+          ? [...existing00d.structured_json]
+          : [...(compileStructuredRulesForDoc('00d', existing00d.content_md) ?? [])];
+        const nextStructured = baseStructured.filter((r) => r.id !== rule.id);
+        const { nextMd, removedCustomLine } = upsertCustomArrowLine(
+          existing00d.content_md,
+          term,
+          null,
+        );
+        const updatedDoc: RuleDocRecord = {
+          ...existing00d,
+          content_md: nextMd,
+          structured_json: nextStructured,
+          updated_at: new Date().toISOString(),
+        };
+        await adapterRef.current.saveRuleDoc(updatedDoc);
+        setRuleDocs((prev) =>
+          prev.map((d) => (d.id === updatedDoc.id || d.doc_key === '00d' ? updatedDoc : d)),
+        );
+
+        const recompiled = compileStructuredRulesForDoc('00d', nextMd) ?? [];
+        const stillInBaseMd = recompiled.some(
+          (r) => extractRawLiteralFromPattern(r.pattern) === termLower,
+        );
+        if (!removedCustomLine || stillInBaseMd) {
+          await syncDisabledLintTerms((prev) => {
+            if (prev.some((t) => t.trim().toLowerCase() === termLower)) return prev;
+            return [...prev, termLower];
+          });
+          showToast(`Đã tắt “${term}” khỏi quét từ cấm toàn truyện.`);
+          return;
+        }
+      } else if (termLower) {
+        await syncDisabledLintTerms((prev) => {
+          if (prev.some((t) => t.trim().toLowerCase() === termLower)) return prev;
+          return [...prev, termLower];
+        });
+      }
+
+      showToast(`Đã xóa quy tắc “${term}” khỏi 00d.`);
+    },
+    [adapterRef, project, ruleDocs, setRuleDocs, showToast, syncDisabledLintTerms],
+  );
+
+  const handleQuickAddBannedPhrase = useCallback(
+    async (entry: QuickBanEntry) => {
+      const phrase = entry.phrase.trim();
+      if (!phrase) return;
+      const replacements =
+        entry.mode === 'delete'
+          ? ['']
+          : entry.replacement
+              .split('/')
+              .map((s) => s.trim())
+              .filter(Boolean);
+      await handleSaveBannedRule({
+        phrase,
+        mode: entry.mode === 'delete' ? 'delete' : replacements.length > 0 ? 'replace' : 'warn_only',
+        replacements,
+        note: entry.note,
+      });
+    },
+    [handleSaveBannedRule],
   );
 
   const handleSeedDefaultSkills = useCallback(
@@ -932,6 +1105,8 @@ export function useWorkspaceImportHandlers({
 
   return {
     handleQuickAddBannedPhrase,
+    handleSaveBannedRule,
+    handleDeleteBannedRule,
     handleSeedDefaultSkills,
     handleImportRuleDocFromDrive,
     handlePushBackupToDrive,

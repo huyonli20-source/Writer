@@ -124,6 +124,7 @@ export interface ProjectEditorialSettings {
   enableRpgTracking?: boolean;
   enableSystemBracketLint?: boolean;
   driveFolderId?: string;
+  disabledLintTerms?: string[];
 }
 
 // 1. projects
@@ -349,6 +350,7 @@ export interface ChapterRecord {
     premise: string;
     cliffhanger_goal: string;
     scene_cards: Array<{ scene_no: number; title: string; beat: string; codex_codes: string[] }>;
+    ignored_lint_terms?: string[];
   };
   scenes_json: ChapterSceneItem[];
   ai_clean_draft: string; // Post-Step-6 AI output BEFORE human manual edit

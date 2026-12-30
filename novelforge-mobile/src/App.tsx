@@ -279,7 +279,9 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [vaultSubTab, setVaultSubTab] = useState<'arc' | 'active' | 'laws' | 'rpg' | 'archive' | 'vault'>('arc');
   const [arcBinderTab, setArcBinderTab] = useState<'chapters' | 'arcs'>('chapters');
-  const [reviewInitialTab, setReviewInitialTab] = useState<'errors' | 'deadlock' | 'lockin' | 'evolution'>('errors');
+  const [reviewInitialTab, setReviewInitialTab] = useState<
+    'errors' | 'banned' | 'deadlock' | 'lockin' | 'evolution'
+  >('errors');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importHubOpen, setImportHubOpen] = useState(false);
   const [codexDiffModalState, setCodexDiffModalState] = useState<{
@@ -323,6 +325,7 @@ export default function App() {
   } = useChapterAutoSave({
     adapterRef,
     activeChapter,
+    chapters,
     storageMode: settings.storageMode,
     setChapters,
   });
@@ -600,7 +603,6 @@ export default function App() {
   const isAnyAgentBusy = isPipelineRunning || freeChat.isFreeChatStreaming;
 
   const {
-    activeProjectStats,
     projectStatsMap,
     handleSelectProject,
     handleCreateProject,
@@ -648,9 +650,15 @@ export default function App() {
 
   const activeToneKey = activeChapter?.outline_json?.tone;
   const enableSystemBracketLint = project?.settings?.enableSystemBracketLint ?? true;
+  const ignoredLintTerms = activeChapter?.outline_json?.ignored_lint_terms;
+  const disabledLintTerms = project?.settings?.disabledLintTerms;
   const [debouncedLintText, setDebouncedLintText] = useState(
     activeChapter?.human_final_draft || '',
   );
+  useEffect(() => {
+    setDebouncedLintText(activeChapter?.human_final_draft || '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChapter?.id]);
   useEffect(() => {
     const text = activeChapter?.human_final_draft || '';
     const timer = window.setTimeout(() => setDebouncedLintText(text), 350);
@@ -661,8 +669,10 @@ export default function App() {
     () =>
       runTier1Lint(debouncedLintText, ruleDocs, activeToneKey, {
         enableSystemBracketLint,
+        ignoredTerms: ignoredLintTerms,
+        disabledTerms: disabledLintTerms,
       }),
-    [debouncedLintText, ruleDocs, activeToneKey, enableSystemBracketLint],
+    [debouncedLintText, ruleDocs, activeToneKey, enableSystemBracketLint, ignoredLintTerms, disabledLintTerms],
   );
 
   const handleApplySingleFix = useCallback(
@@ -670,6 +680,7 @@ export default function App() {
       if (!activeChapter) return;
       const { applySinglePatch } = await import('./engines/codePatcher');
       const patched = applySinglePatch(activeChapter.human_final_draft || '', match, replacement);
+      setDebouncedLintText(patched.patchedText);
       const updated: ChapterRecord = {
         ...activeChapter,
         human_final_draft: patched.patchedText,
@@ -677,13 +688,27 @@ export default function App() {
         bridge_excerpt: computeBridgeExcerpt(patched.patchedText),
       };
       await persistChapter(updated);
-      showToast(`Đã vá "${match.matchedText}" → "${replacement}"`);
+      showToast(
+        replacement === ''
+          ? `Đã xóa cụm “${match.matchedText}” khỏi bản thảo.`
+          : `Đã vá “${match.matchedText}” → “${replacement}”`,
+      );
     },
     [activeChapter, persistChapter, showToast],
   );
 
   const handleApplyAllDeterministicFixes = useCallback(async () => {
     if (!activeChapter || !project || !adapterRef.current) return;
+    const autoFixableCount = lintReport.matches.filter(
+      (m) => m.suggestions.length > 0 && !m.manualOnly,
+    ).length;
+    if (autoFixableCount === 0) {
+      showToast(
+        'Chưa có lỗi nào gắn từ thay thế tự động — hãy sửa từng mục hoặc gắn gợi ý trong mục Từ cấm.',
+      );
+      return;
+    }
+
     const [{ createAtomicBackupSnapshot }, { applyDeterministicPatches }] = await Promise.all([
       import('./engines/backupVault'),
       import('./engines/codePatcher'),
@@ -704,6 +729,7 @@ export default function App() {
       activeChapter.human_final_draft || '',
       lintReport.matches,
     );
+    setDebouncedLintText(res.patchedText);
     const updated: ChapterRecord = {
       ...activeChapter,
       human_final_draft: res.patchedText,
@@ -723,6 +749,85 @@ export default function App() {
     persistChapter,
     showToast,
   ]);
+
+  const handleIgnoreLintTermForChapter = useCallback(
+    async (term: string) => {
+      if (!activeChapter) return;
+      const clean = term.trim().toLowerCase();
+      if (!clean) return;
+      const prev = activeChapter.outline_json?.ignored_lint_terms ?? [];
+      if (prev.some((t) => t.trim().toLowerCase() === clean)) return;
+      const updated: ChapterRecord = {
+        ...activeChapter,
+        outline_json: {
+          ...activeChapter.outline_json,
+          ignored_lint_terms: [...prev, clean],
+        },
+      };
+      await persistChapter(updated);
+      showToast(`Đã bỏ qua “${term.trim()}” trong Ch.${activeChapter.chapter_num}.`);
+    },
+    [activeChapter, persistChapter, showToast],
+  );
+
+  const handleRestoreChapterIgnoredTerms = useCallback(
+    async (term?: string) => {
+      if (!activeChapter) return;
+      const prev = activeChapter.outline_json?.ignored_lint_terms ?? [];
+      if (prev.length === 0) return;
+      const next = term
+        ? prev.filter((t) => t.trim().toLowerCase() !== term.trim().toLowerCase())
+        : [];
+      const updated: ChapterRecord = {
+        ...activeChapter,
+        outline_json: {
+          ...activeChapter.outline_json,
+          ignored_lint_terms: next,
+        },
+      };
+      await persistChapter(updated);
+      showToast(
+        term
+          ? `Đã bật lại “${term.trim()}” trong Ch.${activeChapter.chapter_num}.`
+          : `Đã khôi phục tất cả từ bỏ qua ở Ch.${activeChapter.chapter_num}.`,
+      );
+    },
+    [activeChapter, persistChapter, showToast],
+  );
+
+  const handleToggleDisabledLintTerm = useCallback(
+    async (term: string, disabled: boolean) => {
+      if (!project || !adapterRef.current) return;
+      const clean = term.trim().toLowerCase();
+      if (!clean) return;
+      const prev = project.settings?.disabledLintTerms ?? [];
+      const exists = prev.some((t) => t.trim().toLowerCase() === clean);
+      if (disabled && exists) {
+        showToast(`“${term.trim()}” đã được tắt từ trước.`);
+        return;
+      }
+      if (!disabled && !exists) return;
+      const nextTerms = disabled
+        ? [...prev, clean]
+        : prev.filter((t) => t.trim().toLowerCase() !== clean);
+      const nextProject: ProjectRecord = {
+        ...project,
+        settings: {
+          ...project.settings,
+          disabledLintTerms: nextTerms,
+        },
+      };
+      await adapterRef.current.saveProject(nextProject);
+      setProject(nextProject);
+      setProjects((list) => list.map((p) => (p.id === nextProject.id ? nextProject : p)));
+      showToast(
+        disabled
+          ? `Đã tắt từ cấm “${term.trim()}” trên toàn truyện.`
+          : `Đã bật lại từ cấm “${term.trim()}” trên toàn truyện.`,
+      );
+    },
+    [project, showToast],
+  );
 
   const {
     handleCreateChapter,
@@ -1014,6 +1119,8 @@ export default function App() {
 
   const {
     handleQuickAddBannedPhrase,
+    handleSaveBannedRule,
+    handleDeleteBannedRule,
     handleSeedDefaultSkills,
     handleImportRuleDocFromDrive,
     handlePushBackupToDrive,
@@ -1040,8 +1147,27 @@ export default function App() {
     setChapters,
     setBackupSnapshots,
     setProject,
+    setProjects,
     showToast,
   });
+
+  const handleSaveDefaultSuggestion = useCallback(
+    async (match: LintMatch, replacement: string) => {
+      const cleanRep = replacement.trim();
+      if (!cleanRep) return;
+      const merged = Array.from(new Set([...match.suggestions.filter(Boolean), cleanRep]));
+      await handleSaveBannedRule({
+        existingRuleId: match.ruleId && !match.ruleId.startsWith('fmt_') && !match.ruleId.startsWith('tone_')
+          ? match.ruleId
+          : undefined,
+        phrase: match.matchedText,
+        mode: 'replace',
+        replacements: merged,
+        note: match.note,
+      });
+    },
+    [handleSaveBannedRule],
+  );
 
   const handleSaveSettings = useCallback(
     async (next: StudioSettings) => {
@@ -1394,6 +1520,13 @@ export default function App() {
                 setReviewInitialTab('errors');
                 setActiveSheet('review');
               }}
+              onOpenBannedWordsTab={() => {
+                setReviewInitialTab('banned');
+                setActiveSheet('review');
+              }}
+              onSaveDefaultSuggestion={handleSaveDefaultSuggestion}
+              onIgnoreLintTermForChapter={handleIgnoreLintTermForChapter}
+              onDisableLintTermGlobally={(term) => handleToggleDisabledLintTerm(term, true)}
               onExtractDeltaFromDraft={async () => {
                 if (!activeChapter.human_final_draft.trim() || isPipelineRunning) return;
                 await handleRunSingleStep('step7_lockin');
@@ -1601,6 +1734,7 @@ export default function App() {
                 activeRun={activeRun}
                 isPipelineRunning={isPipelineRunning}
                 initialSubTab={reviewInitialTab}
+                disabledLintTerms={disabledLintTerms}
                 onApplySingleFix={handleApplySingleFix}
                 onApplyAllDeterministicFixes={handleApplyAllDeterministicFixes}
                 onUndoHardPatch={handleUndoHardPatch}
@@ -1612,6 +1746,11 @@ export default function App() {
                 onCommitLockinDelta={handleCommitLockinDelta}
                 onLockChapter={handleLockChapter}
                 onSaveRuleDoc={handleSaveRuleDoc}
+                onSaveBannedRule={handleSaveBannedRule}
+                onDeleteBannedRule={handleDeleteBannedRule}
+                onToggleDisabledLintTerm={handleToggleDisabledLintTerm}
+                onIgnoreLintTermForChapter={handleIgnoreLintTermForChapter}
+                onRestoreChapterIgnoredTerms={handleRestoreChapterIgnoredTerms}
                 onJumpToLintMatch={(matchId) => {
                   setFocusedLintMatchId(matchId);
                   setActiveSheet('write');

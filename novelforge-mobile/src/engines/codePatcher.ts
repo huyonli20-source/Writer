@@ -19,6 +19,27 @@ function preserveInitialCase(source: string, replacement: string): string {
   return replacement;
 }
 
+function computeCleanDeleteRange(
+  text: string,
+  start: number,
+  end: number,
+): { start: number; end: number } {
+  let cleanStart = start;
+  let cleanEnd = end;
+  const charBefore = cleanStart > 0 ? text[cleanStart - 1] : '';
+  const charAfter = cleanEnd < text.length ? text[cleanEnd] : '';
+  const spaceBeforePunct = text.slice(cleanEnd).match(/^[ ]+(?=[,.;:!?)]|$)/);
+  if (charBefore === ' ' && spaceBeforePunct) {
+    cleanStart -= 1;
+    cleanEnd += spaceBeforePunct[0].length;
+  } else if (charBefore === ' ' && charAfter && /[,.;:!?)]/.test(charAfter)) {
+    cleanStart -= 1;
+  } else if (charBefore === ' ' && charAfter === ' ') {
+    cleanEnd += 1;
+  }
+  return { start: cleanStart, end: cleanEnd };
+}
+
 export function applySinglePatch(
   text: string,
   match: LintMatch,
@@ -29,7 +50,11 @@ export function applySinglePatch(
   }
   const actual = text.slice(match.start, match.end);
   const adjusted = preserveInitialCase(actual, replacement);
-  const patchedText = `${text.slice(0, match.start)}${adjusted}${text.slice(match.end)}`;
+  const range =
+    adjusted === ''
+      ? computeCleanDeleteRange(text, match.start, match.end)
+      : { start: match.start, end: match.end };
+  const patchedText = `${text.slice(0, range.start)}${adjusted}${text.slice(range.end)}`;
   return {
     patchedText,
     appliedCount: 1,
@@ -37,9 +62,9 @@ export function applySinglePatch(
       {
         matchId: match.id,
         ruleCode: match.ruleCode,
-        start: match.start,
-        end: match.end,
-        before: actual,
+        start: range.start,
+        end: range.end,
+        before: text.slice(range.start, range.end),
         after: adjusted,
       },
     ],
@@ -63,13 +88,18 @@ export function applyDeterministicPatches(
     }
     const actual = current.slice(match.start, match.end);
     const adjusted = preserveInitialCase(actual, match.suggestions[0]);
-    current = `${current.slice(0, match.start)}${adjusted}${current.slice(match.end)}`;
+    const range =
+      adjusted === ''
+        ? computeCleanDeleteRange(current, match.start, match.end)
+        : { start: match.start, end: match.end };
+    const beforeSlice = current.slice(range.start, range.end);
+    current = `${current.slice(0, range.start)}${adjusted}${current.slice(range.end)}`;
     operations.push({
       matchId: match.id,
       ruleCode: match.ruleCode,
-      start: match.start,
-      end: match.end,
-      before: actual,
+      start: range.start,
+      end: range.end,
+      before: beforeSlice,
       after: adjusted,
     });
   }

@@ -105,22 +105,3 @@ export const HorizontalChipBar: React.FC<HorizontalChipBarProps> = ({
     {children}
   </div>
 );
-
-interface SheetActionFooterProps {
-  children: React.ReactNode;
-  className?: string;
-}
-
-/**
- * Sticky bottom thumb-zone action bar inside BottomSheet or modals.
- */
-export const SheetActionFooter: React.FC<SheetActionFooterProps> = ({
-  children,
-  className = '',
-}) => (
-  <div
-    className={`sticky bottom-[82px] mt-5 p-2.5 rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/95 dark:border-[#2E2E2E] dark:bg-[#1A1A1A]/95 oled:border-[#2A2A2A] oled:bg-[#111111]/95 backdrop-blur-md shadow-lg shadow-black/10 dark:shadow-black/40 z-10 ${className}`}
-  >
-    {children}
-  </div>
-);

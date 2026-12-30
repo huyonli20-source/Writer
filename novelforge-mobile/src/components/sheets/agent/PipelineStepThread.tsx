@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { formatVnd } from '../../../engines/aiClient';
 import { PIPELINE_STEPS_META } from '../../../storage/pipelineMeta';
-import type { ChapterRecord, CodexEntry, RpgStateRecord } from '../../../types/database';
+import type { ChapterRecord, CodexEntry } from '../../../types/database';
 import type {
   AppliedHardPatchSpan,
   InteractiveSoftFixCard,
@@ -44,7 +44,6 @@ function getNextStepFor(stepKey: PipelineStepKey): PipelineStepKey | null {
 export interface PipelineStepThreadProps {
   chapter: ChapterRecord;
   codexEntries: CodexEntry[];
-  rpgState: RpgStateRecord | null;
   activeRun: PipelineRunRecord | null;
   chatSteps: typeof PIPELINE_STEPS_META;
   logsByStep: Map<PipelineStepKey, PipelineStepLog>;
@@ -66,7 +65,6 @@ export interface PipelineStepThreadProps {
 export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
   chapter,
   codexEntries,
-  rpgState,
   activeRun,
   chatSteps,
   logsByStep,
@@ -422,7 +420,6 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
                   chapterNum={chapter.chapter_num}
                   delta={lockinDelta}
                   codexEntries={codexEntries}
-                  rpgState={rpgState}
                   committing={committingDelta}
                   onCommit={async (filteredDelta) => {
                     setCommittingDelta(true);

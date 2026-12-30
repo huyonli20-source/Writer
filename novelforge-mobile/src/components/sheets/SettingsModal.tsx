@@ -239,8 +239,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const isGeminiEnabled = enabledProviders.includes('gemini');
   const cacheContinuity = analyzeMatrixCacheContinuity(draft);
 
-  const handleToggleProvider = (providerId: AIProvider) => {
+  const handleToggleProvider = async (providerId: AIProvider) => {
     const currentlyOn = enabledProviders.includes(providerId);
+    let nextSettings: StudioSettings;
     if (currentlyOn) {
       if (enabledProviders.length <= 1) return;
       const nextEnabled = enabledProviders.filter((p) => p !== providerId);
@@ -259,21 +260,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         }
       }
 
-      setDraft({
+      nextSettings = {
         ...draft,
         enabledProviders: nextEnabled,
         aiProvider: draft.aiProvider === providerId ? fallbackProvider : draft.aiProvider,
         thinkingLevel:
           draft.aiProvider === providerId ? fallbackThinking : draft.thinkingLevel,
         stepModelMatrix: nextMatrix,
-      });
-      return;
+      };
+    } else {
+      nextSettings = {
+        ...draft,
+        enabledProviders: [...enabledProviders, providerId],
+      };
     }
 
-    setDraft({
-      ...draft,
-      enabledProviders: [...enabledProviders, providerId],
-    });
+    setDraft(nextSettings);
+    await onSaveSettings(nextSettings);
+    setSavedNotice(
+      currentlyOn
+        ? `Đã tắt ${getProviderLabel(providerId)}.`
+        : `Đã bật ${getProviderLabel(providerId)}.`,
+    );
+    setTimeout(() => setSavedNotice(null), 1800);
   };
 
   const handleSave = async () => {
