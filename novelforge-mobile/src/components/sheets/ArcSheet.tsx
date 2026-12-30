@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -87,6 +87,26 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
     () => arcs.find((a) => a.id === selectedArcId) ?? arcs[0] ?? null,
     [arcs, selectedArcId],
   );
+
+  useEffect(() => {
+    if (arcs.length === 0) {
+      if (selectedArcId !== '') setSelectedArcId('');
+      setViewMode('structured');
+      setImportNotice(null);
+      setEditingChapterId(null);
+      setConfirmDeleteChapterId(null);
+      return;
+    }
+    const stillExists = arcs.some((a) => a.id === selectedArcId);
+    if (!stillExists) {
+      const nextArcId = arcs.find((a) => a.status === 'active')?.id ?? arcs[0].id;
+      setSelectedArcId(nextArcId);
+      setViewMode('structured');
+      setImportNotice(null);
+      setEditingChapterId(null);
+      setConfirmDeleteChapterId(null);
+    }
+  }, [arcs, selectedArcId]);
 
   const erasWithArcs = useMemo(() => {
     return ERA_ORDER.map((era) => ({

@@ -1488,7 +1488,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
                 {relationshipEntry && (
                   <button
                     type="button"
-                    onClick={() => setEditingEntry(relationshipEntry)}
+                    onClick={() => openEditCodex(relationshipEntry)}
                     className="text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] hover:underline whitespace-nowrap cursor-pointer shrink-0"
                   >
                     Sửa bảng

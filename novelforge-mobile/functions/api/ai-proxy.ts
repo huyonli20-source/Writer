@@ -13,6 +13,7 @@ export interface CloudflareEnv {
 
 import { estimateTokensAccurate } from '../../src/utils/tokenCounter';
 import {
+  ALLOWED_GEMINI_MODELS,
   estimateProxyCostUsd as estimateCostUsd,
   mapGeminiThinkingBudget as mapThinkingBudget,
   resolveDeepSeekParams,
@@ -30,14 +31,24 @@ export function isPinConfigured(env: { APP_ACCESS_PIN?: string }): boolean {
 }
 
 /**
+ * Constant-time comparison of a provided PIN string against APP_ACCESS_PIN.
+ * Returns true when no PIN is configured.
+ */
+export function verifyPinValue(
+  provided: string | undefined,
+  env: { APP_ACCESS_PIN?: string },
+): boolean {
+  const expected = env.APP_ACCESS_PIN?.trim() ?? '';
+  if (!expected) return true;
+  return timingSafeEqualStrings((provided ?? '').trim(), expected);
+}
+
+/**
  * Constant-time comparison of the X-App-Pin header against APP_ACCESS_PIN.
  * Returns true when no PIN is configured.
  */
 export function verifyAppPin(request: Request, env: { APP_ACCESS_PIN?: string }): boolean {
-  const expected = env.APP_ACCESS_PIN?.trim() ?? '';
-  if (!expected) return true;
-  const provided = request.headers.get('X-App-Pin')?.trim() ?? '';
-  return timingSafeEqualStrings(provided, expected);
+  return verifyPinValue(request.headers.get('X-App-Pin') ?? undefined, env);
 }
 
 interface PagesContext {
@@ -64,6 +75,13 @@ export interface ProxyPayload {
 
 // Isolate-scoped Explicit Cache registry (prefixCacheKey + model -> Gemini cachedContents name)
 const explicitCacheRegistry = new Map<string, { name: string; expiresAt: number }>();
+
+/**
+ * Returns the number of cached Gemini explicit context entries currently tracked in memory.
+ */
+export function getExplicitCacheSize(): number {
+  return explicitCacheRegistry.size;
+}
 
 function isGeminiConfigured(env: CloudflareEnv): boolean {
   return Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
@@ -540,8 +558,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
   }
   const geminiKey = env.GEMINI_API_KEY as string;
 
-  const allowedModels = new Set(['gemini-helium', 'gemini-3.5-flash-lite']);
-  const model = body.model && allowedModels.has(body.model) ? body.model : 'gemini-helium';
+  const model = body.model && ALLOWED_GEMINI_MODELS.has(body.model) ? body.model : 'gemini-helium';
   const safeThinking: 'minimal' | 'low' | 'medium' | 'high' =
     model === 'gemini-3.5-flash-lite' || requestedThinking === 'off'
       ? 'minimal'

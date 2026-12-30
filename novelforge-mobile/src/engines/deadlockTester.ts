@@ -24,18 +24,53 @@ function findLineLocation(
   return {};
 }
 
+export function normalizeToneCompareText(value: string): string {
+  let normalized = value
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+  while (
+    normalized.length >= 2 &&
+    ((normalized.startsWith('"') && normalized.endsWith('"')) ||
+      (normalized.startsWith("'") && normalized.endsWith("'")))
+  ) {
+    normalized = normalized.slice(1, -1).trim();
+  }
+  return normalized.toLowerCase();
+}
+
 function extractAllowedToneTerms(contentMd: string): Set<string> {
   const allowed = new Set<string>();
   if (!contentMd) return allowed;
   const rx = /<!--\s*allow-in-tone\s*:\s*([\s\S]*?)-->/gi;
   for (const match of contentMd.matchAll(rx)) {
     const raw = match[1] ?? '';
-    for (const part of raw.split(/[,;\r\n]+/)) {
-      const cleaned = part.trim().toLowerCase();
+    for (const part of raw.split(/[;\r\n]+/)) {
+      const cleaned = normalizeToneCompareText(part);
       if (cleaned) allowed.add(cleaned);
     }
   }
   return allowed;
+}
+
+function isToneSampleAllowed(
+  sample: string,
+  sourceExcerpt: string | undefined,
+  allowedTerms: Set<string>,
+): boolean {
+  if (allowedTerms.size === 0) return false;
+  const normSample = normalizeToneCompareText(sample);
+  if (!normSample) return false;
+  if (allowedTerms.has(normSample)) return true;
+
+  const normExcerpt = sourceExcerpt ? normalizeToneCompareText(sourceExcerpt) : '';
+  for (const term of allowedTerms) {
+    if (term.length < 3) continue;
+    if (normSample.includes(term)) return true;
+    if (normExcerpt && normExcerpt.includes(term)) return true;
+  }
+  return false;
 }
 
 export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
@@ -113,13 +148,13 @@ export function runDeadlockTest(ruleDocs: RuleDocRecord[]): DeadlockReport {
       (m) => m[1],
     );
     for (const sample of quotedExamples) {
-      if (allowedTerms.has(sample.trim().toLowerCase())) continue;
+      const sourceLoc = findLineLocation(toneDoc.content_md, [sample]);
+      if (isToneSampleAllowed(sample, sourceLoc.excerpt, allowedTerms)) continue;
       for (const banRule of blacklist) {
         if (!banRule.pattern || banRule.kind === 'frequency_cliche') continue;
         try {
           const rx = new RegExp(banRule.pattern, banRule.flags || 'i');
           if (rx.test(sample)) {
-            const sourceLoc = findLineLocation(toneDoc.content_md, [sample]);
             const targetLoc = findLineLocation(doc00d?.content_md ?? '', [
               banRule.label,
               banRule.pattern,

@@ -4552,5 +4552,52 @@ describe('deadlockTester line metadata & allow-in-tone exceptions', () => {
       'Expected critical 00c_triggers_00d to still be reported',
     );
   });
+
+  it('suppresses tone_3 collision containing commas and curly quotes via <!-- allow-in-tone: ... -->', () => {
+    const ruleDocs: RuleDocRecord[] = [
+      {
+        id: 'd00d',
+        project_id: 'p1',
+        doc_key: '00d',
+        title: '00d. Danh sách từ cấm',
+        content_md: '# 00d\nCấm từ: "tính mắt"',
+        structured_json: [
+          {
+            id: 'r_ban_tinhmat',
+            code: 'BAN_TM',
+            label: 'Từ cấm tính mắt',
+            pattern: 'tính mắt',
+            flags: 'i',
+            severity: 'warning',
+            note: 'Tránh từ mẫu',
+            replacements: [],
+          },
+        ],
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'dtone3',
+        project_id: 'p1',
+        doc_key: 'tone_3',
+        title: 'Tông 3 · Chiến đấu',
+        content_md: [
+          '# Tông 3',
+          '“Tiểu cô nương, ngươi tính mắt thật đấy.” Torin nhìn không được cảm thán...',
+          '<!-- allow-in-tone: Tiểu cô nương, ngươi tính mắt thật đấy. -->',
+        ].join('\n'),
+        structured_json: null,
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+    ];
+
+    const report = runDeadlockTest(ruleDocs);
+    assert.equal(report.passed, true);
+    assert.equal(
+      report.issues.filter((i) => i.type === 'tone_collision').length,
+      0,
+      'Expected tone_3 collision with comma & curly quotes to be suppressed by allow-in-tone',
+    );
+  });
 });
+
 

@@ -13,7 +13,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { runDeadlockTest } from '../../engines/deadlockTester';
+import { normalizeToneCompareText, runDeadlockTest } from '../../engines/deadlockTester';
 import { compileStructuredRulesForDoc } from '../../engines/ruleDocParser';
 import {
   MAINTENANCE_TASKS,
@@ -147,8 +147,6 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   const [selectedRuleKey, setSelectedRuleKey] = useState<RuleDocKey>('00d');
   const [ruleDraft, setRuleDraft] = useState('');
   const [ruleSavedMsg, setRuleSavedMsg] = useState<string | null>(null);
-  const ruleTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const pendingJumpRef = useRef<{ docKey: RuleDocKey; needles: string[] } | null>(null);
   const [batchAnalysis, setBatchAnalysis] = useState<{
     analyzedCount: number;
     avgRetention: number;
@@ -161,60 +159,22 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   const [summaryDraft, setSummaryDraft] = useState(chapter.summary_short);
   const [noRepeatDraft, setNoRepeatDraft] = useState(chapter.no_repeat_checklist);
   const metaSaveTimerRef = useRef<number | null>(null);
-  const pendingMetaPatchRef = useRef<Partial<Pick<ChapterRecord, 'summary_short' | 'no_repeat_checklist'>> | null>(null);
+  const onUpdateChapterMetaRef = useRef(onUpdateChapterMeta);
+  onUpdateChapterMetaRef.current = onUpdateChapterMeta;
+  const pendingMetaPatchRef = useRef<{
+    chapterId: string;
+    patch: Partial<Pick<ChapterRecord, 'summary_short' | 'no_repeat_checklist'>>;
+  } | null>(null);
 
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
-
-  const highlightInRuleTextarea = (text: string, needles: string[]) => {
-    const el = ruleTextareaRef.current;
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    const lowerText = text.toLowerCase();
-    for (const raw of needles) {
-      const needle = raw?.trim();
-      if (!needle) continue;
-      let idx = text.indexOf(needle);
-      if (idx < 0) idx = lowerText.indexOf(needle.toLowerCase());
-      if (idx >= 0) {
-        const end = idx + needle.length;
-        el.focus();
-        el.setSelectionRange(idx, end);
-        const before = text.slice(0, idx);
-        const lineIndex = before.split('\n').length - 1;
-        const computedLineHeight = Number.parseFloat(window.getComputedStyle(el).lineHeight) || 18;
-        el.scrollTop = Math.max(0, lineIndex * computedLineHeight - el.clientHeight / 3);
-        return;
-      }
-    }
-    el.focus();
-  };
-
-  const handleJumpToRuleConflict = (docKey: RuleDocKey, needles: string[]) => {
-    const cleanNeedles = needles.filter((n) => n.trim().length > 0);
-    if (selectedRuleKey === docKey) {
-      highlightInRuleTextarea(ruleDraft, cleanNeedles);
-      return;
-    }
-    pendingJumpRef.current = { docKey, needles: cleanNeedles };
-    setSelectedRuleKey(docKey);
-  };
 
   useEffect(() => {
     const target = ruleDocs.find((d) => d.doc_key === selectedRuleKey);
     const nextContent = target?.content_md ?? '';
     setRuleDraft(nextContent);
     setDebouncedRuleDraft(nextContent);
-    const pending = pendingJumpRef.current;
-    if (pending && pending.docKey === selectedRuleKey) {
-      pendingJumpRef.current = null;
-      window.requestAnimationFrame(() => {
-        window.setTimeout(() => {
-          highlightInRuleTextarea(nextContent, pending.needles);
-        }, 40);
-      });
-    }
   }, [selectedRuleKey, ruleDocs]);
 
   useEffect(() => {
@@ -230,31 +190,41 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
     setNoRepeatDraft(chapter.no_repeat_checklist);
   }, [chapter.id, chapter.no_repeat_checklist]);
 
-  const flushPendingMetaSave = () => {
+  const flushPendingMetaSave = (expectedChapterId?: string) => {
     if (metaSaveTimerRef.current) {
       window.clearTimeout(metaSaveTimerRef.current);
       metaSaveTimerRef.current = null;
     }
-    if (pendingMetaPatchRef.current) {
-      const patch = pendingMetaPatchRef.current;
+    const pending = pendingMetaPatchRef.current;
+    if (!pending) return;
+    if (expectedChapterId && pending.chapterId !== expectedChapterId) {
       pendingMetaPatchRef.current = null;
-      onUpdateChapterMeta(patch);
+      return;
     }
+    pendingMetaPatchRef.current = null;
+    onUpdateChapterMetaRef.current(pending.patch);
   };
 
   useEffect(() => {
+    const currentId = chapter.id;
     return () => {
-      flushPendingMetaSave();
+      flushPendingMetaSave(currentId);
     };
-  }, []);
+  }, [chapter.id]);
 
-  const scheduleMetaSave = (patch: Partial<Pick<ChapterRecord, 'summary_short' | 'no_repeat_checklist'>>) => {
-    pendingMetaPatchRef.current = { ...(pendingMetaPatchRef.current ?? {}), ...patch };
+  const scheduleMetaSave = (
+    patch: Partial<Pick<ChapterRecord, 'summary_short' | 'no_repeat_checklist'>>,
+  ) => {
+    const prev = pendingMetaPatchRef.current;
+    pendingMetaPatchRef.current = {
+      chapterId: chapter.id,
+      patch: prev && prev.chapterId === chapter.id ? { ...prev.patch, ...patch } : patch,
+    };
     if (metaSaveTimerRef.current) {
       window.clearTimeout(metaSaveTimerRef.current);
     }
     metaSaveTimerRef.current = window.setTimeout(() => {
-      flushPendingMetaSave();
+      flushPendingMetaSave(chapter.id);
     }, 350);
   };
 
@@ -618,25 +588,47 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
       {/* TAB 2: KHO LUẬT & TÔNG + KIỂM TRA XUNG ĐỘT TỪ CẤM */}
       {subTab === 'deadlock' && (
         <div className="space-y-4">
-          <div
-            className={`rounded-2xl border p-4 flex items-center gap-3 text-xs ${
-              deadlockReport.passed
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
-            }`}
-          >
-            {deadlockReport.passed ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            ) : (
-              <ShieldAlert className="w-4 h-4 shrink-0" />
-            )}
-            <span>
-              Kiểm tra xung đột từ cấm ({deadlockReport.checkedRules} quy tắc · 00d ↔ 00c ↔ Tông 1–4):{' '}
-              {deadlockReport.passed
-                ? 'Đạt chuẩn — Không có xung đột vòng lặp.'
-                : `Phát hiện ${deadlockReport.issues.length} xung đột từ vựng cần xử lý ngay.`}
-            </span>
-          </div>
+          {(() => {
+            const criticalCount = deadlockReport.issues.filter(
+              (i) => i.severity === 'critical',
+            ).length;
+            const toneWarningCount = deadlockReport.issues.filter(
+              (i) => i.type === 'tone_collision',
+            ).length;
+            const totalWarnings = deadlockReport.issues.filter(
+              (i) => i.severity !== 'critical',
+            ).length;
+            const isClean = criticalCount === 0 && totalWarnings === 0;
+            const isWarningOnly = criticalCount === 0 && totalWarnings > 0;
+            return (
+              <div
+                className={`rounded-2xl border p-4 flex items-center gap-3 text-xs ${
+                  isClean
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : isWarningOnly
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                      : 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
+                }`}
+              >
+                {isClean ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : isWarningOnly ? (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                ) : (
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                )}
+                <span>
+                  {isClean
+                    ? `Kiểm tra xung đột từ cấm (${deadlockReport.checkedRules} quy tắc · 00d ↔ 00c ↔ Tông 1–4): Đạt chuẩn — Không có xung đột vòng lặp.`
+                    : isWarningOnly
+                      ? toneWarningCount === totalWarnings
+                        ? `Không có xung đột cứng (00d ↔ 00c) · Có ${toneWarningCount} cảnh báo văn mẫu Tông`
+                        : `Không có xung đột cứng (00d ↔ 00c) · Có ${totalWarnings} cảnh báo (${toneWarningCount} văn mẫu Tông)`
+                      : `Kiểm tra xung đột từ cấm (${deadlockReport.checkedRules} quy tắc · 00d ↔ 00c ↔ Tông 1–4): Phát hiện ${deadlockReport.issues.length} xung đột từ vựng cần xử lý ngay.`}
+                </span>
+              </div>
+            );
+          })()}
 
           {deadlockReport.issues.length > 1 && (() => {
             const criticalCount = deadlockReport.issues.filter(
@@ -684,13 +676,24 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               const isCritical = issue.severity === 'critical';
               const handleIgnoreInTone = async () => {
                 if (!issue.matchedText || issue.type !== 'tone_collision') return;
-                const toneDoc = ruleDocs.find((d) => d.doc_key === sourceDocKey);
+                const candidateKey = issue.sourceDocKey ?? issue.toneScope;
+                const validToneKeys: RuleDocKey[] = ['tone_1', 'tone_2', 'tone_3', 'tone_4'];
+                if (!candidateKey || !validToneKeys.includes(candidateKey)) return;
+                const toneDoc = ruleDocs.find((d) => d.doc_key === candidateKey);
                 if (!toneDoc) return;
-                const trimmedTerm = issue.matchedText.trim();
+                const trimmedTerm = issue.matchedText.trim().replace(/\s*-->\s*/g, ' ');
+                const normalizedNew = normalizeToneCompareText(trimmedTerm);
                 const commentLine = `<!-- allow-in-tone: ${trimmedTerm} -->`;
-                const nextContent = toneDoc.content_md.includes(commentLine)
-                  ? toneDoc.content_md
-                  : `${toneDoc.content_md.trimEnd()}\n${commentLine}\n`;
+                const existingComments = Array.from(
+                  toneDoc.content_md.matchAll(/<!--\s*allow-in-tone\s*:\s*([\s\S]*?)-->/gi),
+                ).flatMap((m) => (m[1] ?? '').split(/[;\r\n]+/));
+                const alreadyAllowed = existingComments.some(
+                  (part) => normalizeToneCompareText(part) === normalizedNew,
+                );
+                const nextContent =
+                  alreadyAllowed || toneDoc.content_md.includes(commentLine)
+                    ? toneDoc.content_md
+                    : `${toneDoc.content_md.trimEnd()}\n${commentLine}\n`;
                 await onSaveRuleDoc({
                   ...toneDoc,
                   content_md: nextContent,
@@ -822,9 +825,12 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   {group.keys.map((key) => {
                     const opt = ALL_RULE_DOC_OPTIONS.find((o) => o.key === key);
                     const existing = ruleDocs.find((d) => d.doc_key === key);
+                    const displayTitle = existing
+                      ? existing.title.replace(/^00D\b/, '00d')
+                      : (opt?.label ?? key);
                     return (
                       <option key={key} value={key}>
-                        {existing ? `${existing.title} (đã lưu)` : `${opt?.label ?? key} (trống)`}
+                        {existing ? `${displayTitle} (đã lưu)` : `${displayTitle} (trống)`}
                       </option>
                     );
                   })}
@@ -848,7 +854,6 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
             )}
 
             <textarea
-              ref={ruleTextareaRef}
               rows={8}
               value={ruleDraft}
               onChange={(e) => setRuleDraft(e.target.value)}
@@ -925,7 +930,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   setSummaryDraft(val);
                   scheduleMetaSave({ summary_short: val });
                 }}
-                onBlur={flushPendingMetaSave}
+                onBlur={() => flushPendingMetaSave(chapter.id)}
                 className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#171717] oled:bg-black p-3 text-xs text-[#231B12] dark:text-[#F5F5F5] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
               />
             </label>
@@ -941,7 +946,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   setNoRepeatDraft(val);
                   scheduleMetaSave({ no_repeat_checklist: val });
                 }}
-                onBlur={flushPendingMetaSave}
+                onBlur={() => flushPendingMetaSave(chapter.id)}
                 className="w-full rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#171717] oled:bg-black p-3 text-xs text-[#231B12] dark:text-[#F5F5F5] focus:outline-none sepia:focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
               />
             </label>

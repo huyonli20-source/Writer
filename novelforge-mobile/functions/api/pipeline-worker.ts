@@ -46,7 +46,7 @@ interface WorkerPayload {
   callbackUrl?: string;
 }
 
-const STEP_KEYS = [
+export const STEP_KEYS = [
   'step1_outline',
   'step2_outline_audit',
   'step3_draft',
