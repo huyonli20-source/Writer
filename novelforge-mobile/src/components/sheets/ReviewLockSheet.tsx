@@ -171,6 +171,12 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   }, [initialSubTab]);
 
   useEffect(() => {
+    setBatchAnalysis(null);
+    setRuleSavedMsg(null);
+    setFocusEditorState((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, [chapter.project_id]);
+
+  useEffect(() => {
     const target = ruleDocs.find((d) => d.doc_key === selectedRuleKey);
     const nextContent = target?.content_md ?? '';
     setRuleDraft(nextContent);

@@ -7,6 +7,7 @@ import type {
   ArcOutlineRecord,
   ChapterRecord,
   CodexEntry,
+  ProjectEditorialSettings,
   ProjectRecord,
   RuleDocRecord,
 } from '../types/database';
@@ -196,7 +197,12 @@ export function useProjectManager({
   );
 
   const handleCreateProject = useCallback(
-    async (payload: { title: string; inworldDate: string; inheritSkills: boolean }) => {
+    async (payload: {
+      title: string;
+      inworldDate: string;
+      inheritSkills: boolean;
+      editorialSettings?: ProjectEditorialSettings;
+    }) => {
       const adapter = adapterRef.current;
       if (!adapter) return;
       await flushPendingChapterSaves();
@@ -209,7 +215,13 @@ export function useProjectManager({
         title: payload.title.trim(),
         current_chapter: 1,
         current_inworld_date: payload.inworldDate.trim() || 'Chưa thiết lập mốc thời gian',
-        settings: {},
+        settings: {
+          wordCountPromptMode: 'skill_only',
+          autoSkipStep2OnTone1: false,
+          enableSystemBracketLint: false,
+          enableRpgTracking: true,
+          ...(payload.editorialSettings ?? {}),
+        },
         created_at: now,
       };
       await adapter.saveProject(newProject);
@@ -282,7 +294,12 @@ export function useProjectManager({
   );
 
   const handleRenameProject = useCallback(
-    async (projectId: string, nextTitle: string, nextInworldDate?: string) => {
+    async (
+      projectId: string,
+      nextTitle: string,
+      nextInworldDate?: string,
+      editorialSettings?: ProjectEditorialSettings,
+    ) => {
       const adapter = adapterRef.current;
       const target = projects.find((p) => p.id === projectId);
       if (!adapter || !target) return;
@@ -293,6 +310,9 @@ export function useProjectManager({
           nextInworldDate !== undefined
             ? nextInworldDate.trim() || 'Chưa thiết lập mốc thời gian'
             : target.current_inworld_date,
+        settings: editorialSettings
+          ? { ...(target.settings ?? {}), ...editorialSettings }
+          : target.settings,
       };
       await adapter.saveProject(updated);
       setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));

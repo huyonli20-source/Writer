@@ -48,12 +48,19 @@ import {
   extractDriveFolderId,
   isDriveBridgeConfigured,
   listDriveFiles,
+  readBatchDriveDocs,
   readDriveDocMarkdown,
   resolveDriveSyncMode,
   saveDriveBackup,
   setGoogleDriveSession,
   signOutGoogleDrive,
 } from '../src/engines/driveSyncClient';
+import {
+  analyzeImportCoverage,
+  diffChapterImport,
+  parseChaptersFromFiles,
+  parseChaptersFromSingleText,
+} from '../src/engines/chapterImportParser';
 import { formatForPublish } from '../src/utils/publishFormat';
 import {
   computeBridgeExcerpt,
@@ -1625,8 +1632,8 @@ describe('Deep technical audit regression guards', () => {
 
     // Normal chapter/note names containing "Bước 3" or "step 2" mid-title must NOT be classified as skills
     assert.deepEqual(classifyDriveFileName('Chương 15 - Bước 3 tiến quân.md'), {
-      docType: 'other',
-      suggestedKey: null,
+      docType: 'chapter',
+      suggestedKey: 'ch_15',
     });
     assert.deepEqual(classifyDriveFileName('Ghi chú kế hoạch step 2.txt'), {
       docType: 'other',
@@ -3149,7 +3156,7 @@ describe('Pipeline Bug #1/#2 fixes & Shared Cache Prefix (DeepSeek Hit Boost)', 
     assert.ok(!s5.layer3SurgicalDynamicPayload.includes('--- FULL CHAPTER TEXT ---'));
     assert.ok(!s7.layer3SurgicalDynamicPayload.includes('--- HUMAN FINAL DRAFT ---'));
 
-    // Dynamic Step 3 word targets for 2 scenes vs 3 scenes
+    // Dynamic Step 3 word targets: skill_only (default) vs custom_range
     const outline2: OutlineSpec = {
       chapter_goal: '2 cảnh',
       guardrails: [],
@@ -3166,8 +3173,45 @@ describe('Pipeline Bug #1/#2 fixes & Shared Cache Prefix (DeepSeek Hit Boost)', 
         { scene_no: 3, tone_key: 'tone_3', pov_code: 'CHAR_RYAN', codex_codes: [], law_codes: [], beats: [], scene_end_hook: '' },
       ],
     };
+    const skillOnlyDocs = baseInput.ruleDocs.map((d) =>
+      d.doc_key === 'skill_draft'
+        ? { ...d, content_md: `${d.content_md}\nMục tiêu từ skill: {{target_words}}.` }
+        : d,
+    );
+    const dSkillOnly = compileThreeLayerContext({
+      ...baseInput,
+      ruleDocs: skillOnlyDocs,
+      project: {
+        ...baseInput.project,
+        settings: {
+          ...baseInput.project.settings,
+          wordCountMin: 1800,
+          wordCountMax: 2400,
+          wordCountPromptMode: 'skill_only',
+        },
+      },
+      stepKey: 'step3_draft',
+      mode: 'scene_by_scene',
+      sceneNo: 1,
+      outlineSpec: outline2,
+    });
+    assert.ok(!dSkillOnly.layer3SurgicalDynamicPayload.includes('1.500–2.000'));
+    assert.ok(!dSkillOnly.layer3SurgicalDynamicPayload.includes('850–1.050'));
+    assert.ok(!dSkillOnly.layer3SurgicalDynamicPayload.includes('600–750'));
+    assert.ok(dSkillOnly.layer2RoleOrTone.includes('1.800–2.400 từ'));
+
+    const customProject = {
+      ...baseInput.project,
+      settings: {
+        ...baseInput.project.settings,
+        wordCountMin: 1800,
+        wordCountMax: 2400,
+        wordCountPromptMode: 'custom_range' as const,
+      },
+    };
     const d2 = compileThreeLayerContext({
       ...baseInput,
+      project: customProject,
       stepKey: 'step3_draft',
       mode: 'scene_by_scene',
       sceneNo: 1,
@@ -3175,13 +3219,14 @@ describe('Pipeline Bug #1/#2 fixes & Shared Cache Prefix (DeepSeek Hit Boost)', 
     });
     const d3 = compileThreeLayerContext({
       ...baseInput,
+      project: customProject,
       stepKey: 'step3_draft',
       mode: 'scene_by_scene',
       sceneNo: 1,
       outlineSpec: outline3,
     });
-    assert.ok(d2.layer3SurgicalDynamicPayload.includes('850–1.050 TỪ/CẢNH'));
-    assert.ok(d3.layer3SurgicalDynamicPayload.includes('600–750 TỪ/CẢNH'));
+    assert.ok(d2.layer3SurgicalDynamicPayload.includes('900–1.200 TỪ/CẢNH'));
+    assert.ok(d3.layer3SurgicalDynamicPayload.includes('600–800 TỪ/CẢNH'));
   });
 
   it('parse00dMarkdownToRules supports unbold bullets, delete-only empty replacement, conditional manualOnly, and auto-patch skips manualOnly', () => {
@@ -5588,5 +5633,341 @@ describe('Step 4A: pricing SSOT & optimized computeCodexMentions', () => {
       report.chapterList.map((c) => c.chapterNum),
       [240, 120, 40],
     );
+  });
+});
+
+describe('Phase 1: multi-project isolation, lint toggles & lock-in hardening', () => {
+  it('runTier1Lint respects enableSystemBracketLint=false while keeping backticks and 00d rules', () => {
+    const rules = makeSyntheticRules();
+    const text = 'Anh `đánh` kỹ năng hỏa cầu cấp 5 (20/100) [mất 2 canh giờ] và hít một hơi thật sâu.';
+
+    const strictReport = runTier1Lint(text, rules, undefined, { enableSystemBracketLint: true });
+    assert.ok(strictReport.matches.some((m) => m.ruleId === 'fmt_backtick'));
+    assert.ok(strictReport.matches.some((m) => m.ruleId === 'fmt_lilith_unit'));
+    assert.ok(strictReport.matches.some((m) => m.ruleId === 'fmt_cap5'));
+    assert.ok(strictReport.matches.some((m) => m.ruleCode === '00d.01'));
+
+    const relaxedReport = runTier1Lint(text, rules, undefined, { enableSystemBracketLint: false });
+    assert.ok(relaxedReport.matches.some((m) => m.ruleId === 'fmt_backtick'));
+    assert.ok(relaxedReport.matches.some((m) => m.ruleCode === '00d.01'));
+    assert.ok(!relaxedReport.matches.some((m) => m.ruleId === 'fmt_lilith_unit'));
+    assert.ok(!relaxedReport.matches.some((m) => m.ruleId === 'fmt_cap5'));
+    assert.ok(!relaxedReport.matches.some((m) => m.ruleId === 'fmt_cap6'));
+  });
+
+  it('compileThreeLayerContext omits RPG block from sharedContextPrefix when enableRpgTracking is false', () => {
+    const seed = cloneSeed();
+    const projectNoRpg = {
+      ...seed.projects[0],
+      settings: {
+        ...seed.projects[0].settings,
+        enableRpgTracking: false,
+      },
+    };
+    const activeArc = seed.arc_outlines.find((a) => a.status === 'active') ?? null;
+    const ch137 = seed.chapters.find((c) => c.chapter_num === 137)!;
+
+    const compiled = compileThreeLayerContext({
+      project: projectNoRpg,
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc,
+      chapter: ch137,
+      allChapters: seed.chapters,
+      stepKey: 'step1_outline',
+      fogOfWarEnabled: true,
+    });
+
+    assert.ok(!compiled.sharedContextPrefix.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+    assert.ok(!compiled.layer3SurgicalDynamicPayload.includes('CHỈ SỐ & KHO ĐỒ HIỆN TẠI'));
+  });
+
+  it('commitAtomicLockinDelta protects current_state, status, and rpg_state when re-locking a historical chapter', async () => {
+    const seed = cloneSeed();
+    const savedCodex: import('../src/types/database').CodexEntry[] = [];
+    let rpgSaved = false;
+    const existingEntry = {
+      ...seed.codex_entries[0],
+      code: 'CHAR_MC',
+      status: 'active' as const,
+      current_state: 'Đang ở kinh đô (Ch.140)',
+      metadata: {},
+    };
+    const existingRpg = {
+      ...seed.rpg_state[0],
+      chapter_num: 140,
+      stats: { ...seed.rpg_state[0].stats, str: 25 },
+    };
+    const oldChapter = {
+      ...seed.chapters[0],
+      chapter_num: 10,
+      human_final_draft: 'Nhân vật chính luyện kiếm tại làng cũ và tăng sức mạnh.',
+    };
+    const fakeAdapter = {
+      saveBackupSnapshot: async () => undefined,
+      saveChapter: async () => undefined,
+      saveCodexEntry: async (e: import('../src/types/database').CodexEntry) => {
+        savedCodex.push(e);
+      },
+      saveCodexHistory: async () => undefined,
+      saveKnowledgeEntry: async () => undefined,
+      saveRpgState: async () => {
+        rpgSaved = true;
+      },
+      saveArcOutline: async () => undefined,
+      saveHumanEditDiff: async () => undefined,
+      savePipelineRun: async () => undefined,
+    } as unknown as StorageAdapter;
+
+    const result = await commitAtomicLockinDelta(
+      {
+        summary_short: 'Luyện kiếm chương cũ.',
+        no_repeat_checklist: '',
+        bridge_excerpt: '',
+        rpg_delta: { stat_changes: { str: 3 } },
+        codex_updates: [
+          {
+            code: 'CHAR_MC',
+            action: 'update',
+            current_state: 'Còn ở làng cũ (Ch.10)',
+          },
+        ],
+        knowledge_updates: [],
+        foreshadowing_updates: [],
+        arc_03_marks: [],
+        milestone_alerts: [],
+      },
+      {
+        adapter: fakeAdapter,
+        project: {
+          ...seed.projects[0],
+          current_chapter: 140,
+        },
+        chapter: oldChapter,
+        codexEntries: [existingEntry],
+        knowledgeMatrix: [],
+        rpgState: existingRpg,
+        activeArc: null,
+        settings: {} as import('../src/types/database').StudioSettings,
+        ruleDocs: [],
+        allChapters: [oldChapter],
+      },
+    );
+
+    assert.equal(result.historicalMode, true);
+    assert.equal(savedCodex.length, 1);
+    assert.equal(savedCodex[0].current_state, 'Đang ở kinh đô (Ch.140)');
+    assert.equal(savedCodex[0].status, 'active');
+    const progs = getCodexProgressions(savedCodex[0]);
+    assert.ok(progs.some((p) => p.chapter_num === 10 && p.note === 'Còn ở làng cũ (Ch.10)'));
+    assert.equal(rpgSaved, false);
+    assert.equal(result.updatedRpg?.stats.str, 25);
+  });
+
+  it('verifyAndNormalizeLockinDelta and createDefaultLockinSelection verify evidence quotes for rpg_delta and arc_03_marks', () => {
+    const draft = 'Nhân vật chính nhặt được thanh kiếm bạc dưới gốc cây cổ thụ. Đội khảo sát rời bến.';
+    const delta: LockinDelta = {
+      summary_short: 'Nhặt kiếm bạc.',
+      no_repeat_checklist: '',
+      bridge_excerpt: '',
+      rpg_delta: {
+        stat_changes: { str: 2 },
+        evidence_quotes: ['Câu AI bịa đặt không hề có trong bản thảo'],
+      },
+      codex_updates: [],
+      knowledge_updates: [],
+      foreshadowing_updates: [],
+      arc_03_marks: [
+        {
+          cluster_id: 'Cụm 1',
+          new_status: '[ĐÃ XONG]',
+          evidence_quote: 'nhặt được thanh kiếm bạc dưới gốc cây',
+        },
+        {
+          cluster_id: 'Cụm 2',
+          new_status: '[ĐÃ XONG]',
+          evidence_quote: 'Cụm từ không tồn tại trong chương',
+        },
+      ],
+      milestone_alerts: [],
+    };
+
+    const verified = verifyAndNormalizeLockinDelta(delta, draft, [], []);
+    assert.equal(verified.rpg_delta.verified_in_draft, false);
+    assert.equal(verified.arc_03_marks[0].verified_in_draft, true);
+    assert.equal(verified.arc_03_marks[1].verified_in_draft, false);
+
+    const sel = createDefaultLockinSelection(verified);
+    assert.equal(sel.includeRpg, false);
+    assert.deepEqual(sel.arcMarkIndices, [0]);
+  });
+});
+
+describe('Phase 2: universal import, 60+ arcs, 140+ chapters & coverage check', () => {
+  it('classifyDriveFileName classifies chapters, numbered 04..99 arcs, and prefixed Vietnamese arcs', () => {
+    assert.deepEqual(classifyDriveFileName('Chương 140.txt'), {
+      docType: 'chapter',
+      suggestedKey: 'ch_140',
+    });
+    assert.deepEqual(classifyDriveFileName('Ch.12 - Test.md'), {
+      docType: 'chapter',
+      suggestedKey: 'ch_12',
+    });
+    assert.deepEqual(classifyDriveFileName('Chương 15 - Bước 3 tiến quân.md'), {
+      docType: 'chapter',
+      suggestedKey: 'ch_15',
+    });
+    assert.deepEqual(classifyDriveFileName('04. Chặng mới.md'), {
+      docType: 'arc_outline',
+      suggestedKey: '04.',
+    });
+    assert.deepEqual(classifyDriveFileName('Arc 15 - Bắc Hải.md'), {
+      docType: 'arc_outline',
+      suggestedKey: 'ARC_15',
+    });
+    assert.deepEqual(classifyDriveFileName('Quyển 2 - Đại cương.md'), {
+      docType: 'arc_outline',
+      suggestedKey: 'ARC_2',
+    });
+  });
+
+  it('parseChaptersFromSingleText splits multi-chapter files and extracts single chapter numbers from filename', () => {
+    const merged = [
+      'Chương 1: Khởi đầu',
+      'Nội dung chương một rất ngắn.',
+      '',
+      '## Chương 2: Hành trình',
+      'Nội dung chương hai tiếp nối hành trình dài.',
+      '',
+      'Ch.3 - Cao trào',
+      'Nội dung chương ba bùng nổ.',
+    ].join('\n');
+
+    const split = parseChaptersFromSingleText(merged, 'gop.txt');
+    assert.equal(split.length, 3);
+    assert.equal(split[0].chapter_num, 1);
+    assert.equal(split[0].title, 'Khởi đầu');
+    assert.ok(!split[0].content.includes('Chương 1'));
+    assert.equal(split[1].chapter_num, 2);
+    assert.equal(split[1].title, 'Hành trình');
+    assert.equal(split[2].chapter_num, 3);
+    assert.equal(split[2].title, 'Cao trào');
+
+    const single = parseChaptersFromSingleText('Một đoạn văn xuôi thuần.', 'Ch.137 - Kiểm toán.md');
+    assert.equal(single.length, 1);
+    assert.equal(single[0].chapter_num, 137);
+    assert.equal(single[0].title, 'Kiểm toán');
+  });
+
+  it('parseChaptersFromFiles detects duplicates and diffChapterImport separates create vs update', () => {
+    const parsed = parseChaptersFromFiles([
+      { name: 'Ch.10 - Bản cũ.txt', content: 'Chương 10: Bản cũ\nNội dung A.' },
+      { name: 'Ch.10 - Bản mới.txt', content: 'Chương 10: Bản mới\nNội dung B dài hơn.' },
+      { name: 'Ch.11 - Tiếp nối.txt', content: 'Nội dung chương 11.' },
+    ]);
+    assert.deepEqual(parsed.duplicateNums, [10]);
+    assert.equal(parsed.chapters.length, 2);
+    assert.equal(parsed.chapters[0].title, 'Bản mới');
+
+    const existing = [
+      {
+        ...cloneSeed().chapters[0],
+        id: 'existing-ch10',
+        chapter_num: 10,
+        title: 'Bản cũ',
+        human_final_draft: 'Nội dung A.',
+        word_count: 3,
+      },
+    ];
+    const diff = diffChapterImport(parsed.chapters, existing);
+    assert.equal(diff.toUpdate.length, 1);
+    assert.equal(diff.toUpdate[0].existingId, 'existing-ch10');
+    assert.equal(diff.toCreate.length, 1);
+    assert.equal(diff.toCreate[0].chapter_num, 11);
+    assert.equal(diff.unchangedCount, 0);
+  });
+
+  it('analyzeImportCoverage flags low coverage when >=120 words yield 0 extracted items', () => {
+    const longText = Array.from({ length: 140 }, (_, i) => `từ${i}`).join(' ');
+    const report = analyzeImportCoverage(longText, 0, 'codex_01');
+    assert.equal(report.status, 'low');
+    assert.equal(report.suggestAiFallback, true);
+    assert.ok(report.wordCount >= 120);
+
+    const okReport = analyzeImportCoverage(longText, 5, 'codex_01');
+    assert.equal(okReport.status, 'good');
+    assert.equal(okReport.suggestAiFallback, false);
+  });
+
+  it('readBatchDriveDocs auto-chunks 45 fileIds into batches of <=18 in apps_script mode', async () => {
+    const batchSizes: number[] = [];
+    const progressCalls: Array<[number, number]> = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { fileIds?: string[] };
+      const ids = body.fileIds ?? [];
+      batchSizes.push(ids.length);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          count: ids.length,
+          errors: [],
+          docs: ids.map((id) => ({
+            fileId: id,
+            name: `Chương ${id.replace(/\D/g, '') || 1}.md`,
+            mimeType: 'text/markdown',
+            isGoogleDoc: false,
+            docType: 'other',
+            updatedAt: '2026-12-30T00:00:00.000Z',
+            markdown: `Nội dung ${id}`,
+          })),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const ids = Array.from({ length: 45 }, (_, i) => `file_${i + 1}`);
+      const res = await readBatchDriveDocs(
+        {
+          mode: 'apps_script',
+          bridgeUrl: 'https://script.google.com/macros/s/test/exec',
+          bridgeSecret: 'secret',
+          folderId: '',
+        },
+        ids,
+        (done, total) => progressCalls.push([done, total]),
+      );
+
+      assert.deepEqual(batchSizes, [18, 18, 9]);
+      assert.ok(batchSizes.every((s) => s <= 18));
+      assert.equal(res.count, 45);
+      assert.equal(res.docs.length, 45);
+      assert.deepEqual(progressCalls, [
+        [18, 45],
+        [36, 45],
+        [45, 45],
+      ]);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('parseV2ArcMarkdown preserves custom Era labels like Quyển 4 instead of forcing Kỷ Nguyên I', () => {
+    const md = [
+      '# 12.1 Hành trình Bắc Hải',
+      'Era: Quyển 4',
+      'MapMode: CHANGE_MAP',
+      '',
+      '## III. Cụm diễn biến',
+      '- Cụm 1: Rời cảng.',
+    ].join('\n');
+
+    const parsed = parseV2ArcMarkdown(md);
+    assert.equal(parsed.era, 'Quyển 4');
+    assert.equal(parsed.map_mode, 'CHANGE_MAP');
+    assert.equal(parsed.arc_code, '12.1');
   });
 });

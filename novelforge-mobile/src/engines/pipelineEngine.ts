@@ -328,7 +328,8 @@ function applyParsedArtifactsToCheckpoint(
       cp.outline_spec &&
       cp.outline_spec.scenes.length > 0 &&
       cp.outline_spec.scenes.every((s) => s.tone_key === 'tone_1');
-    if (stepKey === 'step1_outline' && (ctx.settings.fastOutlineMode || isAllTone1)) {
+    const shouldAutoSkipTone1 = Boolean(ctx.project.settings?.autoSkipStep2OnTone1 && isAllTone1);
+    if (stepKey === 'step1_outline' && (ctx.settings.fastOutlineMode || shouldAutoSkipTone1)) {
       if (cp.outline_spec) {
         const missed = scanAliasesInOutline(cp.outline_spec, ctx.codexEntries);
         cp.alias_detected_codes = missed;
@@ -339,7 +340,7 @@ function applyParsedArtifactsToCheckpoint(
         }
       }
       cp.step_statuses.step2_outline_audit = 'completed';
-      cp.step_outputs.step2_outline_audit = isAllTone1
+      cp.step_outputs.step2_outline_audit = shouldAutoSkipTone1
         ? 'Tự bỏ qua Bước 2 cho chương Đời thường (Tông 1) — đã quét Alias-Regex thuần code (0đ).'
         : 'Đã gộp vào Bước 1 (Chế độ Dàn ý 1 lượt: pre-scan Alias-Regex thuần code).';
       if (ctx.settings.checkpoint1PauseEnabled) {
@@ -520,7 +521,9 @@ export async function executePipelineStep(
         ctx.chapter.human_final_draft ||
         ctx.chapter.ai_clean_draft;
 
-      const lintReport = runTier1Lint(sourceText, ctx.ruleDocs);
+      const lintReport = runTier1Lint(sourceText, ctx.ruleDocs, undefined, {
+        enableSystemBracketLint: ctx.project.settings?.enableSystemBracketLint ?? true,
+      });
       const logicCards = runningRun.checkpoint_data.logic_cards ?? [];
       const styleCards = runningRun.checkpoint_data.style_cards ?? [];
 
@@ -776,7 +779,9 @@ export async function executePipelineStep(
         ctx.chapter.ai_clean_draft ||
         '';
       if (rawDraft.trim()) {
-        const preLint = runTier1Lint(rawDraft, ctx.ruleDocs);
+        const preLint = runTier1Lint(rawDraft, ctx.ruleDocs, undefined, {
+          enableSystemBracketLint: ctx.project.settings?.enableSystemBracketLint ?? true,
+        });
         const prePatch = applyHardFixesWithTracking(rawDraft, preLint.matches, []);
         if (prePatch.appliedSpans.length > 0) {
           prePatchedHardCount = prePatch.appliedSpans.length;
@@ -1050,6 +1055,7 @@ export interface AtomicLockinResult {
   lockedChapter: ChapterRecord;
   newHistory: CodexHistoryRecord[];
   diffRecord: HumanEditDiffRecord;
+  historicalMode: boolean;
 }
 
 export async function commitAtomicLockinDelta(
@@ -1058,6 +1064,7 @@ export async function commitAtomicLockinDelta(
 ): Promise<AtomicLockinResult> {
   const { adapter, project, chapter, codexEntries, knowledgeMatrix, rpgState, activeArc } = ctx;
   const now = new Date().toISOString();
+  const isHistoricalChapter = chapter.chapter_num < project.current_chapter - 1;
 
   // 1. Atomic Pre-Lockin Backup Vault Snapshot
   const snapshot = await createAtomicBackupSnapshot(adapter, {
@@ -1080,7 +1087,10 @@ export async function commitAtomicLockinDelta(
     const idx = nextCodex.findIndex((c) => c.code.trim().toUpperCase() === cuCodeUpper);
     if (idx >= 0) {
       const before = structuredClone(nextCodex[idx]);
-      const nextCurrentState = cu.current_state ?? before.current_state;
+      const preserveCurrent = isHistoricalChapter && cu.action === 'update';
+      const nextCurrentState = preserveCurrent
+        ? before.current_state
+        : (cu.current_state ?? before.current_state);
       let nextMetadata: Record<string, unknown> = { ...(before.metadata ?? {}) };
       if (cu.current_state && cu.current_state.trim() && cu.current_state !== before.current_state) {
         const existingProgressions = getCodexProgressions(before);
@@ -1109,8 +1119,9 @@ export async function commitAtomicLockinDelta(
       }
       const updated: CodexEntry = {
         ...before,
-        status:
-          cu.action === 'archive'
+        status: preserveCurrent
+          ? before.status
+          : cu.action === 'archive'
             ? 'archived'
             : cu.action === 'dormant'
               ? 'dormant'
@@ -1130,7 +1141,11 @@ export async function commitAtomicLockinDelta(
         entity_code: before.code,
         change_type: cu.action === 'archive' ? 'archived' : 'updated',
         before_snapshot: { current_state: before.current_state, status: before.status },
-        after_snapshot: { current_state: updated.current_state, status: updated.status },
+        after_snapshot: {
+          current_state: preserveCurrent ? (cu.current_state ?? before.current_state) : updated.current_state,
+          status: updated.status,
+          ...(preserveCurrent ? { historical_milestone_only: true } : {}),
+        },
         created_at: now,
       };
       await adapter.saveCodexHistory(hist);
@@ -1264,7 +1279,7 @@ export async function commitAtomicLockinDelta(
   };
 
   let updatedRpg: RpgStateRecord | null = rpgState ? structuredClone(rpgState) : null;
-  if (updatedRpg && delta.rpg_delta) {
+  if (!isHistoricalChapter && updatedRpg && delta.rpg_delta) {
     const rd = delta.rpg_delta;
     if (rd.stat_changes && typeof rd.stat_changes === 'object') {
       for (const [k, v] of Object.entries(rd.stat_changes)) {
@@ -1411,6 +1426,7 @@ export async function commitAtomicLockinDelta(
     lockedChapter,
     newHistory,
     diffRecord,
+    historicalMode: isHistoricalChapter,
   };
 }
 

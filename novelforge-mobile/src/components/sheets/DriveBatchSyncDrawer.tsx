@@ -17,6 +17,10 @@ import {
   type DriveDocType,
   type DriveFileItem,
 } from '../../engines/driveSyncClient';
+import {
+  parseChaptersFromFiles,
+  type ParsedChapterImportItem,
+} from '../../engines/chapterImportParser';
 import type { DriveBridgeConfig } from '../../types/database';
 import {
   parseHotProfile01Markdown,
@@ -30,10 +34,17 @@ interface DriveBatchSyncDrawerProps {
   open: boolean;
   driveBridge: DriveBridgeConfig;
   onClose: () => void;
-  onCommitBatchDocs: (docs: DriveDocMarkdownResult[]) => Promise<{
+  onCommitBatchDocs: (
+    docs: DriveDocMarkdownResult[],
+    options?: {
+      overwriteArcs?: boolean;
+      onProgress?: (done: number, total: number) => void;
+    },
+  ) => Promise<{
     updatedRules: number;
     updatedArcs: number;
     codexDocs: DriveDocMarkdownResult[];
+    chapterDocs?: DriveDocMarkdownResult[];
     snapshotReason: string;
   }>;
   onImportCodex01Items?: (
@@ -41,12 +52,22 @@ interface DriveBatchSyncDrawerProps {
     sourceName: string,
     parsedProfile?: ParsedHotProfile01,
   ) => Promise<number>;
+  onImportChapters?: (
+    items: ParsedChapterImportItem[],
+    options: {
+      overwriteExisting: boolean;
+      defaultArcCode?: string;
+      sourceName: string;
+      onProgress?: (done: number, total: number) => void;
+    },
+  ) => Promise<{ created: number; updated: number; skipped: number }>;
 }
 
 const FILTER_OPTIONS: Array<{ id: 'all' | DriveDocType; label: string }> = [
   { id: 'all', label: 'Tất cả' },
   { id: 'rule_doc', label: 'Kho luật & Skill' },
-  { id: 'arc_outline', label: 'Đại cương 03./05.x' },
+  { id: 'arc_outline', label: 'Đại cương' },
+  { id: 'chapter', label: 'Chương truyện' },
   { id: 'codex_01', label: '01. Hồ sơ truyện' },
 ];
 
@@ -61,6 +82,12 @@ function badgeForDoc(file: DriveFileItem): { label: string; className: string } 
     return {
       label: file.suggestedKey ? `CHẶNG · ${file.suggestedKey}` : 'TIỂU CHẶNG',
       className: 'bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/30',
+    };
+  }
+  if (file.docType === 'chapter') {
+    return {
+      label: file.suggestedKey ? file.suggestedKey.toUpperCase() : 'CHƯƠNG',
+      className: 'bg-purple-500/12 text-purple-700 dark:text-purple-300 border-purple-500/30',
     };
   }
   if (file.docType === 'codex_01') {
@@ -81,10 +108,13 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
   onClose,
   onCommitBatchDocs,
   onImportCodex01Items,
+  onImportChapters,
 }) => {
   const [files, setFiles] = useState<DriveFileItem[]>([]);
   const [filter, setFilter] = useState<'all' | DriveDocType>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [overwriteChapters, setOverwriteChapters] = useState(true);
+  const [progressText, setProgressText] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +148,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
     if (!open) return;
     setSelectedIds(new Set());
     setCodexQueue([]);
+    setProgressText(null);
     loadFiles();
   }, [open, loadFiles]);
 
@@ -125,6 +156,11 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
     if (filter === 'all') return files;
     return files.filter((f) => f.docType === filter);
   }, [files, filter]);
+
+  const hasSelectedChapter = useMemo(
+    () => files.some((f) => selectedIds.has(f.id) && f.docType === 'chapter'),
+    [files, selectedIds],
+  );
 
   if (!open) return null;
 
@@ -145,7 +181,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
       if (allSelected) {
         visibleIds.forEach((id) => next.delete(id));
       } else {
-        visibleIds.slice(0, 20).forEach((id) => next.add(id));
+        visibleIds.forEach((id) => next.add(id));
       }
       return next;
     });
@@ -157,13 +193,39 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
     setSyncing(true);
     setError(null);
     setSummary(null);
+    setProgressText(`Đang đọc 0/${ids.length} tệp từ Drive...`);
     try {
-      const batch = await readBatchDriveDocs(driveBridge, ids);
+      const batch = await readBatchDriveDocs(driveBridge, ids, (done, total) => {
+        setProgressText(`Đang đọc ${done}/${total} tệp từ Drive...`);
+      });
       if (batch.docs.length === 0) {
         setError(batch.errors[0]?.error || 'Không đọc được nội dung tệp nào.');
         return;
       }
-      const res = await onCommitBatchDocs(batch.docs);
+      setProgressText(`Đang lưu 0/${batch.docs.length} tài liệu...`);
+      const res = await onCommitBatchDocs(batch.docs, {
+        onProgress: (done, total) => {
+          setProgressText(`Đang lưu ${done}/${total} tài liệu...`);
+        },
+      });
+
+      let chapterStatsText = '';
+      if (res.chapterDocs && res.chapterDocs.length > 0 && onImportChapters) {
+        const parsedCh = parseChaptersFromFiles(
+          res.chapterDocs.map((d) => ({ name: d.name, content: d.markdown })),
+        );
+        if (parsedCh.chapters.length > 0) {
+          const chRes = await onImportChapters(parsedCh.chapters, {
+            overwriteExisting: overwriteChapters,
+            sourceName: 'Google Drive',
+            onProgress: (done, total) => {
+              setProgressText(`Đang lưu chương ${done}/${total}...`);
+            },
+          });
+          chapterStatsText = `Chương (+${chRes.created} mới · ${chRes.updated} ghi đè${chRes.skipped > 0 ? ` · ${chRes.skipped} bỏ qua` : ''})`;
+        }
+      }
+
       const parsedCodex = res.codexDocs.map((doc) => ({
         doc,
         parsed: parseHotProfile01Markdown(doc.markdown),
@@ -175,6 +237,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
         `${res.updatedRules} tệp Kho luật`,
         `${res.updatedArcs} Đại cương Chặng`,
       ];
+      if (chapterStatsText) parts.push(chapterStatsText);
       if (parsedCodex.length > 0) {
         parts.push(`${parsedCodex.length} tệp 01. sẵn sàng tách Hồ sơ truyện`);
       }
@@ -186,6 +249,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
       setError(err instanceof Error ? err.message : 'Đồng bộ hàng loạt từ Drive thất bại.');
     } finally {
       setSyncing(false);
+      setProgressText(null);
     }
   };
 
@@ -391,23 +455,36 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
         </div>
 
         {/* Footer CTA */}
-        <div className="px-5 py-3.5 border-t sepia:border-[#DFD2B6] dark:border-[#1E222E] flex items-center justify-between gap-3">
-          <span className="text-[11px] font-mono text-neutral-500 dark:text-[#A1A1AA]">
-            Đã chọn {selectedIds.size}/20 tệp
-          </span>
-          <button
-            type="button"
-            disabled={selectedIds.size === 0 || syncing}
-            onClick={handleBatchSync}
-            className="min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold flex items-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-45 cursor-pointer"
-          >
-            {syncing ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <CloudDownload className="w-4 h-4" />
-            )}
-            <span>{syncing ? 'Đang đồng bộ...' : `Đồng bộ ${selectedIds.size} tệp`}</span>
-          </button>
+        <div className="px-4 sm:px-5 py-3 border-t sepia:border-[#DFD2B6] dark:border-[#1E222E] space-y-2.5">
+          {hasSelectedChapter && (
+            <label className="flex items-center gap-2 text-xs text-[#231B12] dark:text-[#E5E5E5] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={overwriteChapters}
+                onChange={(e) => setOverwriteChapters(e.target.checked)}
+                className="w-4 h-4 accent-[#C89B54] dark:accent-[#3B82F6] shrink-0"
+              />
+              <span>Ghi đè chương đã có (tự chụp sao lưu trước)</span>
+            </label>
+          )}
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] font-mono text-neutral-500 dark:text-[#A1A1AA] truncate">
+              {progressText || `Đã chọn ${selectedIds.size} tệp`}
+            </span>
+            <button
+              type="button"
+              disabled={selectedIds.size === 0 || syncing}
+              onClick={handleBatchSync}
+              className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold flex items-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {syncing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CloudDownload className="w-4 h-4" />
+              )}
+              <span>{syncing ? 'Đang đồng bộ...' : `Đồng bộ ${selectedIds.size} tệp`}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

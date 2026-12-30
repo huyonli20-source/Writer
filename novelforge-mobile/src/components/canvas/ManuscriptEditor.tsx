@@ -59,6 +59,8 @@ interface ManuscriptEditorProps {
   lintReport: Tier1LintReport;
   readerFont: ReaderFont;
   readerFontSize: ReaderFontSize;
+  wordCountMin?: number;
+  wordCountMax?: number;
   onChangeContent: (nextContent: string) => void;
   onApplySingleFix: (match: LintMatch, replacement: string) => Promise<void>;
   onApplyAllDeterministicFixes: () => Promise<void>;
@@ -118,6 +120,8 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   lintReport,
   readerFont,
   readerFontSize,
+  wordCountMin = 1500,
+  wordCountMax = 2000,
   onChangeContent,
   onApplySingleFix,
   onApplyAllDeterministicFixes,
@@ -154,8 +158,8 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const onScrollDirectionChangeRef = useRef(onScrollDirectionChange);
   onScrollDirectionChangeRef.current = onScrollDirectionChange;
   const wordGoal = useMemo(
-    () => getWordGoalStatus(lintReport.wordCount),
-    [lintReport.wordCount],
+    () => getWordGoalStatus(lintReport.wordCount, wordCountMin, wordCountMax),
+    [lintReport.wordCount, wordCountMin, wordCountMax],
   );
 
   const selectCanvasMode = (nextMode: 'lint' | 'write') => {
@@ -838,11 +842,11 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 );
               })()}
 
-              {/* Compact Word Count Goal Indicator (1.500–2.000 chữ) */}
+              {/* Compact Word Count Goal Indicator */}
               <div className="space-y-1.5 pt-0.5">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap">
-                    {lintReport.wordCount.toLocaleString('vi-VN')} / 1.500–2.000 chữ
+                    {lintReport.wordCount.toLocaleString('vi-VN')} / {wordCountMin.toLocaleString('vi-VN')}–{wordCountMax.toLocaleString('vi-VN')} chữ
                   </span>
                   <span
                     className={`whitespace-nowrap font-medium ${
@@ -861,8 +865,8 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   role="progressbar"
                   aria-label="Tiến độ số chữ mục tiêu"
                   aria-valuemin={0}
-                  aria-valuemax={2000}
-                  aria-valuenow={Math.min(lintReport.wordCount, 2000)}
+                  aria-valuemax={wordCountMax}
+                  aria-valuenow={Math.min(lintReport.wordCount, wordCountMax)}
                 >
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${

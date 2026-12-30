@@ -14,6 +14,7 @@ export interface CodexRpgTabProps {
   projectId: string;
   currentChapterNum: number;
   rpgState: RpgStateRecord | null;
+  defaultEntityCode?: string;
   onSaveRpgState: (state: RpgStateRecord) => Promise<void>;
 }
 
@@ -21,6 +22,7 @@ export const CodexRpgTab: React.FC<CodexRpgTabProps> = ({
   projectId,
   currentChapterNum,
   rpgState,
+  defaultEntityCode = 'CHAR_MC',
   onSaveRpgState,
 }) => {
   const [rpgDraft, setRpgDraft] = useState<RpgStateRecord | null>(rpgState);
@@ -34,7 +36,7 @@ export const CodexRpgTab: React.FC<CodexRpgTabProps> = ({
     const fresh: RpgStateRecord = {
       id: createUuid(),
       project_id: projectId,
-      entity_code: 'CHAR_RYAN',
+      entity_code: defaultEntityCode,
       chapter_num: currentChapterNum,
       is_current: true,
       age: 24,

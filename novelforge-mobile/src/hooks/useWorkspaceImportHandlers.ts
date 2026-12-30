@@ -1,9 +1,11 @@
 import { useCallback } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { QuickBanEntry } from '../components/ui/QuickBanModal';
+import type { ParsedChapterImportItem } from '../engines/chapterImportParser';
 import type { ParsedCodex01Item, ParsedHotProfile01 } from '../engines/codex01Parser';
 import type { DriveDocMarkdownResult } from '../engines/driveSyncClient';
 import { compileStructuredRulesForDoc } from '../engines/ruleDocParser';
+import { computeBridgeExcerpt, countWords } from '../engines/tier1Linter';
 import type { StorageAdapter } from '../storage/StorageAdapter';
 import type {
   ArcEra,
@@ -39,6 +41,7 @@ export interface UseWorkspaceImportHandlersParams {
   setArcs: Dispatch<SetStateAction<ArcOutlineRecord[]>>;
   setChapters: Dispatch<SetStateAction<ChapterRecord[]>>;
   setBackupSnapshots: Dispatch<SetStateAction<BackupSnapshotRecord[]>>;
+  setProject?: Dispatch<SetStateAction<ProjectRecord | null>>;
   showToast: (msg: string) => void;
 }
 
@@ -60,6 +63,7 @@ export function useWorkspaceImportHandlers({
   setArcs,
   setChapters,
   setBackupSnapshots,
+  setProject,
   showToast,
 }: UseWorkspaceImportHandlersParams) {
   const handleQuickAddBannedPhrase = useCallback(
@@ -242,10 +246,19 @@ export function useWorkspaceImportHandlers({
   );
 
   const handleCommitBatchDocs = useCallback(
-    async (docs: DriveDocMarkdownResult[]) => {
+    async (
+      docs: DriveDocMarkdownResult[],
+      options?: {
+        overwriteArcs?: boolean;
+        onProgress?: (done: number, total: number) => void;
+      },
+    ) => {
       if (!project || !adapterRef.current) {
         throw new Error('Workspace chưa sẵn sàng.');
       }
+
+      const overwriteArcs = options?.overwriteArcs ?? true;
+      const total = docs.length;
 
       const snapshotReason = `pre_drive_batch_ch${activeChapter?.chapter_num ?? project.current_chapter}`;
       const { createAtomicBackupSnapshot } = await import('../engines/backupVault');
@@ -262,13 +275,32 @@ export function useWorkspaceImportHandlers({
       });
       setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
 
+      const normalizeArcCode = (code: string) =>
+        code.trim().toLowerCase().replace(/\.+$/, '');
+
+      const makeArcSlugKey = (fileName: string) => {
+        const clean = fileName
+          .replace(/\.(md|markdown|txt)$/i, '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/g, 'd')
+          .replace(/Đ/g, 'D')
+          .replace(/[^a-zA-Z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .toUpperCase()
+          .slice(0, 32);
+        return clean ? `ARC_${clean}` : `ARC_${createUuid().slice(0, 6).toUpperCase()}`;
+      };
+
       let updatedRules = 0;
       let updatedArcs = 0;
       const codexDocs: typeof docs = [];
+      const chapterDocs: typeof docs = [];
       const nextRules = [...ruleDocs];
       const nextArcs = [...arcs];
 
-      for (const doc of docs) {
+      for (let i = 0; i < docs.length; i += 1) {
+        const doc = docs[i];
         if (doc.docType === 'rule_doc' && doc.suggestedKey) {
           const docKey = doc.suggestedKey as RuleDocRecord['doc_key'];
           const idx = nextRules.findIndex((r) => r.doc_key === docKey);
@@ -299,8 +331,15 @@ export function useWorkspaceImportHandlers({
           updatedRules += 1;
         } else if (doc.docType === 'arc_outline') {
           const { parseV2ArcMarkdown } = await import('../engines/markdownArcParser');
-          const key = doc.suggestedKey || '03.';
-          const existingIdx = nextArcs.findIndex((a) => a.arc_code === key);
+          const key = (doc.suggestedKey ?? '').trim() || makeArcSlugKey(doc.name);
+          const keyNorm = normalizeArcCode(key);
+          const existingIdx = nextArcs.findIndex(
+            (a) => normalizeArcCode(a.arc_code) === keyNorm,
+          );
+          if (existingIdx >= 0 && !overwriteArcs) {
+            options?.onProgress?.(i + 1, total);
+            continue;
+          }
           const fallbackMeta =
             existingIdx >= 0
               ? {
@@ -335,7 +374,7 @@ export function useWorkspaceImportHandlers({
                   arc_code: parsed.arc_code,
                   era: parsed.era,
                   map_mode: parsed.map_mode,
-                  status: 'upcoming',
+                  status: parsed.fallbackUsed ? 'draft' : 'upcoming',
                   raw_md: doc.markdown,
                   parsed_sections: parsed.parsed_sections,
                   updated_at: new Date().toISOString(),
@@ -346,15 +385,18 @@ export function useWorkspaceImportHandlers({
           updatedArcs += 1;
         } else if (doc.docType === 'codex_01') {
           codexDocs.push(doc);
+        } else if (doc.docType === 'chapter') {
+          chapterDocs.push(doc);
         }
+        options?.onProgress?.(i + 1, total);
       }
 
       if (updatedRules > 0) setRuleDocs(nextRules);
       if (updatedArcs > 0) setArcs(nextArcs);
       showToast(
-        `Đồng bộ Drive xong: ${updatedRules} Rule Docs · ${updatedArcs} Sub-Arc (đã chụp ${snapshotReason}).`,
+        `Đồng bộ xong: ${updatedRules} Luật · ${updatedArcs} Đại cương${chapterDocs.length ? ` · ${chapterDocs.length} tệp Chương` : ''} (đã chụp ${snapshotReason}).`,
       );
-      return { updatedRules, updatedArcs, codexDocs, snapshotReason };
+      return { updatedRules, updatedArcs, codexDocs, chapterDocs, snapshotReason };
     },
     [
       adapterRef,
@@ -747,6 +789,147 @@ export function useWorkspaceImportHandlers({
     ],
   );
 
+  const handleImportChapters = useCallback(
+    async (
+      items: ParsedChapterImportItem[],
+      options: {
+        overwriteExisting: boolean;
+        defaultArcCode?: string;
+        sourceName: string;
+        onProgress?: (done: number, total: number) => void;
+      },
+    ): Promise<{ created: number; updated: number; skipped: number }> => {
+      if (!project || !adapterRef.current || items.length === 0) {
+        return { created: 0, updated: 0, skipped: 0 };
+      }
+
+      const existingByNum = new Map<number, ChapterRecord>();
+      for (const ch of chapters) {
+        existingByNum.set(ch.chapter_num, ch);
+      }
+
+      const willOverwrite =
+        options.overwriteExisting && items.some((it) => existingByNum.has(it.chapter_num));
+      if (willOverwrite) {
+        const { createAtomicBackupSnapshot } = await import('../engines/backupVault');
+        const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+          projectId: project.id,
+          triggerReason: `pre_import_chapters_ch${activeChapter?.chapter_num ?? project.current_chapter}`,
+          chapterNum: activeChapter?.chapter_num ?? project.current_chapter,
+          codexEntries,
+          knowledgeMatrix,
+          rpgStates,
+          activeArcOutline: activeArc,
+          chapter: activeChapter,
+          ruleDocs,
+        });
+        setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+      }
+
+      const fallbackArcCode = options.defaultArcCode || activeArc?.arc_code || '01.';
+      const nextByNum = new Map<number, ChapterRecord>(existingByNum);
+      const toSave: ChapterRecord[] = [];
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+      let maxChapterNum = project.current_chapter;
+
+      for (const it of items) {
+        const existing = existingByNum.get(it.chapter_num);
+        if (existing) {
+          if (!options.overwriteExisting) {
+            skipped += 1;
+            continue;
+          }
+          const updatedCh: ChapterRecord = {
+            ...existing,
+            title: it.title || existing.title,
+            human_final_draft: it.content,
+            word_count: it.word_count || countWords(it.content),
+            bridge_excerpt: computeBridgeExcerpt(it.content),
+          };
+          toSave.push(updatedCh);
+          nextByNum.set(updatedCh.chapter_num, updatedCh);
+          updated += 1;
+        } else {
+          const newCh: ChapterRecord = {
+            id: createUuid(),
+            project_id: project.id,
+            arc_code: fallbackArcCode,
+            chapter_num: it.chapter_num,
+            title: it.title || `Chương ${it.chapter_num}`,
+            status: 'drafting',
+            outline_json: {
+              pov_code: '',
+              tone: 'tone_1',
+              premise: '',
+              cliffhanger_goal: '',
+              scene_cards: [],
+            },
+            scenes_json: [],
+            ai_clean_draft: '',
+            human_final_draft: it.content,
+            summary_short: '',
+            no_repeat_checklist: '',
+            bridge_excerpt: computeBridgeExcerpt(it.content),
+            delta_log: [],
+            word_count: it.word_count || countWords(it.content),
+            locked_at: null,
+          };
+          toSave.push(newCh);
+          nextByNum.set(newCh.chapter_num, newCh);
+          created += 1;
+        }
+        if (it.chapter_num > maxChapterNum) {
+          maxChapterNum = it.chapter_num;
+        }
+      }
+
+      const BATCH_SIZE = 10;
+      for (let i = 0; i < toSave.length; i += BATCH_SIZE) {
+        const chunk = toSave.slice(i, i + BATCH_SIZE);
+        await Promise.all(chunk.map((ch) => adapterRef.current!.saveChapter(ch)));
+        options.onProgress?.(Math.min(i + chunk.length, toSave.length), toSave.length);
+      }
+
+      if (toSave.length > 0) {
+        const sortedChapters = Array.from(nextByNum.values()).sort(
+          (a, b) => a.chapter_num - b.chapter_num,
+        );
+        setChapters(sortedChapters);
+      }
+
+      if (maxChapterNum > project.current_chapter) {
+        const nextProject: ProjectRecord = {
+          ...project,
+          current_chapter: maxChapterNum,
+        };
+        await adapterRef.current.saveProject(nextProject);
+        setProject?.(nextProject);
+      }
+
+      showToast(
+        `Nhập chương (${options.sourceName}): +${created} mới · ${updated} ghi đè${skipped > 0 ? ` · ${skipped} bỏ qua` : ''}.`,
+      );
+      return { created, updated, skipped };
+    },
+    [
+      adapterRef,
+      project,
+      chapters,
+      activeChapter,
+      codexEntries,
+      knowledgeMatrix,
+      rpgStates,
+      activeArc,
+      ruleDocs,
+      setBackupSnapshots,
+      setChapters,
+      setProject,
+      showToast,
+    ],
+  );
+
   return {
     handleQuickAddBannedPhrase,
     handleSeedDefaultSkills,
@@ -755,5 +938,6 @@ export function useWorkspaceImportHandlers({
     handleCommitBatchDocs,
     handleImportCodex01Items,
     handleImportLawCodexItems,
+    handleImportChapters,
   };
 }

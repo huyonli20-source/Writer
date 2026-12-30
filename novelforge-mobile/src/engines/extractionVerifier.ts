@@ -183,11 +183,37 @@ export function verifyAndNormalizeLockinDelta(
       };
     });
 
+  const normalizedRpgDelta: LockinDelta['rpg_delta'] = (() => {
+    const rpg = delta.rpg_delta ?? {};
+    const quotes = Array.isArray(rpg.evidence_quotes)
+      ? rpg.evidence_quotes.filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+      : [];
+    if (quotes.length === 0) {
+      return rpg;
+    }
+    return {
+      ...rpg,
+      verified_in_draft: quotes.some((q) => verifyQuoteInDraft(draftText, q)),
+    };
+  })();
+
+  const normalizedArcMarks = (delta.arc_03_marks ?? []).map((m) => {
+    if (typeof m?.evidence_quote === 'string' && m.evidence_quote.trim().length > 0) {
+      return {
+        ...m,
+        verified_in_draft: verifyQuoteInDraft(draftText, m.evidence_quote),
+      };
+    }
+    return m;
+  });
+
   return {
     ...delta,
+    rpg_delta: normalizedRpgDelta,
     codex_updates: normalizedCodexUpdates,
     knowledge_updates: normalizedKnowledgeUpdates,
     foreshadowing_updates: normalizedForeshadowingUpdates,
+    arc_03_marks: normalizedArcMarks,
   };
 }
 
@@ -214,21 +240,28 @@ export function hasRpgDeltaChanges(rpg?: LockinDelta['rpg_delta'] | null): boole
 
 /**
  * Default cherry-pick selection:
- * - Always enables includeMeta, includeRpg, arcMarkIndices.
+ * - Always enables includeMeta.
  * - If ANY item has evidence_quote (new format), selects only items where verified_in_draft !== false.
  * - If NO item has evidence_quote (legacy record before upgrade), selects all items.
  */
 export function createDefaultLockinSelection(delta: LockinDelta): LockinSelectionState {
+  const hasRpgEvidence = (delta.rpg_delta?.evidence_quotes ?? []).some(
+    (q) => typeof q === 'string' && q.trim().length > 0,
+  );
   const hasAnyEvidence =
+    hasRpgEvidence ||
     (delta.codex_updates ?? []).some((i) => typeof i.evidence_quote === 'string' && i.evidence_quote.trim().length > 0) ||
     (delta.knowledge_updates ?? []).some((i) => typeof i.evidence_quote === 'string' && i.evidence_quote.trim().length > 0) ||
-    (delta.foreshadowing_updates ?? []).some((i) => typeof i.evidence_quote === 'string' && i.evidence_quote.trim().length > 0);
+    (delta.foreshadowing_updates ?? []).some((i) => typeof i.evidence_quote === 'string' && i.evidence_quote.trim().length > 0) ||
+    (delta.arc_03_marks ?? []).some((m) => typeof m.evidence_quote === 'string' && m.evidence_quote.trim().length > 0);
 
   const shouldSelect = (verified?: boolean) => (hasAnyEvidence ? verified !== false : true);
 
   return {
     includeMeta: true,
-    includeRpg: hasRpgDeltaChanges(delta.rpg_delta),
+    includeRpg:
+      hasRpgDeltaChanges(delta.rpg_delta) &&
+      (hasRpgEvidence ? delta.rpg_delta?.verified_in_draft !== false : true),
     codexIndices: (delta.codex_updates ?? [])
       .map((item, idx) => (shouldSelect(item.verified_in_draft) ? idx : -1))
       .filter((idx) => idx >= 0),
@@ -238,7 +271,9 @@ export function createDefaultLockinSelection(delta: LockinDelta): LockinSelectio
     foreshadowingIndices: (delta.foreshadowing_updates ?? [])
       .map((item, idx) => (shouldSelect(item.verified_in_draft) ? idx : -1))
       .filter((idx) => idx >= 0),
-    arcMarkIndices: (delta.arc_03_marks ?? []).map((_, idx) => idx),
+    arcMarkIndices: (delta.arc_03_marks ?? [])
+      .map((m, idx) => (shouldSelect(m.verified_in_draft) ? idx : -1))
+      .filter((idx) => idx >= 0),
   };
 }
 

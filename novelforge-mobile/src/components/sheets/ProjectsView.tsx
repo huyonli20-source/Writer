@@ -1,16 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BookOpen,
   Check,
+  ChevronDown,
   Edit3,
   Folder,
+  FolderTree,
+  Lock,
   PenLine,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { ProjectRecord } from '../../types/database';
+import type {
+  ChapterRecord,
+  ProjectEditorialSettings,
+  ProjectRecord,
+} from '../../types/database';
 
 export interface ProjectDashboardStats {
   chapterCount: number;
@@ -28,17 +37,22 @@ interface ProjectsViewProps {
   projects: ProjectRecord[];
   activeProjectId: string;
   statsMap: Record<string, ProjectDashboardStats>;
+  recentChapters?: ChapterRecord[];
+  onOpenChapter?: (chapterId: string) => void;
+  onOpenBinderTab?: (mode: 'chapters' | 'arcs') => void;
   onOpenSidebar: () => void;
   onSelectProject: (projectId: string) => void | Promise<void>;
   onCreateProject: (payload: {
     title: string;
     inworldDate: string;
     inheritSkills: boolean;
+    editorialSettings?: ProjectEditorialSettings;
   }) => Promise<void>;
   onRenameProject: (
     projectId: string,
     nextTitle: string,
     nextInworldDate?: string,
+    editorialSettings?: ProjectEditorialSettings,
   ) => Promise<void>;
   onDeleteProject: (projectId: string) => Promise<void>;
   onResumeWriting: () => void;
@@ -47,6 +61,207 @@ interface ProjectsViewProps {
   onOpenSkills: () => void;
   onOpenRuleLibrary: () => void;
 }
+
+interface EditorialFormValues {
+  wordCountMin: number;
+  wordCountMax: number;
+  wordCountPromptMode: 'skill_only' | 'custom_range';
+  enableRpgTracking: boolean;
+  enableSystemBracketLint: boolean;
+  autoSkipStep2OnTone1: boolean;
+  driveFolderId: string;
+}
+
+function getDefaultEditorialValues(
+  proj?: ProjectRecord | null,
+  isNew = false,
+): EditorialFormValues {
+  const s = proj?.settings;
+  return {
+    wordCountMin: typeof s?.wordCountMin === 'number' && s.wordCountMin > 0 ? s.wordCountMin : 1500,
+    wordCountMax: typeof s?.wordCountMax === 'number' && s.wordCountMax > 0 ? s.wordCountMax : 2000,
+    wordCountPromptMode: s?.wordCountPromptMode ?? 'skill_only',
+    enableRpgTracking: s?.enableRpgTracking ?? true,
+    enableSystemBracketLint: s?.enableSystemBracketLint ?? (isNew ? false : true),
+    autoSkipStep2OnTone1: s?.autoSkipStep2OnTone1 ?? false,
+    driveFolderId: s?.driveFolderId ?? '',
+  };
+}
+
+function toEditorialSettings(values: EditorialFormValues): ProjectEditorialSettings {
+  const safeMin = Math.max(100, Math.floor(values.wordCountMin || 1500));
+  const safeMax = Math.max(safeMin, Math.floor(values.wordCountMax || 2000));
+  return {
+    wordCountMin: safeMin,
+    wordCountMax: safeMax,
+    wordCountPromptMode: values.wordCountPromptMode,
+    enableRpgTracking: values.enableRpgTracking,
+    enableSystemBracketLint: values.enableSystemBracketLint,
+    autoSkipStep2OnTone1: values.autoSkipStep2OnTone1,
+    driveFolderId: values.driveFolderId.trim(),
+  };
+}
+
+interface ProjectEditorialOptionsSectionProps {
+  open: boolean;
+  onToggle: () => void;
+  values: EditorialFormValues;
+  onChange: (next: EditorialFormValues) => void;
+}
+
+const ProjectEditorialOptionsSection: React.FC<ProjectEditorialOptionsSectionProps> = ({
+  open,
+  onToggle,
+  values,
+  onChange,
+}) => {
+  const patch = (partial: Partial<EditorialFormValues>) => onChange({ ...values, ...partial });
+
+  return (
+    <div className="rounded-2xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/55 dark:border-[#2E2E2E] dark:bg-[#161616] oled:border-[#262626] oled:bg-[#0E0E0E] overflow-hidden">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-semibold text-[#231B12] dark:text-[#ECECEC] nf-tap cursor-pointer"
+      >
+        <span className="truncate">Tùy chọn biên tập &amp; Đồng bộ riêng</span>
+        <ChevronDown
+          className={`w-4 h-4 shrink-0 text-[#6F5F4B] dark:text-[#A1A1AA] transition-transform duration-200 ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div className="px-3.5 pb-3.5 pt-2 border-t sepia:border-[#E2D6BC]/80 dark:border-[#262626] oled:border-[#212121] space-y-3 text-xs">
+          {/* Mục tiêu số chữ */}
+          <div className="space-y-1.5">
+            <span className="block font-semibold text-[#231B12] dark:text-[#ECECEC]">
+              Mục tiêu số chữ mỗi chương
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="block text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                  Tối thiểu
+                </span>
+                <input
+                  type="number"
+                  min={100}
+                  step={100}
+                  value={values.wordCountMin}
+                  onChange={(e) => patch({ wordCountMin: Number(e.target.value) || 0 })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#333333] dark:bg-[#1E1E1E] oled:border-[#2F2F2F] oled:bg-black font-mono tabular-nums text-sm text-[#231B12] dark:text-white focus:outline-none focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                  Tối đa
+                </span>
+                <input
+                  type="number"
+                  min={100}
+                  step={100}
+                  value={values.wordCountMax}
+                  onChange={(e) => patch({ wordCountMax: Number(e.target.value) || 0 })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#333333] dark:bg-[#1E1E1E] oled:border-[#2F2F2F] oled:bg-black font-mono tabular-nums text-sm text-[#231B12] dark:text-white focus:outline-none focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Độ dài gửi AI */}
+          <div className="space-y-1.5">
+            <span className="block font-semibold text-[#231B12] dark:text-[#ECECEC]">
+              Độ dài gửi AI
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => patch({ wordCountPromptMode: 'skill_only' })}
+                className={`min-h-[44px] px-3 rounded-xl border text-[11.5px] font-semibold nf-tap cursor-pointer transition-colors ${
+                  values.wordCountPromptMode === 'skill_only'
+                    ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/18 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD]'
+                    : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#1E1E1E] dark:text-[#A1A1AA] oled:border-[#2A2A2A] oled:bg-black'
+                }`}
+              >
+                Theo Skill (khuyên dùng)
+              </button>
+              <button
+                type="button"
+                onClick={() => patch({ wordCountPromptMode: 'custom_range' })}
+                className={`min-h-[44px] px-3 rounded-xl border text-[11.5px] font-semibold nf-tap cursor-pointer transition-colors ${
+                  values.wordCountPromptMode === 'custom_range'
+                    ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/18 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD]'
+                    : 'sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#1E1E1E] dark:text-[#A1A1AA] oled:border-[#2A2A2A] oled:bg-black'
+                }`}
+              >
+                Gắn khung chữ vào lệnh
+              </button>
+            </div>
+          </div>
+
+          {/* 3 công tắc quy tắc đặc thù */}
+          <div className="space-y-1.5">
+            {(
+              [
+                {
+                  key: 'enableRpgTracking',
+                  label: 'Theo dõi Chỉ số RPG',
+                  desc: 'Hiện tab Chỉ số & bơm trạng thái RPG vào ngữ cảnh AI.',
+                },
+                {
+                  key: 'enableSystemBracketLint',
+                  label: 'Kiểm tra khung [...] & cấp kỹ năng',
+                  desc: 'Bắt đơn vị cổ trong ngoặc [...] và lỗi định dạng cấp 5 / cấp 6+.',
+                },
+                {
+                  key: 'autoSkipStep2OnTone1',
+                  label: 'Tự bỏ qua B2 cho chương Tông 1',
+                  desc: 'Khi mọi cảnh đều là Tông 1, bỏ qua duyệt dàn ý B2.',
+                },
+              ] as const
+            ).map((item) => (
+              <label
+                key={item.key}
+                className="flex items-start gap-2.5 min-h-[44px] p-2.5 rounded-xl border sepia:border-[#E2D6BC] sepia:bg-[#FAF5E8] dark:border-[#2C2C2C] dark:bg-[#1D1D1D] oled:border-[#262626] oled:bg-black cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={values[item.key]}
+                  onChange={(e) => patch({ [item.key]: e.target.checked })}
+                  className="mt-0.5 w-4 h-4 accent-[#C89B54] dark:accent-[#3B82F6] shrink-0"
+                />
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block font-semibold text-[#231B12] dark:text-white leading-snug">
+                    {item.label}
+                  </span>
+                  <span className="block text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] leading-snug">
+                    {item.desc}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+
+          {/* Drive folder riêng */}
+          <label className="block space-y-1.5">
+            <span className="font-semibold text-[#231B12] dark:text-[#ECECEC]">
+              ID / Link thư mục Google Drive riêng
+            </span>
+            <input
+              type="text"
+              value={values.driveFolderId}
+              onChange={(e) => patch({ driveFolderId: e.target.value })}
+              placeholder="Để trống sẽ dùng thư mục chung trong Cài đặt"
+              className="w-full min-h-[44px] px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#333333] dark:bg-[#1E1E1E] oled:border-[#2F2F2F] oled:bg-black text-xs text-[#231B12] dark:text-white placeholder:text-[#8E7D67] dark:placeholder:text-[#71717A] focus:outline-none focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+            />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+};
 
 function formatCompactWords(words: number): string {
   if (words >= 10_000) {
@@ -68,6 +283,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   projects,
   activeProjectId,
   statsMap,
+  recentChapters,
+  onOpenChapter,
+  onOpenBinderTab,
   onOpenSidebar,
   onSelectProject,
   onCreateProject,
@@ -87,13 +305,21 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newDate, setNewDate] = useState('');
   const [inheritSkills, setInheritSkills] = useState(true);
+  const [createOptionsOpen, setCreateOptionsOpen] = useState(false);
+  const [createEditorial, setCreateEditorial] = useState<EditorialFormValues>(() =>
+    getDefaultEditorialValues(null, true),
+  );
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Rename modal state
+  // Rename/Edit modal state
   const [editingProject, setEditingProject] = useState<ProjectRecord | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editDate, setEditDate] = useState('');
+  const [editOptionsOpen, setEditOptionsOpen] = useState(false);
+  const [editEditorial, setEditEditorial] = useState<EditorialFormValues>(() =>
+    getDefaultEditorialValues(null, false),
+  );
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Delete confirmation modal state
@@ -118,6 +344,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     setNewTitle('');
     setNewDate('');
     setInheritSkills(true);
+    setCreateOptionsOpen(false);
+    setCreateEditorial(getDefaultEditorialValues(null, true));
     setCreateOpen(true);
   };
 
@@ -135,6 +363,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         title: trimmed,
         inworldDate: newDate.trim(),
         inheritSkills,
+        editorialSettings: toEditorialSettings(createEditorial),
       });
       setCreateOpen(false);
     } finally {
@@ -147,6 +376,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     setEditingProject(proj);
     setEditTitle(proj.title);
     setEditDate(proj.current_inworld_date || '');
+    setEditOptionsOpen(false);
+    setEditEditorial(getDefaultEditorialValues(proj, false));
   };
 
   const handleSubmitEdit = async (e: React.FormEvent) => {
@@ -156,7 +387,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     if (!trimmed) return;
     setSavingEdit(true);
     try {
-      await onRenameProject(editingProject.id, trimmed, editDate.trim() || undefined);
+      await onRenameProject(
+        editingProject.id,
+        trimmed,
+        editDate.trim() || undefined,
+        toEditorialSettings(editEditorial),
+      );
       setEditingProject(null);
     } finally {
       setSavingEdit(false);
@@ -354,72 +590,135 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     ))}
                   </div>
 
-                  {/* 4. Document Readiness Chips (2x2 clickable) */}
+                  {/* 4. Project Hub Quick Access Grid (2x2) */}
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={onOpenRuleLibrary}
-                      className="min-h-[38px] px-3 rounded-xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/65 dark:border-[#2C2C2C] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#181818] flex items-center gap-2 text-left text-[11px] font-medium text-[#2A2117] dark:text-[#E5E5E5] nf-tap cursor-pointer"
+                      onClick={() =>
+                        onOpenBinderTab ? onOpenBinderTab('chapters') : onOpenVaultTab('arc')
+                      }
+                      className="min-h-[60px] px-2.5 py-2.5 rounded-2xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/75 dark:border-[#2C2C2C] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#181818] flex items-center gap-2 text-left nf-tap cursor-pointer sepia:hover:border-[#C89B54]/60 dark:hover:border-[#3B82F6]/50"
                     >
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          coreRuleCount >= 2
-                            ? 'bg-emerald-500'
-                            : 'sepia:bg-[#C89B54]/70 dark:bg-amber-400/70'
-                        }`}
-                      />
-                      <span className="truncate font-mono tabular-nums">
-                        Luật lõi {coreRuleCount}/4
+                      <span className="w-7 h-7 rounded-xl sepia:bg-[#C89B54]/16 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/18 dark:text-[#60A5FA] flex items-center justify-center shrink-0">
+                        <BookOpen className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-[#231B12] dark:text-white whitespace-nowrap">
+                          Bản thảo
+                        </span>
+                        <span className="block text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap">
+                          {chapterCount.toLocaleString('vi-VN')} chương
+                        </span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenBinderTab ? onOpenBinderTab('arcs') : onOpenVaultTab('arc')
+                      }
+                      className="min-h-[60px] px-2.5 py-2.5 rounded-2xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/75 dark:border-[#2C2C2C] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#181818] flex items-center gap-2 text-left nf-tap cursor-pointer sepia:hover:border-[#C89B54]/60 dark:hover:border-[#3B82F6]/50"
+                    >
+                      <span className="w-7 h-7 rounded-xl sepia:bg-[#C89B54]/16 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/18 dark:text-[#60A5FA] flex items-center justify-center shrink-0">
+                        <FolderTree className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-[#231B12] dark:text-white whitespace-nowrap">
+                          Đại cương
+                        </span>
+                        <span className="block text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap">
+                          {arcCount.toLocaleString('vi-VN')} tệp
+                        </span>
                       </span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onOpenVaultTab('active')}
-                      className="min-h-[38px] px-3 rounded-xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/65 dark:border-[#2C2C2C] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#181818] flex items-center gap-2 text-left text-[11px] font-medium text-[#2A2117] dark:text-[#E5E5E5] nf-tap cursor-pointer"
+                      className="min-h-[60px] px-2.5 py-2.5 rounded-2xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/75 dark:border-[#2C2C2C] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#181818] flex items-center gap-2 text-left nf-tap cursor-pointer sepia:hover:border-[#C89B54]/60 dark:hover:border-[#3B82F6]/50"
                     >
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          codexCount > 0 ? 'bg-emerald-500' : 'bg-neutral-400/60'
-                        }`}
-                      />
-                      <span className="truncate font-mono tabular-nums">
-                        Hồ sơ 01. ({codexCount})
+                      <span className="w-7 h-7 rounded-xl sepia:bg-[#C89B54]/16 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/18 dark:text-[#60A5FA] flex items-center justify-center shrink-0">
+                        <Folder className="w-4 h-4" />
                       </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onOpenVaultTab('arc')}
-                      className="min-h-[38px] px-3 rounded-xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/65 dark:border-[#2C2C2C] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#181818] flex items-center gap-2 text-left text-[11px] font-medium text-[#2A2117] dark:text-[#E5E5E5] nf-tap cursor-pointer"
-                    >
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          arcCount > 0 ? 'bg-emerald-500' : 'bg-neutral-400/60'
-                        }`}
-                      />
-                      <span className="truncate font-mono tabular-nums">
-                        Chặng 03. ({arcCount})
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-[#231B12] dark:text-white whitespace-nowrap">
+                          Hồ sơ &amp; Luật
+                        </span>
+                        <span className="block text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap">
+                          {codexCount} mục · {lawCount} luật
+                        </span>
                       </span>
                     </button>
 
                     <button
                       type="button"
                       onClick={onOpenSkills}
-                      className="min-h-[38px] px-3 rounded-xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/65 dark:border-[#2C2C2C] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#181818] flex items-center gap-2 text-left text-[11px] font-medium text-[#2A2117] dark:text-[#E5E5E5] nf-tap cursor-pointer"
+                      className="min-h-[60px] px-2.5 py-2.5 rounded-2xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/75 dark:border-[#2C2C2C] dark:bg-[#212121] oled:border-[#2A2A2A] oled:bg-[#181818] flex items-center gap-2 text-left nf-tap cursor-pointer sepia:hover:border-[#C89B54]/60 dark:hover:border-[#3B82F6]/50"
                     >
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          skillCount >= 4
-                            ? 'bg-emerald-500'
-                            : 'sepia:bg-[#C89B54]/70 dark:bg-amber-400/70'
-                        }`}
-                      />
-                      <span className="truncate font-mono tabular-nums">
-                        Kỹ năng {skillCount}/10
+                      <span className="w-7 h-7 rounded-xl sepia:bg-[#C89B54]/16 sepia:text-[#8C5E1A] dark:bg-[#3B82F6]/18 dark:text-[#60A5FA] flex items-center justify-center shrink-0">
+                        <Sparkles className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-[#231B12] dark:text-white whitespace-nowrap">
+                          Kỹ năng &amp; Lõi
+                        </span>
+                        <span className="block text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap">
+                          {skillCount}/10 · {coreRuleCount}/4
+                        </span>
                       </span>
                     </button>
                   </div>
+
+                  {/* 4b. Recent Chapters (up to 3) */}
+                  {recentChapters && recentChapters.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6F5F4B] dark:text-[#A1A1AA]">
+                          Chương gần đây
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onOpenRuleLibrary}
+                          className="text-[11px] font-medium sepia:text-[#8C5E1A] dark:text-[#93C5FD] hover:underline cursor-pointer"
+                        >
+                          Kiểm tra luật lõi
+                        </button>
+                      </div>
+                      <div className="rounded-2xl border sepia:border-[#E2D6BC]/80 sepia:bg-[#F4ECD8]/55 dark:border-[#2A2A2A] dark:bg-[#1E1E1E] oled:border-[#242424] oled:bg-[#101010] divide-y sepia:divide-[#E2D6BC]/60 dark:divide-white/[0.06] overflow-hidden">
+                        {recentChapters.slice(0, 3).map((ch) => {
+                          const cleanTitle = (ch.title || '')
+                            .trim()
+                            .replace(/^chương\s*\d+\s*[:.\-—–]?\s*/i, '')
+                            .trim();
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() =>
+                                onOpenChapter ? onOpenChapter(ch.id) : onResumeWriting()
+                              }
+                              className="w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-left nf-tap cursor-pointer hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span className="font-mono tabular-nums text-xs font-bold sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0">
+                                  Ch.{ch.chapter_num}
+                                </span>
+                                <span className="text-xs font-medium text-[#231B12] dark:text-[#ECECEC] truncate">
+                                  {cleanTitle || 'Chưa đặt tên'}
+                                </span>
+                              </span>
+                              <span className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0">
+                                {ch.status === 'locked' && (
+                                  <Lock className="w-3 h-3 text-emerald-500 shrink-0" />
+                                )}
+                                <span>{ch.word_count.toLocaleString('vi-VN')} chữ</span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* 5. Quick Actions */}
                   <div className="grid grid-cols-2 gap-2 pt-1">
@@ -568,7 +867,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <form
             onSubmit={handleSubmitCreate}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1E1E1E] oled:border-[#2E2E2E] oled:bg-[#171717] shadow-2xl p-5 pb-safe space-y-4 animate-nf-sheet-up"
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1E1E1E] oled:border-[#2E2E2E] oled:bg-[#171717] shadow-2xl p-5 pb-safe space-y-4 animate-nf-sheet-up"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-semibold text-[#231B12] dark:text-white">
@@ -577,7 +876,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="min-h-[38px] min-w-[38px] -mr-1.5 flex items-center justify-center rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                 aria-label="Đóng"
               >
                 <X className="w-4 h-4" />
@@ -632,18 +931,25 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               </span>
             </label>
 
+            <ProjectEditorialOptionsSection
+              open={createOptionsOpen}
+              onToggle={() => setCreateOptionsOpen((v) => !v)}
+              values={createEditorial}
+              onChange={setCreateEditorial}
+            />
+
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="min-h-[42px] px-4 rounded-full text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                className="min-h-[44px] px-4 rounded-full text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
               >
                 Hủy
               </button>
               <button
                 type="submit"
                 disabled={creating}
-                className="min-h-[42px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold disabled:opacity-50 nf-tap cursor-pointer"
+                className="min-h-[44px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold disabled:opacity-50 nf-tap cursor-pointer"
               >
                 {creating ? 'Đang tạo...' : 'Tạo dự án'}
               </button>
@@ -652,7 +958,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         </div>
       )}
 
-      {/* Rename Project Modal */}
+      {/* Rename / Edit Project Modal */}
       {editingProject && (
         <div
           role="dialog"
@@ -664,16 +970,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <form
             onSubmit={handleSubmitEdit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1E1E1E] oled:border-[#2E2E2E] oled:bg-[#171717] shadow-2xl p-5 pb-safe space-y-4 animate-nf-sheet-up"
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#1E1E1E] oled:border-[#2E2E2E] oled:bg-[#171717] shadow-2xl p-5 pb-safe space-y-4 animate-nf-sheet-up"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-semibold text-[#231B12] dark:text-white">
-                Đổi tên dự án
+                Sửa dự án
               </h2>
               <button
                 type="button"
                 onClick={() => setEditingProject(null)}
-                className="min-h-[38px] min-w-[38px] -mr-1.5 flex items-center justify-center rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                 aria-label="Đóng"
               >
                 <X className="w-4 h-4" />
@@ -704,18 +1010,25 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               />
             </label>
 
+            <ProjectEditorialOptionsSection
+              open={editOptionsOpen}
+              onToggle={() => setEditOptionsOpen((v) => !v)}
+              values={editEditorial}
+              onChange={setEditEditorial}
+            />
+
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setEditingProject(null)}
-                className="min-h-[42px] px-4 rounded-full text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                className="min-h-[44px] px-4 rounded-full text-xs font-medium text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
               >
                 Hủy
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || !editTitle.trim()}
-                className="min-h-[42px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold disabled:opacity-50 nf-tap cursor-pointer"
+                className="min-h-[44px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold disabled:opacity-50 nf-tap cursor-pointer"
               >
                 {savingEdit ? 'Đang lưu...' : 'Lưu'}
               </button>

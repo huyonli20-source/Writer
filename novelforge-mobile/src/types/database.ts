@@ -60,9 +60,9 @@ export interface CodexRelationLink {
   label?: string;
 }
 
-export type ArcEra = 'Kỷ Nguyên I' | 'Kỷ Nguyên II' | 'Kỷ Nguyên III';
+export type ArcEra = 'Kỷ Nguyên I' | 'Kỷ Nguyên II' | 'Kỷ Nguyên III' | (string & {});
 export type ArcMapMode = 'SAME_MAP' | 'CHANGE_MAP';
-export type ArcStatus = 'active' | 'upcoming' | 'completed';
+export type ArcStatus = 'active' | 'upcoming' | 'completed' | 'draft';
 
 export type ChapterStatus = 'outlining' | 'drafting' | 'reviewing' | 'locked';
 
@@ -113,13 +113,23 @@ export interface StudioSettings {
   readerFontSize: ReaderFontSize;
 }
 
+export interface ProjectEditorialSettings {
+  wordCountMin?: number;
+  wordCountMax?: number;
+  wordCountPromptMode?: 'skill_only' | 'custom_range';
+  autoSkipStep2OnTone1?: boolean;
+  enableRpgTracking?: boolean;
+  enableSystemBracketLint?: boolean;
+  driveFolderId?: string;
+}
+
 // 1. projects
 export interface ProjectRecord {
   id: string; // UUID
   title: string;
   current_chapter: number;
   current_inworld_date: string; // e.g. "Đầu Tháng 9/10026"
-  settings: Partial<StudioSettings>;
+  settings: Partial<StudioSettings> & ProjectEditorialSettings;
   created_at: string;
 }
 

@@ -124,6 +124,7 @@ export interface LockinDelta {
     inventory_add?: Array<{ name: string; qty: string; location: string }>;
     inventory_remove?: string[];
     evidence_quotes?: string[];
+    verified_in_draft?: boolean;
   };
   codex_updates: Array<{
     code: string;
@@ -159,6 +160,7 @@ export interface LockinDelta {
     cluster_id: string;
     new_status: string; // e.g. "[ĐANG CHẠY - Xong Ch.138]" or "[ĐÃ XONG - Ch.137-138]"
     evidence_quote?: string;
+    verified_in_draft?: boolean;
   }>;
   milestone_alerts: string[]; // Triggers if 00a. upgrade is needed
 }

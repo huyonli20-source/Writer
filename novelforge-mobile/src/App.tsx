@@ -240,6 +240,7 @@ export default function App() {
   const [activeSheet, setActiveSheet] = useState<AppViewId>('write');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [vaultSubTab, setVaultSubTab] = useState<'arc' | 'active' | 'laws' | 'rpg' | 'archive' | 'vault'>('arc');
+  const [arcBinderTab, setArcBinderTab] = useState<'chapters' | 'arcs'>('chapters');
   const [reviewInitialTab, setReviewInitialTab] = useState<'errors' | 'deadlock' | 'lockin' | 'evolution'>('errors');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importHubOpen, setImportHubOpen] = useState(false);
@@ -267,6 +268,7 @@ export default function App() {
 
   const adapterRef = useRef<StorageAdapter | null>(null);
   const localAdapterRef = useRef<IndexedDBAdapter | null>(null);
+  const projectLoadSeqRef = useRef(0);
 
   const activeChapter = useMemo(
     () => chapters.find((c) => c.id === activeChapterId) ?? chapters[0] ?? null,
@@ -313,6 +315,7 @@ export default function App() {
 
   const loadProjectData = useCallback(
     async (activeAdapter: StorageAdapter, activeProject: ProjectRecord) => {
+      const seq = ++projectLoadSeqRef.current;
       const [
         loadedRuleDocs,
         loadedCodex,
@@ -328,6 +331,8 @@ export default function App() {
         activeAdapter.getArcOutlines(activeProject.id),
         activeAdapter.getChapters(activeProject.id),
       ]);
+
+      if (projectLoadSeqRef.current !== seq) return;
 
       const hydratedChapters = recoverChapters(loadedChapters, activeAdapter);
 
@@ -363,12 +368,14 @@ export default function App() {
         activeAdapter.getPipelineRuns(activeProject.id),
       ])
         .then(([loadedHistory, loadedDiffs, loadedBackups, loadedRuns]) => {
+          if (projectLoadSeqRef.current !== seq) return;
           setCodexHistory(loadedHistory);
           setHumanEditDiffs(loadedDiffs);
           setBackupSnapshots(loadedBackups.slice(0, 20));
           setPipelineRuns(loadedRuns);
         })
         .catch((bgErr) => {
+          if (projectLoadSeqRef.current !== seq) return;
           console.warn('Background secondary table hydration failed:', bgErr);
         });
     },
@@ -484,6 +491,11 @@ export default function App() {
     };
   }, [chapters, activeChapter]);
 
+  const recentChapters = useMemo(
+    () => [...chapters].sort((a, b) => b.chapter_num - a.chapter_num).slice(0, 3),
+    [chapters],
+  );
+
   const activeRpgState = useMemo(
     () => rpgStates.find((r) => r.is_current) ?? rpgStates[0] ?? null,
     [rpgStates],
@@ -576,7 +588,27 @@ export default function App() {
     showToast,
   });
 
+  const effectiveDriveBridge = useMemo<DriveBridgeConfig>(() => {
+    const projectFolder = project?.settings?.driveFolderId?.trim();
+    return projectFolder
+      ? { ...settings.driveBridge, folderId: projectFolder }
+      : settings.driveBridge;
+  }, [project?.settings?.driveFolderId, settings.driveBridge]);
+
+  const effectiveSettings = useMemo<StudioSettings>(
+    () => ({ ...settings, driveBridge: effectiveDriveBridge }),
+    [settings, effectiveDriveBridge],
+  );
+
+  const isRpgEnabled = project?.settings?.enableRpgTracking !== false;
+  useEffect(() => {
+    if (!isRpgEnabled && vaultSubTab === 'rpg') {
+      setVaultSubTab('arc');
+    }
+  }, [isRpgEnabled, vaultSubTab]);
+
   const activeToneKey = activeChapter?.outline_json?.tone;
+  const enableSystemBracketLint = project?.settings?.enableSystemBracketLint ?? true;
   const [debouncedLintText, setDebouncedLintText] = useState(
     activeChapter?.human_final_draft || '',
   );
@@ -587,8 +619,11 @@ export default function App() {
   }, [activeChapter?.id, activeChapter?.human_final_draft]);
 
   const lintReport = useMemo(
-    () => runTier1Lint(debouncedLintText, ruleDocs, activeToneKey),
-    [debouncedLintText, ruleDocs, activeToneKey],
+    () =>
+      runTier1Lint(debouncedLintText, ruleDocs, activeToneKey, {
+        enableSystemBracketLint,
+      }),
+    [debouncedLintText, ruleDocs, activeToneKey, enableSystemBracketLint],
   );
 
   const handleApplySingleFix = useCallback(
@@ -833,7 +868,9 @@ export default function App() {
       }
 
       showToast(
-        `Atomic Commit hoàn tất · Ch.${activeChapter.chapter_num} đã Khóa Sổ (Diff ${result.diffRecord.retention_rate}%).`,
+        result.historicalMode
+          ? `Đã khóa sổ lại Ch.${activeChapter.chapter_num} (chế độ chương cũ — giữ nguyên trạng thái hiện hành).`
+          : `Atomic Commit hoàn tất · Ch.${activeChapter.chapter_num} đã Khóa Sổ (Diff ${result.diffRecord.retention_rate}%).`,
       );
     },
     [
@@ -876,8 +913,8 @@ export default function App() {
       id: createUuid(),
       project_id: project.id,
       chapter_num: activeChapter.chapter_num,
-      ai_text: aiText.slice(0, 600),
-      human_text: humanText.slice(0, 600),
+      ai_text: aiText.slice(0, 4000),
+      human_text: humanText.slice(0, 4000),
       retention_rate: retention,
       analyzed_in_batch_id: null,
       created_at: new Date().toISOString(),
@@ -944,6 +981,7 @@ export default function App() {
     handleCommitBatchDocs,
     handleImportCodex01Items,
     handleImportLawCodexItems,
+    handleImportChapters,
   } = useWorkspaceImportHandlers({
     adapterRef,
     project,
@@ -962,6 +1000,7 @@ export default function App() {
     setArcs,
     setChapters,
     setBackupSnapshots,
+    setProject,
     showToast,
   });
 
@@ -1144,6 +1183,7 @@ export default function App() {
             onOpenSidebar={() => setSidebarOpen(true)}
             onOpenAgent={() => setActiveSheet('agent')}
             onOpenArcSheet={() => {
+              setArcBinderTab('chapters');
               setVaultSubTab('arc');
               setActiveSheet('vault');
             }}
@@ -1169,6 +1209,8 @@ export default function App() {
               lintReport={lintReport}
               readerFont={settings.readerFont}
               readerFontSize={settings.readerFontSize}
+              wordCountMin={project.settings?.wordCountMin}
+              wordCountMax={project.settings?.wordCountMax}
               focusedLintMatchId={focusedLintMatchId}
               onClearFocusedLintMatch={() => setFocusedLintMatchId(null)}
               onChangeContent={handleChangeContent}
@@ -1277,7 +1319,7 @@ export default function App() {
                     { id: 'arc', label: 'Chặng & Chương' },
                     { id: 'active', label: '01. Đang dùng' },
                     { id: 'laws', label: 'Luật' },
-                    { id: 'rpg', label: 'Chỉ số' },
+                    ...(isRpgEnabled ? ([{ id: 'rpg', label: 'Chỉ số' }] as const) : []),
                     { id: 'archive', label: '02. Kho lưu' },
                     { id: 'vault', label: 'Sao lưu' },
                   ] as const
@@ -1317,6 +1359,21 @@ export default function App() {
                   onUploadArcMarkdown={handleUploadArcMarkdown}
                   onSyncSection1ToCodex={handleSyncSection1ToCodex}
                   onCreateArc={handleCreateArc}
+                  driveBridge={effectiveDriveBridge}
+                  activeBinderTab={arcBinderTab}
+                  onChangeBinderTab={setArcBinderTab}
+                  onOpenImportHub={() => setImportHubOpen(true)}
+                  onUpdateArcStatus={async (arc, status) => {
+                    if (!adapterRef.current) return;
+                    const updated: ArcOutlineRecord = {
+                      ...arc,
+                      status,
+                      updated_at: new Date().toISOString(),
+                    };
+                    await adapterRef.current.saveArcOutline(updated);
+                    setArcs((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+                    showToast(`Đã đổi trạng thái ${updated.arc_code}.`);
+                  }}
                 />
               ) : (
                 <CodexSheet
@@ -1345,7 +1402,7 @@ export default function App() {
                   onRestoreBackup={handleRestoreBackup}
                   onDeleteBackup={handleDeleteBackup}
                   onClearOldBackups={handleClearOldBackups}
-                  onPushBackupToDrive={() => handlePushBackupToDrive(settings.driveBridge)}
+                  onPushBackupToDrive={() => handlePushBackupToDrive(effectiveDriveBridge)}
                   doc00bContent={ruleDocs.find((d) => d.doc_key === '00b')?.content_md ?? ''}
                   onImportLawCodexItems={handleImportLawCodexItems}
                 />
@@ -1403,6 +1460,19 @@ export default function App() {
             projects={projects}
             activeProjectId={project.id}
             statsMap={projectStatsMap}
+            recentChapters={recentChapters}
+            onOpenChapter={(chapterId) => {
+              void flushPendingChapterSaves();
+              setActiveChapterId(chapterId);
+              setActiveSheet('write');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+            onOpenBinderTab={(mode) => {
+              setArcBinderTab(mode);
+              setVaultSubTab('arc');
+              setActiveSheet('vault');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
             onOpenSidebar={() => setSidebarOpen(true)}
             onSelectProject={handleSelectProject}
             onCreateProject={handleCreateProject}
@@ -1441,7 +1511,7 @@ export default function App() {
             activeArc={activeArc}
             chapters={chapters}
             humanEditDiffs={humanEditDiffs}
-            settings={settings}
+            settings={effectiveSettings}
             onOpenSidebar={() => setSidebarOpen(true)}
             onOpenAgent={() => {
               setActiveSheet('agent');
@@ -1492,11 +1562,12 @@ export default function App() {
         <Suspense fallback={null}>
           <UnifiedImportHubModal
             open={importHubOpen}
-            settings={settings}
+            settings={effectiveSettings}
             codexEntries={codexEntries}
             onClose={() => setImportHubOpen(false)}
             onCommitBatchDocs={handleCommitBatchDocs}
             onImportLawCodexItems={handleImportLawCodexItems}
+            onImportChapters={handleImportChapters}
             onOpenCodexDiff={(payload) =>
               setCodexDiffModalState({
                 open: true,
@@ -1506,7 +1577,7 @@ export default function App() {
                 parsedProfile: payload.parsedProfile,
               })
             }
-            onOpenDriveBatchDrawer={() => setDriveBatchConfig(settings.driveBridge)}
+            onOpenDriveBatchDrawer={() => setDriveBatchConfig(effectiveDriveBridge)}
             onOpenSettings={() => setSettingsOpen(true)}
           />
         </Suspense>
@@ -1566,6 +1637,7 @@ export default function App() {
             onClose={() => setDriveBatchConfig(null)}
             onCommitBatchDocs={handleCommitBatchDocs}
             onImportCodex01Items={handleImportCodex01Items}
+            onImportChapters={handleImportChapters}
           />
         </Suspense>
       )}

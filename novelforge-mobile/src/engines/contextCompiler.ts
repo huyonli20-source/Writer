@@ -841,6 +841,7 @@ function extractCompactToneHeader(toneMd: string): string {
 
 export function compileThreeLayerContext(input: CompileContextInput): CompiledPromptLayers {
   const {
+    project,
     ruleDocs,
     codexEntries,
     knowledgeMatrix,
@@ -862,6 +863,16 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     prePatchedHardCount = 0,
     targetClusterId,
   } = input;
+
+  const wordCountMin = project.settings?.wordCountMin ?? 1500;
+  const wordCountMax = project.settings?.wordCountMax ?? 2000;
+  const wordCountMode = project.settings?.wordCountPromptMode ?? 'skill_only';
+  const enableRpgTracking = project.settings?.enableRpgTracking ?? true;
+  const enableSystemBracketLint = project.settings?.enableSystemBracketLint ?? true;
+  const targetWordsRangeLabel = `${wordCountMin.toLocaleString('vi-VN')}–${wordCountMax.toLocaleString('vi-VN')} từ`;
+  const targetWordsRangeUpper = `${wordCountMin.toLocaleString('vi-VN')}–${wordCountMax.toLocaleString('vi-VN')} TỪ`;
+  const applySkillTemplateVars = (text: string): string =>
+    text.replace(/\{\{target_words\}\}/g, targetWordsRangeLabel);
 
   const groupInfo = getCacheGroupInfo(stepKey);
   const activeOutlineScene = (outlineSpec?.scenes ?? []).find((s) => s.scene_no === sceneNo) ?? null;
@@ -924,7 +935,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     });
 
   const compactRpgLine = (() => {
-    if (!rpgState) return '';
+    if (!enableRpgTracking || !rpgState) return '';
     const skillStr = (rpgState.skills ?? [])
       .slice(0, 8)
       .map((s) => `${s.name} C${s.level}${s.max ? ' [MAX]' : ` (${s.progress}%)`}`)
@@ -1142,7 +1153,9 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
           : null;
 
       l3.push(
-        `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 1 OUTLINE (MỤC TIÊU: 1.500–2.000 TỪ) ===`,
+        wordCountMode === 'custom_range'
+          ? `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 1 OUTLINE (MỤC TIÊU: ${targetWordsRangeUpper}) ===`
+          : `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · STEP 1 OUTLINE ===`,
       );
       l3.push(
         '\n--- CHỈ MỤC CODEX RÚT GỌN (code | name | 1-line) ---',
@@ -1191,7 +1204,9 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         );
       }
       l3.push(
-        '\n--- OUTPUT CONTRACT (JSON 1 DÒNG OutlineSpec — mục tiêu 1.500–2.000 từ cả chương, chỉ gắn mã codex_codes & law_codes có trong cảnh) ---',
+        wordCountMode === 'custom_range'
+          ? `\n--- OUTPUT CONTRACT (JSON 1 DÒNG OutlineSpec — mục tiêu ${targetWordsRangeLabel} cả chương, chỉ gắn mã codex_codes & law_codes có trong cảnh) ---`
+          : '\n--- OUTPUT CONTRACT (JSON 1 DÒNG OutlineSpec — chỉ gắn mã codex_codes & law_codes có trong cảnh) ---',
         '{"chapter_goal":"...","guardrails":["..."],"chapter_laws":["..."],"scenes":[{"scene_no":1,"tone_key":"tone_1","pov_code":"CHAR_MC","codex_codes":["CHAR_MC"],"law_codes":["LAW_EXAMPLE"],"beats":[{"speed":"Trọng tâm","text":"..."}],"scene_end_hook":"...","scene_break":false}]}',
       );
     } else if (stepKey === 'step2_outline_audit') {
@@ -1266,7 +1281,9 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       scannerTrace = step4Scan.trace;
       const usedCards = step4Scan.matchedEntities;
       const matchedLaws = step4Scan.matchedLaws;
-      const tier1 = runTier1Lint(writtenChapter, ruleDocs, activeTone);
+      const tier1 = runTier1Lint(writtenChapter, ruleDocs, activeTone, {
+        enableSystemBracketLint,
+      });
       const tier1Summary = [
         prePatchedHardCount > 0
           ? `Code đã tự vá ${prePatchedHardCount} lỗi cứng 00d→00c trước lượt này (bỏ qua, không báo lại).`
@@ -1354,14 +1371,21 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       .join('\n\n');
 
     const sceneCount = outlineSpec?.scenes?.length || chapter.outline_json?.scene_cards?.length || 1;
+    const perSceneMin = Math.round(wordCountMin / Math.max(1, sceneCount));
+    const perSceneMax = Math.round(wordCountMax / Math.max(1, sceneCount));
+    const perSceneRangeUpper = `${perSceneMin.toLocaleString('vi-VN')}–${perSceneMax.toLocaleString('vi-VN')} TỪ/CẢNH`;
     const targetModeLabel =
-      mode === 'scene_by_scene'
-        ? sceneCount >= 3
-          ? `SCENE ${sceneNo}/${sceneCount} · MỤC TIÊU: 600–750 TỪ/CẢNH · TỔNG CHƯƠNG 1.600–2.100 TỪ`
-          : sceneCount === 2
-            ? `SCENE ${sceneNo}/2 · MỤC TIÊU: 850–1.050 TỪ/CẢNH · TỔNG CHƯƠNG 1.600–2.000 TỪ`
-            : `SCENE ${sceneNo} · MỤC TIÊU: 1.500–2.000 TỪ`
-        : 'FULL CHAPTER · MỤC TIÊU: 1.500–2.000 TỪ';
+      wordCountMode === 'custom_range'
+        ? mode === 'scene_by_scene'
+          ? sceneCount > 1
+            ? `SCENE ${sceneNo}/${sceneCount} · MỤC TIÊU: ${perSceneRangeUpper} · TỔNG CHƯƠNG ${targetWordsRangeUpper}`
+            : `SCENE ${sceneNo} · MỤC TIÊU: ${targetWordsRangeUpper}`
+          : `FULL CHAPTER · MỤC TIÊU: ${targetWordsRangeUpper}`
+        : mode === 'scene_by_scene'
+          ? sceneCount > 1
+            ? `SCENE ${sceneNo}/${sceneCount}`
+            : `SCENE ${sceneNo}`
+          : 'FULL CHAPTER';
 
     const l3: string[] = [
       `=== CHƯƠNG ${chapter.chapter_num}: ${chapter.title} · POV: ${povCode} · ${targetModeLabel} ===`,
@@ -1505,7 +1529,9 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
       .join('\n\n');
 
     const chapterText = chapterDraftForShared;
-    const tier1 = runTier1Lint(chapterText, ruleDocs, activeTone);
+    const tier1 = runTier1Lint(chapterText, ruleDocs, activeTone, {
+      enableSystemBracketLint,
+    });
     const tier1Summary = [
       tier1.matches.length === 0
         ? 'Tier-1 Regex Linter: 0 lỗi 00d.'
@@ -1528,7 +1554,9 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     const semantic00d = buildSemanticOnly00dSubset(ruleDocs);
     layer3SurgicalDynamicPayload = [
       `=== CHƯƠNG ${chapter.chapter_num} · STEP 5 TIER-2 SEMANTIC STYLE AUDIT (${activeTone.toUpperCase()} · ${tier1.wordCount} từ) ===`,
-      'Chỉ kiểm tra lỗi ngữ nghĩa (cảm xúc NPC ngoài POV, kết trailer, lặp cơ chế tĩnh, cắt bôi chữ giữ nhịp 1.500–2.000 từ).',
+      wordCountMode === 'custom_range'
+        ? `Chỉ kiểm tra lỗi ngữ nghĩa (cảm xúc NPC ngoài POV, kết trailer, lặp cơ chế tĩnh, cắt bôi chữ giữ nhịp ${targetWordsRangeLabel}).`
+        : 'Chỉ kiểm tra lỗi ngữ nghĩa (cảm xúc NPC ngoài POV, kết trailer, lặp cơ chế tĩnh, cắt bôi chữ giữ nhịp).',
       '--- OUTPUT CONTRACT (STRICT JSON StyleErrorCard[]) ---',
       '[{"id":"#1","type":"T2","quote":"trích nguyên văn từ chương","reason":"...","action":"REPLACE","replacement":"..."}]',
       ...(semantic00d ? [`\n${semantic00d}`] : []),
@@ -1639,7 +1667,7 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     l3.push(
       '\n--- OUTPUT CONTRACT (JSON 1 DÒNG LockinDelta — CHỈ trả trường có biến động, bỏ mảng rỗng, bridge_excerpt code tự cắt) ---',
       'Chỉ ghi biến động thật sự xảy ra trong bản thảo và trích đúng nguyên văn 1 vế từ bản thảo vào "evidence_quote" làm bằng chứng.',
-      '{"summary_short":"<=120 từ","no_repeat_checklist":"...","bridge_excerpt":"","rpg_delta":{"stat_changes":{},"skill_updates":[],"currency_delta":{},"inventory_add":[],"inventory_remove":[],"evidence_quotes":[]},"codex_updates":[{"code":"CHAR_MC","action":"update","current_state":"...","evidence_quote":"trích nguyên văn 1 vế từ bản thảo"}],"knowledge_updates":[{"secret_code":"SEC_X","learned_by_entity":"CHAR_MC","since_chapter":1,"note":"...","evidence_quote":"trích nguyên văn 1 vế từ bản thảo"}],"foreshadowing_updates":[{"code":"F-001","status":"progressed","note":"...","evidence_quote":"trích nguyên văn 1 vế từ bản thảo"}],"arc_03_marks":[],"milestone_alerts":[]}',
+      '{"summary_short":"tóm tắt ngắn gọn","no_repeat_checklist":"...","bridge_excerpt":"","rpg_delta":{"stat_changes":{},"skill_updates":[],"currency_delta":{},"inventory_add":[],"inventory_remove":[],"evidence_quotes":[]},"codex_updates":[{"code":"CHAR_MC","action":"update","current_state":"...","evidence_quote":"trích nguyên văn 1 vế từ bản thảo"}],"knowledge_updates":[{"secret_code":"SEC_X","learned_by_entity":"CHAR_MC","since_chapter":1,"note":"...","evidence_quote":"trích nguyên văn 1 vế từ bản thảo"}],"foreshadowing_updates":[{"code":"F-001","status":"progressed","note":"...","evidence_quote":"trích nguyên văn 1 vế từ bản thảo"}],"arc_03_marks":[],"milestone_alerts":[]}',
     );
 
     layer3SurgicalDynamicPayload = l3.join('\n');
@@ -1650,6 +1678,8 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
     layer3SurgicalDynamicPayload =
       'Step 6 chạy hoàn toàn bằng bộ vá code thuần (00d + C1 Hard Fixes & C2/C3/T2/GỌN Soft Fixes), 0 token AI.';
   }
+
+  layer2RoleOrTone = applySkillTemplateVars(layer2RoleOrTone);
 
   const estimatedLayer1Tokens = estimateTokens(layer1FrozenCachePrefix);
   const estimatedLayer2Tokens = estimateTokens(layer2RoleOrTone);

@@ -325,7 +325,14 @@ function scanPerSceneCliches(
   return { sceneClicheAlerts, adjacentRepeatAlerts };
 }
 
-function collectDeterministicFormatMatches(text: string): LintMatch[] {
+export interface Tier1LintOptions {
+  enableSystemBracketLint?: boolean;
+}
+
+function collectDeterministicFormatMatches(
+  text: string,
+  enableSystemBracketLint = true,
+): LintMatch[] {
   const out: LintMatch[] = [];
 
   // 1. Backticks inside prose (00d Sec 7)
@@ -344,6 +351,10 @@ function collectDeterministicFormatMatches(text: string): LintMatch[] {
       suggestions: [],
     });
     btIdx = text.indexOf('`', btIdx + 1);
+  }
+
+  if (!enableSystemBracketLint) {
+    return out;
   }
 
   // 2. Ancient units inside Lilith [...] brackets (00a Sec 4 / 00d Sec 7)
@@ -467,11 +478,15 @@ export function runTier1Lint(
   text: string,
   ruleDocs: RuleDocRecord[],
   toneKey?: string,
+  options?: Tier1LintOptions,
 ): Tier1LintReport {
   const compiledRules = getCompiledLintRules(ruleDocs);
   const freqEntries = buildFrequencyRegexes(ruleDocs);
+  const enableSystemBracketLint = options?.enableSystemBracketLint ?? true;
 
-  const rawMatches: LintMatch[] = [...collectDeterministicFormatMatches(text)];
+  const rawMatches: LintMatch[] = [
+    ...collectDeterministicFormatMatches(text, enableSystemBracketLint),
+  ];
   const clicheMap = new Map<string, ClicheCount>();
 
   for (const { rule, regex, mergedSuggestions, replacementCode } of compiledRules) {

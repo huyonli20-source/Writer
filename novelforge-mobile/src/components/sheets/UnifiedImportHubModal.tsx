@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Cloud,
@@ -18,9 +19,17 @@ import {
   type DriveDocType,
 } from '../../engines/driveSyncClient';
 import {
+  analyzeImportCoverage,
+  parseChaptersFromFiles,
+  parseChaptersFromSingleText,
+  type ImportCoverageReport,
+  type ParsedChapterImportItem,
+} from '../../engines/chapterImportParser';
+import {
   parseHotProfile01Markdown,
   type ParsedHotProfile01,
 } from '../../engines/codex01Parser';
+import { parseV2ArcMarkdown } from '../../engines/markdownArcParser';
 import {
   diffLawCodexImport,
   parse00bMarkdownToLawItems,
@@ -39,12 +48,25 @@ export interface UnifiedImportHubModalProps {
   onClose: () => void;
   onCommitBatchDocs: (
     docs: DriveDocMarkdownResult[],
+    options?: {
+      overwriteArcs?: boolean;
+      onProgress?: (done: number, total: number) => void;
+    },
   ) => Promise<{ updatedRules: number; updatedArcs: number; codexDocs?: DriveDocMarkdownResult[] }>;
   onImportLawCodexItems?: (
     items: ParsedLawCodexItem[],
     toArchiveCodes: string[],
     sourceName: string,
   ) => Promise<number>;
+  onImportChapters?: (
+    items: ParsedChapterImportItem[],
+    options: {
+      overwriteExisting: boolean;
+      defaultArcCode?: string;
+      sourceName: string;
+      onProgress?: (done: number, total: number) => void;
+    },
+  ) => Promise<{ created: number; updated: number; skipped: number }>;
   onOpenCodexDiff: (payload: {
     mode: 'file_01' | 'ai_freeform';
     fileName?: string;
@@ -60,7 +82,7 @@ interface QueuedLocalFile {
   name: string;
   rawText: string;
   wordCount: number;
-  target: string; // 'rule_doc:<key>' | 'codex_01' | 'arc_outline' | 'ignore'
+  target: string; // 'rule_doc:<key>' | 'codex_01' | 'arc_outline' | 'chapter_batch' | 'ignore'
 }
 
 const TARGET_OPTIONS: Array<{ value: string; label: string }> = [
@@ -74,6 +96,7 @@ const TARGET_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'rule_doc:tone_4', label: 'Tông 4 · Tình cảm' },
   { value: 'codex_01', label: '01. Hồ sơ truyện (Duyệt Diff)' },
   { value: 'arc_outline', label: '03. Đại cương chặng' },
+  { value: 'chapter_batch', label: 'Chương truyện · Tự tách 1 hoặc nhiều chương' },
   { value: 'rule_doc:skill_outline', label: 'Kỹ năng · B1 Lập dàn ý' },
   { value: 'rule_doc:skill_outline_audit', label: 'Kỹ năng · B2 Soi dàn ý' },
   { value: 'rule_doc:skill_draft', label: 'Kỹ năng · B3 Viết nháp' },
@@ -91,16 +114,24 @@ function classifyToTarget(fileName: string): string {
   const { docType, suggestedKey } = classifyDriveFileName(fileName);
   if (docType === 'codex_01') return 'codex_01';
   if (docType === 'arc_outline') return 'arc_outline';
+  if (docType === 'chapter') return 'chapter_batch';
   if (docType === 'rule_doc' && suggestedKey) return `rule_doc:${suggestedKey}`;
   return 'ignore';
 }
 
-function targetToDriveMeta(target: string): {
+function targetToDriveMeta(target: string, fileName?: string): {
   docType: DriveDocType;
   suggestedKey: string | null;
 } {
   if (target === 'codex_01') return { docType: 'codex_01', suggestedKey: null };
-  if (target === 'arc_outline') return { docType: 'arc_outline', suggestedKey: null };
+  if (target === 'arc_outline') {
+    const cls = fileName ? classifyDriveFileName(fileName) : null;
+    return {
+      docType: 'arc_outline',
+      suggestedKey: cls?.docType === 'arc_outline' ? cls.suggestedKey : null,
+    };
+  }
+  if (target === 'chapter_batch') return { docType: 'chapter', suggestedKey: null };
   if (target.startsWith('rule_doc:')) {
     return { docType: 'rule_doc', suggestedKey: target.slice('rule_doc:'.length) as RuleDocKey };
   }
@@ -115,6 +146,7 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
   onClose,
   onCommitBatchDocs,
   onImportLawCodexItems,
+  onImportChapters,
   onOpenCodexDiff,
   onOpenDriveBatchDrawer,
   onOpenSettings,
@@ -122,6 +154,8 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
   const [activeTab, setActiveTab] = useState<ImportSourceTab>(initialTab);
   const [queuedFiles, setQueuedFiles] = useState<QueuedLocalFile[]>([]);
   const [autoSplit00b, setAutoSplit00b] = useState(true);
+  const [overwriteExisting, setOverwriteExisting] = useState(true);
+  const [progressText, setProgressText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -132,6 +166,7 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
     setActiveTab(initialTab);
     setErrorMsg(null);
     setNoticeMsg(null);
+    setProgressText(null);
   }, [open, initialTab]);
 
   useEffect(() => {
@@ -152,6 +187,48 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
     () => queuedFiles.filter((f) => f.target !== 'ignore'),
     [queuedFiles],
   );
+
+  const queueCounts = useMemo(() => {
+    let arcs = 0;
+    let chapters = 0;
+    let rules = 0;
+    let ignored = 0;
+    for (const f of queuedFiles) {
+      if (f.target === 'arc_outline') arcs += 1;
+      else if (f.target === 'chapter_batch') chapters += 1;
+      else if (f.target.startsWith('rule_doc:') || f.target === 'codex_01') rules += 1;
+      else ignored += 1;
+    }
+    return { arcs, chapters, rules, ignored };
+  }, [queuedFiles]);
+
+  const coverageWarnings = useMemo<Array<{ file: QueuedLocalFile; report: ImportCoverageReport }>>(() => {
+    const out: Array<{ file: QueuedLocalFile; report: ImportCoverageReport }> = [];
+    for (const f of queuedFiles.slice(0, 25)) {
+      if (f.target === 'codex_01') {
+        const parsed = parseHotProfile01Markdown(f.rawText);
+        const extracted =
+          parsed.items.length +
+          parsed.guardrails.length +
+          parsed.relationships.length +
+          (parsed.rpgProfile ? 1 : 0);
+        const report = analyzeImportCoverage(f.rawText, extracted, 'codex_01');
+        if (report.suggestAiFallback) out.push({ file: f, report });
+      } else if (f.target === 'arc_outline') {
+        const parsed = parseV2ArcMarkdown(f.rawText);
+        const extracted =
+          (parsed.parsed_sections.beat_cluster_table?.length ?? 0) +
+          (parsed.parsed_sections.foreshadowing_table?.length ?? 0);
+        const report = analyzeImportCoverage(f.rawText, extracted, 'arc_outline');
+        if (report.suggestAiFallback) out.push({ file: f, report });
+      } else if (f.target === 'chapter_batch') {
+        const parsed = parseChaptersFromSingleText(f.rawText, f.name);
+        const report = analyzeImportCoverage(f.rawText, parsed.length, 'chapter');
+        if (report.suggestAiFallback) out.push({ file: f, report });
+      }
+    }
+    return out;
+  }, [queuedFiles]);
 
   const has00bFile = useMemo(
     () => selectedFiles.some((f) => f.target === 'rule_doc:00b'),
@@ -200,10 +277,13 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
   const handleCommitLocalQueue = async () => {
     if (selectedFiles.length === 0) return;
     const codexFiles = selectedFiles.filter((f) => f.target === 'codex_01');
-    const batchFiles = selectedFiles.filter((f) => f.target !== 'codex_01');
+    const chapterFiles = selectedFiles.filter((f) => f.target === 'chapter_batch');
+    const batchFiles = selectedFiles.filter(
+      (f) => f.target !== 'codex_01' && f.target !== 'chapter_batch',
+    );
 
     // Single 01. file -> jump directly into interactive Diff approval
-    if (batchFiles.length === 0 && codexFiles.length > 0) {
+    if (batchFiles.length === 0 && chapterFiles.length === 0 && codexFiles.length > 0) {
       handleOpenCodexDiffForFile(codexFiles[0]);
       return;
     }
@@ -211,24 +291,57 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
     setBusy(true);
     setErrorMsg(null);
     setNoticeMsg(null);
+    setProgressText(`Đang xử lý 0/${batchFiles.length + chapterFiles.length} tệp...`);
 
     try {
-      const nowIso = new Date().toISOString();
-      const docsPayload: DriveDocMarkdownResult[] = batchFiles.map((f) => {
-        const meta = targetToDriveMeta(f.target);
-        return {
-          fileId: f.id,
-          name: f.name,
-          mimeType: 'text/markdown',
-          isGoogleDoc: false,
-          docType: meta.docType,
-          suggestedKey: meta.suggestedKey,
-          updatedAt: nowIso,
-          markdown: f.rawText,
-        };
-      });
+      let updatedRules = 0;
+      let updatedArcs = 0;
+      if (batchFiles.length > 0) {
+        const nowIso = new Date().toISOString();
+        const docsPayload: DriveDocMarkdownResult[] = batchFiles.map((f) => {
+          const meta = targetToDriveMeta(f.target, f.name);
+          return {
+            fileId: f.id,
+            name: f.name,
+            mimeType: 'text/markdown',
+            isGoogleDoc: false,
+            docType: meta.docType,
+            suggestedKey: meta.suggestedKey,
+            updatedAt: nowIso,
+            markdown: f.rawText,
+          };
+        });
 
-      const res = await onCommitBatchDocs(docsPayload);
+        const res = await onCommitBatchDocs(docsPayload, {
+          overwriteArcs: overwriteExisting,
+          onProgress: (done, total) => {
+            setProgressText(`Đang lưu tài liệu ${done}/${total}...`);
+          },
+        });
+        updatedRules = res.updatedRules;
+        updatedArcs = res.updatedArcs;
+      }
+
+      let chapterSummaryText = '';
+      if (chapterFiles.length > 0 && onImportChapters) {
+        const parsedCh = parseChaptersFromFiles(
+          chapterFiles.map((f) => ({ name: f.name, content: f.rawText })),
+        );
+        if (parsedCh.chapters.length > 0) {
+          const chRes = await onImportChapters(parsedCh.chapters, {
+            overwriteExisting,
+            sourceName: `${chapterFiles.length} tệp máy`,
+            onProgress: (done, total) => {
+              setProgressText(`Đang lưu chương ${done}/${total}...`);
+            },
+          });
+          const dupNote =
+            parsedCh.duplicateNums.length > 0
+              ? ` (trùng số: ${parsedCh.duplicateNums.slice(0, 5).join(', ')})`
+              : '';
+          chapterSummaryText = `Chương (+${chRes.created} mới · ${chRes.updated} ghi đè${chRes.skipped > 0 ? ` · ${chRes.skipped} bỏ qua` : ''})${dupNote}`;
+        }
+      }
 
       let lawImportedCount = 0;
       if (autoSplit00b && onImportLawCodexItems) {
@@ -255,14 +368,15 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
       setQueuedFiles([]);
 
       if (codexFiles.length > 0) {
-        // Safely open interactive diff review for 01. file after saving rules/arcs
+        // Safely open interactive diff review for 01. file after saving rules/arcs/chapters
         handleOpenCodexDiffForFile(codexFiles[0]);
         return;
       }
 
       const parts: string[] = [];
-      if (res.updatedRules > 0) parts.push(`${res.updatedRules} tài liệu luật/kỹ năng`);
-      if (res.updatedArcs > 0) parts.push(`${res.updatedArcs} đại cương chặng`);
+      if (updatedRules > 0) parts.push(`${updatedRules} tài liệu luật/kỹ năng`);
+      if (updatedArcs > 0) parts.push(`${updatedArcs} đại cương chặng`);
+      if (chapterSummaryText) parts.push(chapterSummaryText);
       if (lawImportedCount > 0) parts.push(`${lawImportedCount} thẻ LAW_*`);
       setNoticeMsg(
         parts.length > 0
@@ -273,6 +387,7 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'Nạp tài liệu thất bại.');
     } finally {
       setBusy(false);
+      setProgressText(null);
     }
   };
 
@@ -392,73 +507,157 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
 
               {queuedFiles.length === 0 ? (
                 <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] text-center py-4 leading-relaxed">
-                  Có thể chọn cùng lúc nhiều tệp <span className="font-mono">00a–00d</span>,{' '}
-                  <span className="font-mono">01.</span>, <span className="font-mono">03.</span>{' '}
+                  Có thể chọn cùng lúc 60+ Đại cương, 140+ Chương cũ,{' '}
+                  <span className="font-mono">00a–00d</span>, <span className="font-mono">01.</span>{' '}
                   hoặc tệp Kỹ năng. Hệ thống tự chụp bản sao lưu trước khi ghi đè.
                 </p>
               ) : (
-                <div className="divide-y sepia:divide-[#E2D6BC] dark:divide-[#262626] oled:divide-[#262626] border-y sepia:border-[#E2D6BC] dark:border-[#262626] oled:border-[#262626]">
-                  {queuedFiles.map((file) => (
-                    <div key={file.id} className="py-2.5 space-y-1.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex items-start gap-2">
-                          <FileText className="w-4 h-4 mt-0.5 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-[#231B12] dark:text-[#F5F5F5] truncate">
-                              {file.name}
-                            </div>
-                            <div className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#9CA3AF]">
-                              {file.wordCount.toLocaleString('vi-VN')} từ
-                            </div>
-                          </div>
-                        </div>
+                <>
+                  {/* Batch Summary & Quick Bulk Assign */}
+                  <div className="rounded-xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/65 dark:border-[#2A2A2A] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] p-3 space-y-2 text-xs">
+                    <div className="font-mono tabular-nums text-[11px] text-[#5D4E3B] dark:text-[#D4D4D8]">
+                      {queueCounts.arcs} Đại cương · {queueCounts.chapters} Chương · {queueCounts.rules} Luật/Hồ sơ · {queueCounts.ignored} Chưa rõ
+                    </div>
+                    {queueCounts.ignored > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() =>
-                            setQueuedFiles((prev) => prev.filter((item) => item.id !== file.id))
+                            setQueuedFiles((prev) =>
+                              prev.map((f) =>
+                                f.target === 'ignore' ? { ...f, target: 'arc_outline' } : f,
+                              ),
+                            )
                           }
-                          className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:bg-red-500/10 cursor-pointer shrink-0"
-                          aria-label={`Gỡ ${file.name}`}
+                          className="min-h-[38px] px-3 rounded-xl border sepia:border-[#C89B54]/45 sepia:bg-[#FAF5E8] sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:bg-[#1A1A1A] dark:text-[#93C5FD] text-[11px] font-semibold nf-tap cursor-pointer"
                         >
-                          <X className="w-3.5 h-3.5" />
+                          Gán hết làm Đại cương ({queueCounts.ignored})
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            setQueuedFiles((prev) =>
+                              prev.map((f) =>
+                                f.target === 'ignore' ? { ...f, target: 'chapter_batch' } : f,
+                              ),
+                            )
+                          }
+                          className="min-h-[38px] px-3 rounded-xl border sepia:border-[#C89B54]/45 sepia:bg-[#FAF5E8] sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:bg-[#1A1A1A] dark:text-[#93C5FD] text-[11px] font-semibold nf-tap cursor-pointer"
+                        >
+                          Gán hết làm Chương ({queueCounts.ignored})
                         </button>
                       </div>
+                    )}
+                    <label className="flex items-center gap-2 pt-0.5 text-[11.5px] text-[#231B12] dark:text-[#ECECEC] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={overwriteExisting}
+                        onChange={(e) => setOverwriteExisting(e.target.checked)}
+                        className="w-4 h-4 accent-[#C89B54] dark:accent-[#3B82F6] shrink-0"
+                      />
+                      <span>Ghi đè bản cũ (tự chụp sao lưu trước)</span>
+                    </label>
+                  </div>
 
-                      <div className="flex items-center gap-2 pl-6">
-                        <select
-                          value={file.target}
-                          disabled={busy}
-                          onChange={(e) => {
-                            const nextTarget = e.target.value;
-                            setQueuedFiles((prev) =>
-                              prev.map((item) =>
-                                item.id === file.id ? { ...item, target: nextTarget } : item,
-                              ),
-                            );
-                          }}
-                          className="flex-1 min-w-0 min-h-[36px] px-2.5 rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#171717] oled:border-[#2F2F2F] oled:bg-black text-xs text-[#231B12] dark:text-[#F3F3F3]"
-                        >
-                          {TARGET_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                        {file.target === 'codex_01' && (
+                  {/* Coverage Warnings */}
+                  {coverageWarnings.length > 0 && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 text-xs text-amber-900 dark:text-amber-200">
+                      <div className="flex items-center gap-1.5 font-semibold">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>Cảnh báo độ phủ ({coverageWarnings.length} tệp)</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {coverageWarnings.slice(0, 3).map(({ file, report }) => (
+                          <div key={file.id} className="text-[11px] leading-snug space-y-1">
+                            <div className="font-medium truncate">{file.name}</div>
+                            <div className="opacity-90">{report.message}</div>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = coverageWarnings[0].file;
+                          onClose();
+                          onOpenCodexDiff({
+                            mode: 'ai_freeform',
+                            fileName: target.name,
+                            rawText: target.rawText,
+                          });
+                        }}
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-amber-600/40 sepia:bg-[#FAF5E8] dark:bg-[#1A1A1A] text-[11px] font-semibold nf-tap cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span>Mở AI Đọc Hiểu cho tệp này →</span>
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="divide-y sepia:divide-[#E2D6BC] dark:divide-[#262626] oled:divide-[#262626] border-y sepia:border-[#E2D6BC] dark:border-[#262626] oled:border-[#262626]">
+                    {queuedFiles.map((file) => (
+                      <div key={file.id} className="py-2.5 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex items-start gap-2">
+                            <FileText className="w-4 h-4 mt-0.5 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-[#231B12] dark:text-[#F5F5F5] truncate">
+                                {file.name}
+                              </div>
+                              <div className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#9CA3AF]">
+                                {file.wordCount.toLocaleString('vi-VN')} từ
+                              </div>
+                            </div>
+                          </div>
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => handleOpenCodexDiffForFile(file)}
-                            className="min-h-[36px] px-2.5 rounded-xl border sepia:border-[#C89B54]/45 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:text-[#60A5FA] text-[11px] font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+                            onClick={() =>
+                              setQueuedFiles((prev) => prev.filter((item) => item.id !== file.id))
+                            }
+                            className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:bg-red-500/10 cursor-pointer shrink-0"
+                            aria-label={`Gỡ ${file.name}`}
                           >
-                            Duyệt Diff →
+                            <X className="w-3.5 h-3.5" />
                           </button>
-                        )}
+                        </div>
+
+                        <div className="flex items-center gap-2 pl-6">
+                          <select
+                            value={file.target}
+                            disabled={busy}
+                            onChange={(e) => {
+                              const nextTarget = e.target.value;
+                              setQueuedFiles((prev) =>
+                                prev.map((item) =>
+                                  item.id === file.id ? { ...item, target: nextTarget } : item,
+                                ),
+                              );
+                            }}
+                            className="flex-1 min-w-0 min-h-[36px] px-2.5 rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#171717] oled:border-[#2F2F2F] oled:bg-black text-xs text-[#231B12] dark:text-[#F3F3F3]"
+                          >
+                            {TARGET_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          {file.target === 'codex_01' && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleOpenCodexDiffForFile(file)}
+                              className="min-h-[36px] px-2.5 rounded-xl border sepia:border-[#C89B54]/45 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:text-[#60A5FA] text-[11px] font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+                            >
+                              Duyệt Diff →
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                </>
               )}
 
               {has00bFile && (
@@ -558,7 +757,7 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
               {busy ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span>Đang sao lưu &amp; nạp...</span>
+                  <span>{progressText || 'Đang sao lưu & nạp...'}</span>
                 </>
               ) : (
                 <>

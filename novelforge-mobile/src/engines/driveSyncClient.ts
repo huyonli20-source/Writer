@@ -1,7 +1,7 @@
 import type { DriveBridgeConfig, DriveSyncMode } from '../types/database';
 import { clearStoredAppPin, getStoredAppPin, PIN_REQUIRED_EVENT } from './aiClient';
 
-export type DriveDocType = 'rule_doc' | 'arc_outline' | 'codex_01' | 'other';
+export type DriveDocType = 'rule_doc' | 'arc_outline' | 'codex_01' | 'chapter' | 'other';
 
 export interface DriveFileItem {
   id: string;
@@ -341,12 +341,38 @@ export async function signInGoogleDrive(clientIdInput: string): Promise<GoogleDr
  * Frontend mirror of classifyDriveDoc_ in google_apps_script_bridge.gs
  * so both OAuth mode and older Apps Script deployments show accurate badges.
  */
+function slugifyArcKey(rawName: string): string {
+  const withoutExt = rawName.replace(/\.(md|markdown|txt)$/i, '').trim();
+  const numMatch = withoutExt.match(
+    /^(?:arc|chặng|chang|tiểu\s*chặng|tieu\s*chang|đại\s*cương|dai\s*cuong|đề\s*cương|de\s*cuong|quyển|quyen|tập|tap)[\s._-]*(\d+(?:\.\d+[a-z]?)?)/i,
+  );
+  if (numMatch) {
+    return `ARC_${numMatch[1].toUpperCase()}`;
+  }
+  const slug = withoutExt
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase()
+    .slice(0, 32);
+  return slug ? `ARC_${slug}` : 'ARC_OUTLINE';
+}
+
 export function classifyDriveFileName(name: string): {
   docType: DriveDocType;
   suggestedKey: string | null;
 } {
   const raw = String(name || '').trim();
   const lower = raw.toLowerCase();
+
+  // Chapter detection FIRST so chapter names containing "Bước 3" or "step 2" are never misclassified as skills
+  const chapterMatch = raw.match(/^(?:Ch(?:ương|uong|\.)|Chapter)[\s._-]*(\d+)\b/i);
+  if (chapterMatch) {
+    return { docType: 'chapter', suggestedKey: `ch_${Number(chapterMatch[1])}` };
+  }
 
   if (/^00a[\s._-]/i.test(raw) || lower.startsWith('00a')) {
     return { docType: 'rule_doc', suggestedKey: '00a' };
@@ -397,14 +423,25 @@ export function classifyDriveFileName(name: string): {
   if (/^01[\s._-]/i.test(raw)) {
     return { docType: 'codex_01', suggestedKey: '01.' };
   }
+
+  // Numbered arc outlines: 03., 04., 05.1a, 12.2b, ..., 99., 100. (exclude 00*, 01.*, 02.*)
   const arcMatch = raw.match(/^(\d{2,3}(?:\.\d+[a-z]?)?\.?)[\s._-]/i);
   if (arcMatch) {
     let code = arcMatch[1];
-    if (code === '03' || code === '100') code = `${code}.`;
-    if (code.startsWith('03') || code.startsWith('05') || code.startsWith('100')) {
+    const baseNum = Number(code.split('.')[0]);
+    if (baseNum >= 3 && baseNum <= 999) {
+      if (!code.includes('.') && !code.endsWith('.')) {
+        code = `${code}.`;
+      }
       return { docType: 'arc_outline', suggestedKey: code };
     }
   }
+
+  // Prefixed arc outlines: Arc ..., Chặng ..., Tiểu chặng ..., Đại cương ..., Đề cương ..., Quyển ..., Tập ...
+  if (/^(?:arc|chặng|chang|tiểu\s*chặng|tieu\s*chang|đại\s*cương|dai\s*cuong|đề\s*cương|de\s*cuong|quyển|quyen|tập|tap)[\s._-]/i.test(raw)) {
+    return { docType: 'arc_outline', suggestedKey: slugifyArcKey(raw) };
+  }
+
   return { docType: 'other', suggestedKey: null };
 }
 
@@ -497,35 +534,58 @@ async function listDriveFilesOAuth(
     clauses.push(`name contains '${escapeDriveQueryValue(query.trim())}'`);
   }
 
-  const params = new URLSearchParams({
-    q: clauses.join(' and '),
-    fields: 'files(id,name,mimeType,modifiedTime,size,webViewLink)',
-    orderBy: 'modifiedTime desc',
-    pageSize: '100',
-    supportsAllDrives: 'true',
-    includeItemsFromAllDrives: 'true',
-  });
+  const rawFiles: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    modifiedTime?: string;
+    size?: string;
+    webViewLink?: string;
+  }> = [];
 
-  const res = await driveApiFetch(
-    `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
-  );
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Không thể tải danh sách Drive (${res.status}): ${errText.slice(0, 180)}`);
+  let pageToken: string | undefined;
+  const maxPages = 5;
+  for (let page = 0; page < maxPages; page += 1) {
+    const params = new URLSearchParams({
+      q: clauses.join(' and '),
+      fields: 'nextPageToken,files(id,name,mimeType,modifiedTime,size,webViewLink)',
+      orderBy: 'modifiedTime desc',
+      pageSize: '100',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    if (pageToken) {
+      params.set('pageToken', pageToken);
+    }
+
+    const res = await driveApiFetch(
+      `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+    );
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Không thể tải danh sách Drive (${res.status}): ${errText.slice(0, 180)}`);
+    }
+
+    const data = (await res.json()) as {
+      nextPageToken?: string;
+      files?: Array<{
+        id: string;
+        name: string;
+        mimeType: string;
+        modifiedTime?: string;
+        size?: string;
+        webViewLink?: string;
+      }>;
+    };
+
+    if (Array.isArray(data.files) && data.files.length > 0) {
+      rawFiles.push(...data.files);
+    }
+    pageToken = data.nextPageToken || undefined;
+    if (!pageToken) break;
   }
 
-  const data = (await res.json()) as {
-    files?: Array<{
-      id: string;
-      name: string;
-      mimeType: string;
-      modifiedTime?: string;
-      size?: string;
-      webViewLink?: string;
-    }>;
-  };
-
-  const files: DriveFileItem[] = (data.files ?? []).map((f) => {
+  const files: DriveFileItem[] = rawFiles.map((f) => {
     const cls = classifyDriveFileName(f.name);
     return {
       id: f.id,
@@ -598,11 +658,15 @@ async function readDriveDocMarkdownOAuth(fileId: string): Promise<DriveDocMarkdo
   };
 }
 
-async function readBatchDriveDocsOAuth(fileIds: string[]): Promise<DriveBatchReadResult> {
+async function readBatchDriveDocsOAuth(
+  fileIds: string[],
+  onProgress?: (completed: number, total: number) => void,
+): Promise<DriveBatchReadResult> {
   const docs: DriveDocMarkdownResult[] = [];
   const errors: Array<{ fileId: string; error: string }> = [];
 
   const concurrency = 4;
+  let completed = 0;
   for (let i = 0; i < fileIds.length; i += concurrency) {
     const chunk = fileIds.slice(i, i + concurrency);
     const results = await Promise.allSettled(
@@ -618,6 +682,8 @@ async function readBatchDriveDocsOAuth(fileIds: string[]): Promise<DriveBatchRea
         });
       }
     });
+    completed += chunk.length;
+    onProgress?.(Math.min(completed, fileIds.length), fileIds.length);
   }
 
   return { count: docs.length, docs, errors };
@@ -816,30 +882,49 @@ export async function readDriveDocMarkdown(
   return { ...res, docType: cls.docType, suggestedKey: cls.suggestedKey };
 }
 
+const APPS_SCRIPT_BATCH_SIZE = 18;
+
 export async function readBatchDriveDocs(
   config: DriveBridgeConfig | undefined,
   fileIds: string[],
+  onProgress?: (completed: number, total: number) => void,
 ): Promise<DriveBatchReadResult> {
   if (resolveDriveSyncMode(config) === 'oauth') {
-    return readBatchDriveDocsOAuth(fileIds);
+    return readBatchDriveDocsOAuth(fileIds, onProgress);
   }
-  const res = await callDriveSyncProxy<DriveBatchReadResult>(
-    {
-      action: 'read_batch_markdown',
-      fileIds,
-    },
-    config,
-  );
-  return {
-    count: res.count ?? 0,
-    errors: res.errors ?? [],
-    docs: (res.docs ?? []).map((doc) => {
+
+  const allDocs: DriveDocMarkdownResult[] = [];
+  const allErrors: Array<{ fileId: string; error: string }> = [];
+  let completed = 0;
+
+  for (let i = 0; i < fileIds.length; i += APPS_SCRIPT_BATCH_SIZE) {
+    const chunk = fileIds.slice(i, i + APPS_SCRIPT_BATCH_SIZE);
+    const res = await callDriveSyncProxy<DriveBatchReadResult>(
+      {
+        action: 'read_batch_markdown',
+        fileIds: chunk,
+      },
+      config,
+    );
+    const normalizedDocs = (res.docs ?? []).map((doc) => {
       const cls =
         doc.docType && doc.docType !== 'other'
           ? { docType: doc.docType, suggestedKey: doc.suggestedKey ?? null }
           : classifyDriveFileName(doc.name);
       return { ...doc, docType: cls.docType, suggestedKey: cls.suggestedKey };
-    }),
+    });
+    allDocs.push(...normalizedDocs);
+    if (Array.isArray(res.errors) && res.errors.length > 0) {
+      allErrors.push(...res.errors);
+    }
+    completed += chunk.length;
+    onProgress?.(Math.min(completed, fileIds.length), fileIds.length);
+  }
+
+  return {
+    count: allDocs.length,
+    errors: allErrors,
+    docs: allDocs,
   };
 }
 

@@ -52,9 +52,15 @@ function unescapeGoogleDocsMd(input: string): string {
 }
 
 function parseEra(raw: string, fallbackEra: ArcEra = 'Kỷ Nguyên I'): ArcEra {
-  if (/kỷ\s*nguyên\s*iii|era\s*3|era\s*iii/i.test(raw)) return 'Kỷ Nguyên III';
-  if (/kỷ\s*nguyên\s*ii(?!i)|era\s*2|era\s*ii(?!i)/i.test(raw)) return 'Kỷ Nguyên II';
-  if (/kỷ\s*nguyên\s*i(?!i)|era\s*1|era\s*i(?!i)/i.test(raw)) return 'Kỷ Nguyên I';
+  const cleaned = unescapeGoogleDocsMd(raw)
+    .replace(/^(?:Era|Quyển|Tập|Phần)\s*:\s*/i, '')
+    .trim();
+  if (/kỷ\s*nguyên\s*iii|era\s*3|era\s*iii/i.test(cleaned)) return 'Kỷ Nguyên III';
+  if (/kỷ\s*nguyên\s*ii(?!i)|era\s*2|era\s*ii(?!i)/i.test(cleaned)) return 'Kỷ Nguyên II';
+  if (/kỷ\s*nguyên\s*i(?!i)|era\s*1|era\s*i(?!i)/i.test(cleaned)) return 'Kỷ Nguyên I';
+  if (cleaned.length >= 2 && cleaned.length <= 60) {
+    return cleaned;
+  }
   return fallbackEra;
 }
 
@@ -518,7 +524,7 @@ export function parseV2ArcMarkdown(
     }
 
     if (!currentSection) {
-      const eraMatch = line.match(/^Era\s*:\s*(.+)$/i);
+      const eraMatch = line.match(/^(?:Era|Quyển|Tập|Phần)\s*:\s*(.+)$/i);
       if (eraMatch) {
         era = parseEra(eraMatch[1], era);
         continue;

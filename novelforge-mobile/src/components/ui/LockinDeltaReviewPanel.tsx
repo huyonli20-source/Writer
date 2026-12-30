@@ -295,8 +295,11 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
         >
           <CheckboxBox checked={selection.includeRpg} />
           <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="text-[11.5px] font-semibold text-[#231B12] dark:text-[#F3F3F3]">
-              Biến động Chỉ số &amp; Kho đồ RPG
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11.5px] font-semibold text-[#231B12] dark:text-[#F3F3F3]">
+                Biến động Chỉ số &amp; Kho đồ RPG
+              </span>
+              <EvidenceBadge verified={delta.rpg_delta.verified_in_draft} />
             </div>
             <div className="flex flex-wrap gap-1">
               {rpgBadges.map((b, i) => (
@@ -488,11 +491,12 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
               >
                 <CheckboxBox checked={checked} />
                 <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="text-[11px] font-medium text-[#231B12] dark:text-[#F3F3F3]">
-                    <span className="font-mono sepia:text-[#8C5E1A] dark:text-[#60A5FA] mr-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#231B12] dark:text-[#F3F3F3]">
+                    <span className="font-mono sepia:text-[#8C5E1A] dark:text-[#60A5FA]">
                       {mark.cluster_id}
                     </span>
                     <span>→ {mark.new_status}</span>
+                    <EvidenceBadge verified={mark.verified_in_draft} />
                   </div>
                   {mark.evidence_quote && (
                     <p className="text-[10.5px] italic text-[#6F5F4B] dark:text-[#A1A1AA] border-l-2 sepia:border-[#C89B54]/60 dark:border-[#3B82F6]/60 pl-2 leading-snug">

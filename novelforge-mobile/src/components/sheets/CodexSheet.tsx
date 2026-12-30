@@ -95,6 +95,12 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     setInternalSubTab(initialSubTab);
   }, [initialSubTab]);
 
+  useEffect(() => {
+    setEditingEntry(null);
+    setExpandedCodexIds(new Set());
+    setJumpRequest(null);
+  }, [projectId]);
+
   const changeSubTab = (nextTab: CodexSubTab) => {
     setInternalSubTab(nextTab);
     onSubTabChange?.(nextTab);
