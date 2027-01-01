@@ -6,6 +6,62 @@ function unescapeGdocMd(text: string): string {
     .replace(/\\([[\]()\-_+~&>#.:!])/g, '$1');
 }
 
+const GEM_WORKFLOW_META_RX =
+  /\bGem\s*0?[1-6][A-Z]?\b|TỆP\s+CHỈ\s+ĐỌC|CẤM\s+skill\s+khóa\s+sổ|CẤM\s+NẠP\s+KHI\s+VIẾT|TUYỆT\s+ĐỐI\s+KHÔNG\s+(?:nạp|gắn)\s+(?:vào|ở)\s+Gem|CHỈ\s+(?:DÙNG|NẠP)\s+(?:CHO|Ở)\s+GEM/i;
+
+/**
+ * Strips Gem / Drive-only workflow meta notes from Story Bible Markdown (00a./00b./00c./00d.)
+ * at compile time without mutating stored rule_docs.content_md or real Canon text.
+ */
+export function stripGemWorkflowMeta(markdown: string): string {
+  if (!markdown || !markdown.trim()) return '';
+  const lines = unescapeGdocMd(markdown).split(/\r?\n/);
+  const kept: string[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      kept.push('');
+      continue;
+    }
+
+    // Rule 1: Drop standalone parenthetical meta lines matching Gem/Drive workflow instructions
+    const unwrapped = trimmed.replace(/^[*_`\s]+|[*_`\s]+$/g, '').trim();
+    if (
+      unwrapped.startsWith('(') &&
+      unwrapped.endsWith(')') &&
+      GEM_WORKFLOW_META_RX.test(unwrapped)
+    ) {
+      continue;
+    }
+
+    // Rule 2: On heading lines (# ... or 00a./00b./00c./00d. title lines), trim trailing (...) matching GEM_WORKFLOW_META_RX
+    const isDocHeading =
+      /^#{1,4}\s+/.test(trimmed) ||
+      /^(?:\*\*)?00[a-d]\.?\s+/i.test(trimmed);
+    if (isDocHeading) {
+      const cleanedHeading = rawLine
+        .replace(/\s*\([^)]*\)\s*/g, (paren) =>
+          GEM_WORKFLOW_META_RX.test(paren) ? ' ' : paren,
+        )
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\s+$/g, '');
+      if (cleanedHeading.trim()) {
+        kept.push(cleanedHeading);
+      }
+      continue;
+    }
+
+    // Rule 3: Preserve all real Canon lines and normal parentheticals intact
+    kept.push(rawLine);
+  }
+
+  return kept
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function escapeRegexLiteral(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -1150,18 +1206,28 @@ export interface Extracted00bResult {
  * derives trigger terms from headings & bold sub-terms, and returns ONLY verbatim matching branches.
  * Adding new mechanics to 00b. automatically works with zero code changes!
  */
+function isEmpty00bIntroSection(sec: MarkdownSection, maxFallbackLen: number): boolean {
+  if (sec.heading !== 'Mở đầu') return false;
+  const nonTitleLines = sec.fullText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !/^#{1,4}\s+/.test(l) && !/^(?:\*\*)?00b\.?\s+/i.test(l));
+  if (nonTitleLines.length === 0) return true;
+  return sec.fullText.length < maxFallbackLen;
+}
+
 export function extractRelevant00bBranches(
   doc00bMd: string,
   contextText: string,
   maxChars = 6500,
 ): Extracted00bResult {
-  const trimmed = unescapeGdocMd(doc00bMd).trim();
+  const trimmed = stripGemWorkflowMeta(doc00bMd);
   if (!trimmed) {
     return { text: '', matchedHeadings: [], totalBranches: 0, reductionPct: 0 };
   }
 
   const sections = splitIntoGranularBranches(trimmed).filter(
-    (s) => !(s.heading === 'Mở đầu' && s.fullText.length < 500),
+    (s) => !isEmpty00bIntroSection(s, 500),
   );
   // If 00b. is short or flat (<= 2 branches), keep it intact verbatim
   if (sections.length <= 2 || trimmed.length <= 1600) {
@@ -1266,11 +1332,11 @@ function slugifyLawCode(raw: string): string {
  * Supports re-importing updated 00b. documents via diffLawCodexImport().
  */
 export function parse00bMarkdownToLawItems(markdown: string): ParsedLawCodexItem[] {
-  const trimmed = unescapeGdocMd(markdown || '').trim();
+  const trimmed = stripGemWorkflowMeta(markdown || '');
   if (!trimmed) return [];
 
   const branches = splitIntoGranularBranches(trimmed).filter(
-    (s) => !(s.heading === 'Mở đầu' && s.fullText.length < 300),
+    (s) => !isEmpty00bIntroSection(s, 300),
   );
   const usedCodes = new Set<string>();
   const items: ParsedLawCodexItem[] = [];

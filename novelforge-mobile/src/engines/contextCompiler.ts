@@ -27,6 +27,7 @@ import {
   extractRelevant00bBranches,
   extractSemantic00dMarkdown,
   splitMarkdownByHeadings,
+  stripGemWorkflowMeta,
 } from './ruleDocParser';
 
 export interface CompileContextInput {
@@ -577,7 +578,11 @@ function findDoc(ruleDocs: RuleDocRecord[], key: RuleDocKey): RuleDocRecord | un
 function getDocText(ruleDocs: RuleDocRecord[], key: RuleDocKey): string {
   const doc = findDoc(ruleDocs, key);
   if (!doc) return '';
-  return `[${doc.doc_key.toUpperCase()} · ${doc.title}]\n${doc.content_md.trim()}`;
+  const body =
+    key === '00a' || key === '00b' || key === '00c' || key === '00d'
+      ? stripGemWorkflowMeta(doc.content_md)
+      : doc.content_md.trim();
+  return `[${doc.doc_key.toUpperCase()} · ${doc.title}]\n${body}`;
 }
 
 function buildSemanticOnly00dSubset(ruleDocs: RuleDocRecord[]): string {

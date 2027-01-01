@@ -118,7 +118,9 @@ import {
   parse00cMarkdownToRules,
   parse00dMarkdownToRules,
   splitIntoGranularBranches,
+  stripGemWorkflowMeta,
 } from '../src/engines/ruleDocParser';
+import { buildInlineQuickEditPrompt } from '../src/engines/inlineQuickEdit';
 import {
   applyArc03StatusMarks,
   buildSection1SyncPayload,
@@ -7999,6 +8001,112 @@ describe('Phase 3 Upgrade: LockinDelta timeline/age bump, contiguous Tone groupi
     assert.ok(compiledMaint.layer3.includes('Nhãn cũ "Mốc 0–6" còn sót (cần đổi sang "Giai đoạn 0–6"): 1 (00a.)'));
   });
 });
+
+describe('stripGemWorkflowMeta & 00b intro guard', () => {
+  it('strips Gem/Drive-only workflow notes from 00a/00b/00c/00d while preserving real Canon parentheticals', () => {
+    const raw00a = `00a. LUẬT CỨNG THẾ GIỚI
+(TỆP CHỈ ĐỌC — 100% Canon dùng hằng chương; CẤM skill khóa sổ sửa. Nạp ở Dàn ý, Viết & Soi Logic [TUYỆT ĐỐI KHÔNG gắn 01. khi Viết ở Gem 02]. [chỉ nạp ở Gem 01] [chỉ nạp ở Gem 03B].)
+* Chỉ số gốc: (Người thường = 5), kỹ năng đạt (cấp 5 [max]).
+* Mốc cảnh giới: Ảnh Kiếm Sĩ (Sơ cấp — Tam Giai).`;
+
+    const cleaned00a = stripGemWorkflowMeta(raw00a);
+    assert.ok(cleaned00a.includes('00a. LUẬT CỨNG THẾ GIỚI'));
+    assert.ok(!cleaned00a.includes('TỆP CHỈ ĐỌC'));
+    assert.ok(!cleaned00a.includes('Gem 01'));
+    assert.ok(!cleaned00a.includes('Gem 02'));
+    assert.ok(!cleaned00a.includes('Gem 03B'));
+    assert.ok(!cleaned00a.includes('CẤM skill khóa sổ'));
+    assert.ok(cleaned00a.includes('(Người thường = 5)'));
+    assert.ok(cleaned00a.includes('(cấp 5 [max])'));
+    assert.ok(cleaned00a.includes('(Sơ cấp — Tam Giai)'));
+
+    const raw00b = `00b. SỔ LUẬT NỀN (TẦNG A — CHỈ DÙNG CHO GEM 01 LÊN DÀN Ý & GEM 03 SOI LOGIC; CẤM NẠP KHI VIẾT BẢN THẢO)
+(TỆP CHỈ ĐỌC — CẤM skill khóa sổ chỉnh sửa.)
+## I. HỆ THỐNG NĂNG LỰC
+- Linh Hoàn (xem 00b.) có tối đa 3 lớp.`;
+    const cleaned00b = stripGemWorkflowMeta(raw00b);
+    assert.ok(cleaned00b.startsWith('00b. SỔ LUẬT NỀN'));
+    assert.ok(!cleaned00b.includes('GEM 01'));
+    assert.ok(!cleaned00b.includes('TỆP CHỈ ĐỌC'));
+    assert.ok(cleaned00b.includes('Linh Hoàn (xem 00b.)'));
+
+    const raw00c = `(Tệp 100% từ điển tích cực — CHỈ dùng cho Gem 01 Lên Dàn Ý; TUYỆT ĐỐI KHÔNG nạp vào Gem 02 Viết Bản Thảo.)
+* Thuật ngữ chuẩn: ấn tín, đại sảnh đá`;
+    assert.ok(!stripGemWorkflowMeta(raw00c).includes('Gem 01'));
+    assert.ok(stripGemWorkflowMeta(raw00c).includes('ấn tín, đại sảnh đá'));
+
+    const raw00d = `(Nguồn chân lý duy nhất — chuyên dụng cho Gem 03B Soi Văn. TUYỆT ĐỐI KHÔNG nạp vào Gem 02 Viết Bản Thảo.)
+* "ký chủ" -> "chủ nhân"`;
+    assert.ok(!stripGemWorkflowMeta(raw00d).includes('Gem 03B'));
+    assert.ok(stripGemWorkflowMeta(raw00d).includes('"ký chủ" -> "chủ nhân"'));
+  });
+
+  it('prevents parse00bMarkdownToLawItems from emitting junk LAW_* cards from long Gem intro notes', () => {
+    const padMeta = 'Ghi chú nội bộ dành cho Gem 01 và Gem 03B khi tra cứu luật nền và đối chiếu chéo. '.repeat(6);
+    const md00b = `00b. SỔ LUẬT NỀN (TẦNG A — CHỈ DÙNG CHO GEM 01 LÊN DÀN Ý; CẤM NẠP KHI VIẾT BẢN THẢO)
+(${padMeta} TỆP CHỈ ĐỌC — CẤM skill khóa sổ chỉnh sửa.)
+
+## I. Hệ thống Linh Hoàn
+- Tầm hiệu lực tối đa 20 mét, không vượt quá 3 lớp phòng hộ.
+`;
+    const items = parse00bMarkdownToLawItems(md00b);
+    assert.ok(
+      !items.some((i) => i.code.includes('00B') || i.name.includes('SỔ LUẬT NỀN')),
+      `must not create junk LAW_* card from 00b intro, got: ${items.map((i) => i.code).join(', ')}`,
+    );
+    assert.ok(items.some((i) => i.name.includes('Linh Hoàn')));
+  });
+
+  it('strips Gem meta from Layer 1 and keeps compileThreeLayerContext byte-identical with buildInlineQuickEditPrompt', () => {
+    const seed = cloneSeed();
+    const polluted00a = {
+      ...seed.rule_docs.find((d) => d.doc_key === '00a')!,
+      content_md: `(TỆP CHỈ ĐỌC — CẤM skill khóa sổ. TUYỆT ĐỐI KHÔNG gắn 01. khi Viết ở Gem 02.)\n* Quy tắc Canon: (Người thường = 5).`,
+    };
+    const ruleDocs = seed.rule_docs.map((d) => (d.doc_key === '00a' ? polluted00a : d));
+
+    const s1 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      stepKey: 'step1_outline',
+      fogOfWarEnabled: true,
+    });
+    const s3 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      stepKey: 'step3_draft',
+      fogOfWarEnabled: true,
+    });
+    const quickEdit = buildInlineQuickEditPrompt({
+      action: 'rewrite',
+      selectedText: 'Ryan bước vào đại sảnh.',
+      ruleDocs,
+      chapterNum: seed.chapters[0].chapter_num,
+      toneKey: 'tone_1',
+    });
+
+    assert.ok(!s1.layer1FrozenCachePrefix.includes('Gem 02'));
+    assert.ok(!s1.layer1FrozenCachePrefix.includes('TỆP CHỈ ĐỌC'));
+    assert.ok(!s3.layer1FrozenCachePrefix.includes('Gem 02'));
+    assert.ok(!s3.layer1FrozenCachePrefix.includes('TỆP CHỈ ĐỌC'));
+    assert.ok(s1.layer1FrozenCachePrefix.includes('(Người thường = 5)'));
+    assert.equal(s1.layer1FrozenCachePrefix, s3.layer1FrozenCachePrefix);
+    assert.equal(s1.layer1FrozenCachePrefix, quickEdit.layer1FrozenPrefix);
+  });
+});
+
 
 
 

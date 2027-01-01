@@ -7,6 +7,7 @@ import type { PipelineStepLog } from '../types/pipeline';
 import { invokeAIProxy } from './aiClient';
 import { extractCompactToneHeader } from './contextCompiler';
 import { getStepSlot } from './pipelineEngine';
+import { stripGemWorkflowMeta } from './ruleDocParser';
 import { countWords } from './tier1Linter';
 
 export type InlineQuickEditAction =
@@ -81,7 +82,7 @@ export function buildInlineQuickEditPrompt(
 
   const doc00a = ruleDocs.find((d) => d.doc_key === '00a');
   const layer1FrozenPrefix = doc00a
-    ? `[00A · ${doc00a.title}]\n${doc00a.content_md.trim()}`
+    ? `[00A · ${doc00a.title}]\n${stripGemWorkflowMeta(doc00a.content_md)}`
     : '';
 
   const trimmedCustom = customInstruction.trim();

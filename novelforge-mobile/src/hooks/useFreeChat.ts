@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invokeAIProxy } from '../engines/aiClient';
+import { stripGemWorkflowMeta } from '../engines/ruleDocParser';
 import type {
   AIProvider,
   ArcOutlineRecord,
@@ -356,7 +357,7 @@ export function useFreeChat({
         const doc00a = ruleDocs.find((d) => d.doc_key === '00a');
         const layer1FrozenPrefix =
           includeStoryContext && doc00a
-            ? `[00A · ${doc00a.title}]\n${doc00a.content_md}`
+            ? `[00A · ${doc00a.title}]\n${stripGemWorkflowMeta(doc00a.content_md)}`
             : '';
 
         let layer2RoleTone =
