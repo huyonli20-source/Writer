@@ -403,7 +403,7 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] p-0 sm:p-4 animate-nf-fade-in"
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 animate-nf-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label="Nhập tài liệu"
@@ -600,7 +600,7 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
                       <div key={file.id} className="py-2.5 space-y-1.5">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex items-start gap-2">
-                            <FileText className="w-4 h-4 mt-0.5 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
+                            <FileText className="w-4 h-4 mt-0.5 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0" />
                             <div className="min-w-0">
                               <div className="text-xs font-medium text-[#231B12] dark:text-[#F5F5F5] truncate">
                                 {file.name}

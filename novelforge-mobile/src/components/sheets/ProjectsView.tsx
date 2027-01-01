@@ -61,6 +61,7 @@ interface ProjectsViewProps {
   onOpenSkills: () => void;
   onOpenRuleLibrary: () => void;
   onOpenGlobalFindReplace?: () => void;
+  hasBottomNav?: boolean;
 }
 
 interface EditorialFormValues {
@@ -298,6 +299,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onOpenSkills,
   onOpenRuleLibrary,
   onOpenGlobalFindReplace,
+  hasBottomNav = false,
 }) => {
   const [filter, setFilter] = useState<'all' | 'active'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -428,7 +430,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   return (
     <div className="min-h-screen flex flex-col nf-canvas-bg">
       {/* Header (ChatGPT Projects style: round = button | Dự án | round + button) */}
-      <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/95 dark:border-[#242424] oled:bg-black/95 oled:border-[#1E1E1E] backdrop-blur-xl">
+      <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/96 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/96 dark:border-[#242424] oled:bg-black/96 oled:border-[#1E1E1E]">
         <div className="max-w-3xl mx-auto h-14 px-3.5 sm:px-6 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -493,7 +495,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 <h2 className="font-display text-lg font-semibold text-[#231B12] dark:text-white">
                   {searchQuery.trim() ? 'Không tìm thấy dự án' : 'Chưa có dự án'}
                 </h2>
-                <p className="text-xs leading-relaxed text-[#7D6C56] dark:text-[#A1A1AA]">
+                <p className="text-xs leading-relaxed text-[#6F5F4B] dark:text-[#A1A1AA]">
                   Mỗi dự án chứa riêng Đại cương, Luật, Hồ sơ Codex và các chương truyện.
                 </p>
               </div>
@@ -541,7 +543,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           </span>
                         </div>
                         {/* 2. Context line */}
-                        <p className="text-[11px] text-[#7D6C56] dark:text-[#A1A1AA] truncate">
+                        <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] truncate">
                           {activeArcTitle ? `${activeArcTitle} · ` : ''}
                           Chương {activeChapterNum} ·{' '}
                           {activeFilteredProject.current_inworld_date || 'Chưa đặt mốc thời gian'}
@@ -552,7 +554,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       <button
                         type="button"
                         onClick={(e) => handleOpenEdit(activeFilteredProject, e)}
-                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7D6C56] dark:text-[#A1A1AA] hover:text-[#8C5E1A] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer"
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-[#8C5E1A] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer"
                         aria-label={`Đổi tên dự án ${activeFilteredProject.title}`}
                       >
                         <Edit3 className="w-4 h-4" />
@@ -561,7 +563,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         <button
                           type="button"
                           onClick={(e) => handleOpenDelete(activeFilteredProject, e)}
-                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7D6C56] dark:text-[#A1A1AA] hover:text-red-500 hover:bg-red-500/10 nf-tap cursor-pointer"
+                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:bg-red-500/10 nf-tap cursor-pointer"
                           aria-label={`Xóa dự án ${activeFilteredProject.title}`}
                         >
                           <Trash2 className="w-4 h-4" />
@@ -788,7 +790,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           <div className="font-display text-sm font-semibold text-[#231B12] dark:text-white truncate">
                             {p.title}
                           </div>
-                          <div className="text-[11px] font-mono tabular-nums text-[#7D6C56] dark:text-[#A1A1AA] truncate">
+                          <div className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] truncate">
                             {s
                               ? `${s.chapterCount} chương · ${formatCompactWords(s.totalWords)} chữ · ${s.codexCount} hồ sơ`
                               : `Chương ${p.current_chapter} · ${p.current_inworld_date || 'Đang tải...'}`}
@@ -799,7 +801,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           <button
                             type="button"
                             onClick={(e) => handleOpenEdit(p, e)}
-                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7D6C56] dark:text-[#A1A1AA] hover:text-[#8C5E1A] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer"
+                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-[#8C5E1A] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer"
                             aria-label={`Đổi tên dự án ${p.title}`}
                           >
                             <Edit3 className="w-4 h-4" />
@@ -808,7 +810,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             <button
                               type="button"
                               onClick={(e) => handleOpenDelete(p, e)}
-                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7D6C56] dark:text-[#A1A1AA] hover:text-red-500 hover:bg-red-500/10 nf-tap cursor-pointer"
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-red-500 hover:bg-red-500/10 nf-tap cursor-pointer"
                               aria-label={`Xóa dự án ${p.title}`}
                             >
                               <Trash2 className="w-4 h-4" />
@@ -843,10 +845,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       </main>
 
       {/* Bottom Pill Search Bar */}
-      <div className="fixed bottom-0 left-0 right-0 z-20 px-4 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sepia:bg-[#F4ECD8]/92 dark:bg-[#141414]/92 oled:bg-black/92 backdrop-blur-xl pointer-events-none">
+      <div
+        className={`fixed left-0 right-0 z-20 px-4 pt-2 sepia:bg-[#F4ECD8]/96 dark:bg-[#141414]/96 oled:bg-black/96 pointer-events-none ${
+          hasBottomNav
+            ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+3.5rem)] pb-2.5 lg:bottom-0 lg:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]'
+            : 'bottom-0 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]'
+        }`}
+      >
         <div className="max-w-3xl mx-auto pointer-events-auto">
           <div className="flex items-center gap-2.5 h-12 px-4 rounded-full border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#212121] oled:border-[#2F2F2F] oled:bg-[#212121] shadow-lg shadow-black/10 dark:shadow-black/50 focus-within:border-[#C89B54] dark:focus-within:border-[#4A4A4A]">
-            <Search className="w-4 h-4 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
+            <Search className="w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0" />
             <input
               type="search"
               value={searchQuery}
@@ -859,7 +867,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="p-1 rounded-full text-[#7D6C56] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                className="p-1 rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                 aria-label="Xóa tìm kiếm"
               >
                 <X className="w-3.5 h-3.5" />
@@ -876,7 +884,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           aria-modal="true"
           aria-label="Tạo dự án mới"
           onClick={() => setCreateOpen(false)}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 sm:p-4"
         >
           <form
             onSubmit={handleSubmitCreate}
@@ -939,7 +947,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 <span className="block font-semibold text-[#231B12] dark:text-white">
                   Kế thừa bộ Kỹ năng (Skills) hiện có
                 </span>
-                <span className="block text-[11px] text-[#7D6C56] dark:text-[#A1A1AA] leading-snug">
+                <span className="block text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] leading-snug">
                   Sao chép các `skill_*` đang dùng (giữ sạch luật `00a–00d`, Đại cương, Hồ sơ &amp; RPG cho riêng truyện mới).
                 </span>
               </span>
@@ -979,7 +987,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           aria-modal="true"
           aria-label="Sửa thông tin dự án"
           onClick={() => setEditingProject(null)}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 sm:p-4"
         >
           <form
             onSubmit={handleSubmitEdit}
@@ -1060,7 +1068,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           onClick={() => {
             if (!deleting) setDeletingProject(null);
           }}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 sm:p-4"
         >
           <form
             onSubmit={handleSubmitDelete}

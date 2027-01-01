@@ -181,7 +181,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     <div className="space-y-4">
       {/* Sticky 5 Sub-tabs (hidden when unified inside Hồ sơ & Chặng full-screen view) */}
       {!hideInternalTabBar && (
-        <div className="sticky top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 border-b sepia:border-[#E2D6BC]/80 dark:border-[#242424] oled:border-[#262626] sepia:bg-[#F4ECD8]/95 dark:bg-[#141414]/95 oled:bg-black/95 backdrop-blur-md">
+        <div className="sticky top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 border-b sepia:border-[#E2D6BC]/80 dark:border-[#242424] oled:border-[#262626] sepia:bg-[#F4ECD8]/96 dark:bg-[#141414]/96 oled:bg-black/96">
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap">
             {INTERNAL_TABS.map((tab) => (
               <button

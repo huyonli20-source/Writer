@@ -45,6 +45,7 @@ export interface AgentComposerProps {
   onLockAutoScroll: () => void;
   userNote?: string;
   onUserNoteChange?: (next: string) => void;
+  hasBottomNav?: boolean;
 }
 
 export const AgentComposer: React.FC<AgentComposerProps> = ({
@@ -77,6 +78,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
   onLockAutoScroll,
   userNote: controlledUserNote,
   onUserNoteChange,
+  hasBottomNav = false,
 }) => {
   const [internalUserNote, setInternalUserNote] = useState('');
   const userNote = controlledUserNote ?? internalUserNote;
@@ -124,7 +126,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
     <>
       {/* Dán kết quả chạy ngoài (inline panel above composer when opened) */}
       {showPasteBox && (
-        <div className="shrink-0 border-t sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#252B39] dark:bg-[#1A1A1A]/98 oled:border-[#2A2A2A] oled:bg-[#121212]/98 backdrop-blur-xl px-3 sm:px-4 py-3 z-20 animate-nf-fade-in">
+        <div className="shrink-0 border-t sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#252B39] dark:bg-[#1A1A1A]/98 oled:border-[#2A2A2A] oled:bg-[#121212]/98 px-3 sm:px-4 py-3 z-20 animate-nf-fade-in">
           <div className="max-w-3xl mx-auto space-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-[#231B12] dark:text-[#F5F5F5]">
@@ -158,7 +160,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                 type="button"
                 disabled={!pasteDraft.trim()}
                 onClick={() => void handleApplyExternalPaste()}
-                className="min-h-[36px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 nf-tap cursor-pointer"
+                className="min-h-[36px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:text-white font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8] disabled:opacity-40 nf-tap cursor-pointer"
               >
                 Lưu kết quả
               </button>
@@ -168,7 +170,13 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
       )}
 
       {/* Thanh nhập dưới đáy: sát đáy màn hình kiểu ChatGPT Mobile */}
-      <div className="shrink-0 border-t sepia:border-[#E2D6BC]/80 sepia:bg-[#F4ECD8]/95 dark:border-[#242424] dark:bg-[#141414]/95 oled:border-[#212121] oled:bg-black/95 backdrop-blur-xl px-3 sm:px-4 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] z-20">
+      <div
+        className={`shrink-0 border-t sepia:border-[#E2D6BC]/80 sepia:bg-[#F4ECD8]/98 dark:border-[#242424] dark:bg-[#141414]/98 oled:border-[#212121] oled:bg-black/98 px-3 sm:px-4 pt-2 ${
+          hasBottomNav
+            ? 'pb-2 lg:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]'
+            : 'pb-[calc(env(safe-area-inset-bottom)+0.75rem)]'
+        } z-20`}
+      >
         {studioMode === 'free_chat' ? (
           <div className="max-w-3xl mx-auto">
             <div className="relative flex items-center gap-2 rounded-3xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#212121] oled:border-[#2F2F2F] oled:bg-[#212121] p-1.5 pl-2 shadow-sm">
@@ -192,7 +200,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                 className={`h-10 w-10 rounded-full inline-flex items-center justify-center shrink-0 nf-tap cursor-pointer disabled:opacity-40 ${
                   isFreeChatStreaming
                     ? 'bg-amber-600 text-white'
-                    : 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB]'
+                    : 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:text-white sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8]'
                 }`}
                 aria-label={isFreeChatStreaming ? 'Dừng trả lời' : 'Gửi tin nhắn'}
                 title={isFreeChatStreaming ? 'Dừng trả lời' : 'Gửi tin nhắn'}
@@ -247,10 +255,10 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                 {showPlusMenu && (
                   <>
                     <div
-                      className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px]"
+                      className="fixed inset-0 z-40 bg-black/40"
                       onClick={() => setShowPlusMenu(false)}
                     />
-                    <div className="absolute bottom-13 left-0 z-50 w-60 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3140] dark:bg-[#212121]/98 oled:border-[#2E2E2E] oled:bg-[#141414]/98 backdrop-blur-xl shadow-2xl p-1.5 space-y-0.5 text-xs animate-nf-fade-in">
+                    <div className="absolute bottom-13 left-0 z-50 w-60 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3140] dark:bg-[#212121]/98 oled:border-[#2E2E2E] oled:bg-[#141414]/98 shadow-2xl p-1.5 space-y-0.5 text-xs animate-nf-fade-in">
                       <button
                         type="button"
                         onClick={() => {
@@ -259,7 +267,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                         }}
                         className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
                       >
-                        <Eye className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                        <Eye className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
                         <span>Xem lệnh AI</span>
                       </button>
                       <button
@@ -270,7 +278,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                         }}
                         className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
                       >
-                        <Pin className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                        <Pin className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
                         <span className="truncate">
                           Chọn thẻ nạp cho AI ({loadedCardCount} thẻ)
                         </span>
@@ -286,7 +294,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                         {copiedPrompt ? (
                           <Check className="w-4 h-4 text-emerald-500" />
                         ) : (
-                          <ClipboardCopy className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                          <ClipboardCopy className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
                         )}
                         <span>{copiedPrompt ? 'Đã chép lệnh' : 'Chép lệnh'}</span>
                       </button>
@@ -298,7 +306,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                         }}
                         className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
                       >
-                        <Download className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                        <Download className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
                         <span>Tải lệnh (.txt)</span>
                       </button>
                       <button
@@ -309,7 +317,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                         }}
                         className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-[#1D2230] cursor-pointer"
                       >
-                        <ClipboardPaste className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                        <ClipboardPaste className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
                         <span>Dán kết quả chạy ngoài</span>
                       </button>
                       <div className="my-1 border-t sepia:border-[#E5D9BF] dark:border-[#242B3A]" />
@@ -351,7 +359,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                 className={`h-10 w-10 rounded-full inline-flex items-center justify-center shrink-0 nf-tap cursor-pointer ${
                   isRunning
                     ? 'bg-amber-600 text-white'
-                    : 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB]'
+                    : 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:text-white sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8]'
                 }`}
                 aria-label={isRunning ? 'Dừng AI' : 'Chạy bước AI'}
                 title={isRunning ? 'Dừng AI' : 'Chạy bước AI'}

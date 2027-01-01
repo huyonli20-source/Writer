@@ -370,7 +370,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
   return (
     <div className="min-h-screen flex flex-col nf-canvas-bg">
       {/* Header (Gemini Skills Mobile style: = left | rounded pill [Search | Bot] right) */}
-      <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#E2D6BC]/80 dark:bg-[#141414]/95 dark:border-[#242424] oled:bg-black/95 oled:border-[#1E1E1E] backdrop-blur-xl">
+      <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/96 sepia:border-[#E2D6BC]/80 dark:bg-[#141414]/96 dark:border-[#242424] oled:bg-black/96 oled:border-[#1E1E1E]">
         <div className="max-w-3xl mx-auto h-14 px-3.5 sm:px-6 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -417,7 +417,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
         {searchOpen && (
           <div className="max-w-3xl mx-auto px-4 sm:px-6 pb-3 animate-nf-fade-in">
             <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-full border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] dark:border-[#303030] dark:bg-[#212121] oled:border-[#2F2F2F] oled:bg-[#212121]">
-              <Search className="w-4 h-4 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
+              <Search className="w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0" />
               <input
                 autoFocus
                 type="search"
@@ -431,7 +431,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="p-1 rounded-full text-[#7D6C56] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  className="p-1 rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                   aria-label="Xóa từ khóa tìm kiếm"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -511,7 +511,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
             <p className="text-sm font-medium text-[#231B12] dark:text-white">
               Không tìm thấy kỹ năng phù hợp
             </p>
-            <p className="text-xs text-[#7D6C56] dark:text-[#A1A1AA]">
+            <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
               Thử đổi bộ lọc hoặc xóa từ khóa tìm kiếm.
             </p>
           </div>
@@ -545,7 +545,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
                           {item.label}
                         </span>
                         {!item.hasContent && (
-                          <span className="px-1.5 py-0.5 rounded-full sepia:bg-[#EAE0C8] sepia:text-[#7D6C56] dark:bg-[#262626] dark:text-[#A1A1AA] text-[10px] font-medium whitespace-nowrap shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-full sepia:bg-[#EAE0C8] sepia:text-[#6F5F4B] dark:bg-[#262626] dark:text-[#A1A1AA] text-[10px] font-medium whitespace-nowrap shrink-0">
                             Trống
                           </span>
                         )}
@@ -588,7 +588,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
             aria-modal="true"
             aria-label={`Thao tác cho ${menuItem.label}`}
             onClick={() => setMenuSkillKey(null)}
-            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] sm:p-4"
+            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 sm:p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -601,7 +601,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
                 <div className="text-sm font-semibold text-[#231B12] dark:text-white truncate">
                   {menuItem.label}
                 </div>
-                <div className="text-[11px] font-mono text-[#7D6C56] dark:text-[#A1A1AA] mt-0.5">
+                <div className="text-[11px] font-mono text-[#6F5F4B] dark:text-[#A1A1AA] mt-0.5">
                   {menuItem.key}
                   {menuItem.hasContent ? ` · ${menuItem.wordCount.toLocaleString('vi-VN')} từ` : ' · Chưa có nội dung'}
                 </div>
@@ -664,7 +664,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
               setEditingKey(null);
               setShowDrivePicker(false);
             }}
-            className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] sm:p-4"
+            className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/60 sm:p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -680,7 +680,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
                   <h2 className="font-display text-base font-semibold text-[#231B12] dark:text-white truncate">
                     {editingItem.label}
                   </h2>
-                  <div className="text-[11px] font-mono tabular-nums text-[#7D6C56] dark:text-[#A1A1AA]">
+                  <div className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA]">
                     {editingItem.key} · ~{draftWords.toLocaleString('vi-VN')} từ · ~
                     {draftEstTokens.toLocaleString('vi-VN')} tok
                   </div>
@@ -770,7 +770,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSaveEditor()}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white dark:hover:bg-[#2563EB] text-xs font-semibold disabled:opacity-50 nf-tap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:text-white dark:hover:bg-[#1D4ED8] text-xs font-semibold disabled:opacity-50 nf-tap cursor-pointer"
                 >
                   {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                   <span>{saving ? 'Đang lưu...' : 'Lưu kỹ năng'}</span>
@@ -790,7 +790,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
             aria-modal="true"
             aria-label={`Chạy ${runningItem.label}`}
             onClick={handleCloseRunner}
-            className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] sm:p-4"
+            className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/60 sm:p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -851,7 +851,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleRunMaintenance()}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white dark:hover:bg-[#2563EB] text-xs font-semibold nf-tap cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:text-white dark:hover:bg-[#1D4ED8] text-xs font-semibold nf-tap cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>Chạy kiểm toán</span>

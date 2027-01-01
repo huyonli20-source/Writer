@@ -100,7 +100,7 @@ export const FreeChatThread: React.FC<FreeChatThreadProps> = ({
             <h2 className="font-display text-xl font-semibold tracking-tight text-[#231B12] dark:text-[#F5F5F5]">
               Chat tự do
             </h2>
-            <p className="text-xs text-[#7D6C56] dark:text-[#A1A1AA] leading-relaxed">
+            <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] leading-relaxed">
               Hỏi đáp nhanh, bàn ý tưởng hoặc chỉnh câu văn độc lập với{' '}
               <span className="font-mono text-[#8C5E1A] dark:text-[#60A5FA]">
                 {freeChatModel}
@@ -282,7 +282,7 @@ export const FreeChatThread: React.FC<FreeChatThreadProps> = ({
                           type="button"
                           disabled={savingPremise || !premiseDraftState.text.trim()}
                           onClick={() => void handleConfirmPremisePush(msg.id, 'append')}
-                          className="inline-flex items-center justify-center min-h-[40px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer disabled:opacity-50 sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-[#3B82F6] dark:text-white dark:hover:bg-[#2563EB]"
+                          className="inline-flex items-center justify-center min-h-[40px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer disabled:opacity-50 sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-[#2563EB] dark:text-white dark:hover:bg-[#1D4ED8]"
                         >
                           Nối thêm
                         </button>

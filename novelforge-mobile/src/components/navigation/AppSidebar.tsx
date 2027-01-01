@@ -103,7 +103,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
       icon: PenLine,
       active: activeView === 'write',
       meta: (
-        <span className="font-mono tabular-nums text-[11px] text-[#7D6C56] dark:text-[#7E8594]">
+        <span className="font-mono tabular-nums text-[11px] text-[#6F5F4B] dark:text-[#7E8594]">
           Ch.{activeChapterNum}
         </span>
       ),
@@ -118,7 +118,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
       icon: FolderKanban,
       active: activeView === 'projects',
       meta: (
-        <span className="font-mono tabular-nums text-[11px] text-[#7D6C56] dark:text-[#7E8594]">
+        <span className="font-mono tabular-nums text-[11px] text-[#6F5F4B] dark:text-[#7E8594]">
           {projectsCount}
         </span>
       ),
@@ -171,7 +171,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
       icon: ScrollText,
       active: activeView === 'skills',
       meta: (
-        <span className="font-mono tabular-nums text-[11px] text-[#7D6C56] dark:text-[#7E8594]">
+        <span className="font-mono tabular-nums text-[11px] text-[#6F5F4B] dark:text-[#7E8594]">
           {skillCount}/10
         </span>
       ),
@@ -211,7 +211,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
     >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-[2px] transition-opacity"
+        className="fixed inset-0 bg-black/60 transition-opacity"
         onClick={onClose}
       />
 
@@ -248,7 +248,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
               <div className="font-display text-xs font-semibold text-[#231B12] dark:text-white truncate">
                 {project.title}
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-[#7D6C56] dark:text-[#A1A1AA] truncate">
+              <div className="text-[11px] font-mono tabular-nums text-[#6F5F4B] dark:text-[#A1A1AA] truncate">
                 Ch.{project.current_chapter} · Chạm để đổi dự án
               </div>
             </div>
@@ -284,7 +284,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
           {/* 3. Recent chapters */}
           {recentChapters.length > 0 && (
             <div className="pt-3 border-t sepia:border-[#E2D6BC]/80 dark:border-[#2E2E2E] oled:border-[#2E2E2E] space-y-1">
-              <div className="px-3 pb-1 text-[11px] font-medium text-[#7D6C56] dark:text-[#9E9E9E]">
+              <div className="px-3 pb-1 text-[11px] font-medium text-[#6F5F4B] dark:text-[#9E9E9E]">
                 Chương gần đây
               </div>
               {recentChapters.map((ch) => {
@@ -331,7 +331,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
               onCreateChapter();
               onClose();
             }}
-            className="flex-1 min-h-[44px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-[#3B82F6] dark:text-white dark:hover:bg-[#2563EB] text-xs font-semibold inline-flex items-center justify-center gap-1.5 nf-tap cursor-pointer"
+            className="flex-1 min-h-[44px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#0E1014] sepia:hover:bg-[#d5a962] dark:bg-[#2563EB] dark:text-white dark:hover:bg-[#1D4ED8] text-xs font-semibold inline-flex items-center justify-center gap-1.5 nf-tap cursor-pointer"
           >
             <Plus className="w-4 h-4 shrink-0" />
             <span>Chương mới</span>

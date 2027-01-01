@@ -66,7 +66,7 @@ export class AppErrorBoundary extends React.Component<
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="w-full min-h-[44px] rounded-2xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white oled:bg-[#3B82F6] oled:text-white font-semibold text-sm nf-tap transition cursor-pointer"
+            className="w-full min-h-[44px] rounded-2xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white oled:bg-[#2563EB] oled:text-white font-semibold text-sm nf-tap transition cursor-pointer"
           >
             Tải lại NovelForge
           </button>

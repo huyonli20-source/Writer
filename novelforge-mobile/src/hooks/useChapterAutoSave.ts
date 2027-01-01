@@ -252,23 +252,36 @@ export function useChapterAutoSave({
   }, [adapterRef, clearScheduledSave]);
 
   useEffect(() => {
+    const flushRescueAndSaves = () => {
+      if (pendingChapterSavesRef.current.size > 0) {
+        for (const ch of pendingChapterSavesRef.current.values()) {
+          upsertDraftRescue(ch.id, ch.human_final_draft);
+        }
+      }
+      void flushPendingChapterSaves();
+    };
     const onOnline = () => {
       void flushPendingChapterSaves();
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        void flushPendingChapterSaves();
+        flushRescueAndSaves();
       }
     };
+    const onFreeze = () => {
+      flushRescueAndSaves();
+    };
     const onPageHide = () => {
-      void flushPendingChapterSaves();
+      flushRescueAndSaves();
     };
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('freeze', onFreeze);
     window.addEventListener('pagehide', onPageHide);
     return () => {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('freeze', onFreeze);
       window.removeEventListener('pagehide', onPageHide);
     };
   }, [flushPendingChapterSaves]);

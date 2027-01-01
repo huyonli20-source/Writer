@@ -181,7 +181,7 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
         <button
           type="button"
           onClick={handleOpenNewChapterForm}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] sepia:hover:bg-[#d5a962] dark:bg-[#3B82F6] dark:text-white dark:hover:bg-[#2563EB] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] sepia:hover:bg-[#d5a962] dark:bg-[#2563EB] dark:text-white dark:hover:bg-[#1D4ED8] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
         >
           <FilePlus2 className="w-4 h-4 shrink-0" />
           <span>Chương mới</span>
@@ -251,7 +251,7 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
             </button>
             <button
               type="submit"
-              className="min-h-[44px] px-5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
+              className="min-h-[44px] px-5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
             >
               Tạo chương
             </button>
@@ -384,7 +384,7 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
               <button
                 type="button"
                 onClick={handleOpenNewChapterForm}
-                className="min-h-[44px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
+                className="min-h-[44px] px-5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
               >
                 + Chương mới
               </button>
@@ -436,7 +436,7 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
                     />
                     <button
                       type="submit"
-                      className="min-h-[40px] px-3.5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold shrink-0 cursor-pointer"
+                      className="min-h-[40px] px-3.5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold shrink-0 cursor-pointer"
                     >
                       Lưu
                     </button>
@@ -527,7 +527,7 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
                             await onAssignChapterArc(ch.id, assignTargetArcCode);
                             setAssigningChapterId(null);
                           }}
-                          className="min-h-[40px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+                          className="min-h-[40px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
                         >
                           Gắn
                         </button>

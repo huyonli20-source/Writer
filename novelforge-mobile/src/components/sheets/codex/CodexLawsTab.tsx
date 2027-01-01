@@ -221,7 +221,7 @@ export const CodexLawsTab: React.FC<CodexLawsTabProps> = ({
 
       {/* Search Pill for Laws */}
       <div className="flex items-center gap-2.5 h-11 px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] focus-within:sepia:border-[#C89B54] focus-within:dark:border-[#4A4A4A]">
-        <Search className="w-4 h-4 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
+        <Search className="w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0" />
         <input
           type="search"
           value={lawSearchQuery}
@@ -234,7 +234,7 @@ export const CodexLawsTab: React.FC<CodexLawsTabProps> = ({
           <button
             type="button"
             onClick={() => setLawSearchQuery('')}
-            className="p-1 rounded-full text-[#7D6C56] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            className="p-1 rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
             aria-label="Xóa tìm kiếm luật"
           >
             <X className="w-3.5 h-3.5" />

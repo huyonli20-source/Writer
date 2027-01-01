@@ -5,6 +5,7 @@ import type { LintMatch } from '../../types/linter';
 interface InlineLintPopupProps {
   match: LintMatch | null;
   chapterNum?: number;
+  hasBottomNav?: boolean;
   onApplyReplacement: (match: LintMatch, replacement: string) => void;
   onSaveDefaultSuggestion?: (match: LintMatch, replacement: string) => void | Promise<void>;
   onIgnoreForChapter?: (term: string) => void | Promise<void>;
@@ -15,6 +16,7 @@ interface InlineLintPopupProps {
 export const InlineLintPopup: React.FC<InlineLintPopupProps> = ({
   match,
   chapterNum,
+  hasBottomNav = false,
   onApplyReplacement,
   onSaveDefaultSuggestion,
   onIgnoreForChapter,
@@ -46,7 +48,11 @@ export const InlineLintPopup: React.FC<InlineLintPopupProps> = ({
     <div
       role="dialog"
       aria-label={`Sửa lỗi từ cấm ${match.ruleCode}`}
-      className="fixed bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] lg:bottom-6 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40 rounded-3xl border sepia:border-[#D5C6A5]/90 sepia:bg-[#FAF5E8]/96 dark:border-[#2A303E] dark:bg-[#151923]/96 oled:border-[#2E2E2E] oled:bg-[#0B0D12]/96 backdrop-blur-xl shadow-2xl shadow-black/15 dark:shadow-black/50 p-4 space-y-3 animate-nf-sheet-up"
+      className={`fixed ${
+        hasBottomNav
+          ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+4.25rem)]'
+          : 'bottom-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]'
+      } lg:bottom-6 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40 rounded-3xl border sepia:border-[#D5C6A5]/90 sepia:bg-[#FAF5E8]/98 dark:border-[#2A303E] dark:bg-[#151923]/98 oled:border-[#2E2E2E] oled:bg-[#0B0D12]/98 shadow-2xl shadow-black/15 dark:shadow-black/50 p-4 space-y-3 animate-nf-sheet-up`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
@@ -118,7 +124,7 @@ export const InlineLintPopup: React.FC<InlineLintPopupProps> = ({
           <button
             type="submit"
             disabled={!customRep.trim()}
-            className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-45 nf-tap cursor-pointer"
+            className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-45 nf-tap cursor-pointer"
           >
             Thay
           </button>

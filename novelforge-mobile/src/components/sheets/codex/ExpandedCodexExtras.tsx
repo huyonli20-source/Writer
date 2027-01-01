@@ -176,7 +176,7 @@ export const ExpandedCodexExtras: React.FC<ExpandedCodexExtrasProps> = ({
               <button
                 type="button"
                 onClick={() => void handleSaveProgression()}
-                className="min-h-[34px] px-2.5 rounded-lg sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-[11px] font-semibold nf-tap cursor-pointer"
+                className="min-h-[34px] px-2.5 rounded-lg sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-[11px] font-semibold nf-tap cursor-pointer"
               >
                 Lưu
               </button>

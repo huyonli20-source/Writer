@@ -155,7 +155,7 @@ export const RuleFocusEditorModal: React.FC<RuleFocusEditorModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] p-0 sm:p-4 animate-nf-fade-in"
+      className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 animate-nf-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={`Sửa luật ${doc.title}`}
@@ -292,7 +292,7 @@ export const RuleFocusEditorModal: React.FC<RuleFocusEditorModalProps> = ({
             type="button"
             disabled={saving}
             onClick={handleSaveClick}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50 nf-tap cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50 nf-tap cursor-pointer"
           >
             {saving ? (
               <>

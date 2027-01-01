@@ -282,7 +282,7 @@ export const CodexEntryForm: React.FC<CodexEntryFormProps> = ({
           aria-expanded={showScanSettings}
         >
           <span className="inline-flex items-center gap-2 min-w-0 truncate">
-            <SlidersHorizontal className="w-3.5 h-3.5 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+            <SlidersHorizontal className="w-3.5 h-3.5 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
             <span className="truncate">Cài đặt quét &amp; Liên kết</span>
             {(trackingMode !== 'tracked' ||
               caseSensitive ||
@@ -321,7 +321,7 @@ export const CodexEntryForm: React.FC<CodexEntryFormProps> = ({
                       onClick={() => setTrackingMode(opt.value)}
                       className={`min-h-[40px] px-2 rounded-xl text-[11.5px] font-medium whitespace-nowrap transition-colors nf-tap cursor-pointer border ${
                         active
-                          ? 'sepia:bg-[#C89B54] sepia:text-[#141414] sepia:border-[#C89B54] dark:bg-[#3B82F6] dark:text-white dark:border-[#3B82F6]'
+                          ? 'sepia:bg-[#C89B54] sepia:text-[#141414] sepia:border-[#C89B54] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white dark:border-[#3B82F6]'
                           : 'sepia:bg-[#FAF5E8] sepia:text-[#5D4E3B] sepia:border-[#DFD2B6] dark:bg-[#1E1E1E] dark:text-[#D4D4D8] dark:border-[#2E2E2E] oled:bg-[#141414] oled:border-[#2F2F2F]'
                       }`}
                     >
@@ -500,7 +500,7 @@ export const CodexEntryForm: React.FC<CodexEntryFormProps> = ({
         </button>
         <button
           type="submit"
-          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold cursor-pointer"
         >
           <Save className="w-3.5 h-3.5" />
           <span>Lưu hồ sơ</span>

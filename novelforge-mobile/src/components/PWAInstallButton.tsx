@@ -21,8 +21,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         onClick={install}
         className={`inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
           compact
-            ? 'px-3 py-2 text-xs sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white hover:bg-[#D7AC66]'
-            : 'w-full px-4 py-2.5 text-sm sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white hover:bg-[#D7AC66]'
+            ? 'px-3 py-2 text-xs sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white hover:bg-[#D7AC66]'
+            : 'w-full px-4 py-2.5 text-sm sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white hover:bg-[#D7AC66]'
         }`}
       >
         <Download className="w-4 h-4 shrink-0" />
@@ -47,7 +47,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
 
         {showIOSGuide && (
           <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4"
             role="dialog"
             aria-modal="true"
             aria-label="Hướng dẫn cài đặt ứng dụng trên iOS"
@@ -78,7 +78,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-5 w-full min-h-[48px] rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-sm font-semibold nf-tap cursor-pointer"
+                className="mt-5 w-full min-h-[48px] rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-sm font-semibold nf-tap cursor-pointer"
               >
                 Đã hiểu
               </button>

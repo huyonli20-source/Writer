@@ -369,7 +369,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   return (
     <div className="space-y-4">
       {/* Sticky 5 Sub-Tabs (safe-area aware, horizontal scroll — never clips at 375px) */}
-      <div className="sticky top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 border-b sepia:border-[#E2D6BC]/80 dark:border-[#242424] oled:border-[#262626] sepia:bg-[#F4ECD8]/95 dark:bg-[#141414]/95 oled:bg-black/95 backdrop-blur-md">
+      <div className="sticky top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 border-b sepia:border-[#E2D6BC]/80 dark:border-[#242424] oled:border-[#262626] sepia:bg-[#F4ECD8]/96 dark:bg-[#141414]/96 oled:bg-black/96">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap">
           {(
             [
@@ -430,7 +430,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
               <button
                 type="button"
                 onClick={onApplyAllDeterministicFixes}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
               >
                 <Wand2 className="w-4 h-4 shrink-0" />
                 <span>Áp dụng sửa tự động ({autoFixableCount}) · 0đ</span>
@@ -536,7 +536,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   <button
                     type="button"
                     onClick={onAcceptAllSoftFixes}
-                    className="min-h-[44px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
                   >
                     Chấp nhận tất cả ({pendingSoftCount})
                   </button>
@@ -966,7 +966,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-neutral-900 dark:text-[#F5F5F5]">
-                <FileCode2 className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                <FileCode2 className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
                 <span>Kho luật &amp; Tông (00a–00d · Tông 1–4)</span>
               </div>
               {ruleSavedMsg && (
@@ -1064,7 +1064,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   setRuleSavedMsg(`Đã lưu ${payload.title}`);
                   setTimeout(() => setRuleSavedMsg(null), 1800);
                 }}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5 shrink-0" />
                 <span>Lưu luật</span>
@@ -1219,7 +1219,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                 type="button"
                 disabled={locking}
                 onClick={handleLock}
-                className="w-full min-h-[52px] px-4 py-2 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white flex flex-col items-center justify-center gap-0.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-50 nf-tap cursor-pointer"
+                className="w-full min-h-[52px] px-4 py-2 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:text-white flex flex-col items-center justify-center gap-0.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8] disabled:opacity-50 nf-tap cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2 text-sm font-semibold">
                   <Lock className="w-4 h-4 shrink-0" />
@@ -1246,7 +1246,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           <div className="rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <GitCompare className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                <GitCompare className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
                 <div>
                   <div className="text-xs font-medium text-neutral-900 dark:text-[#F5F5F5]">
                     Nhật ký sửa tay · Tiến hóa 5 chương

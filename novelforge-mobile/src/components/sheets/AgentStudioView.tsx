@@ -78,6 +78,7 @@ interface AgentStudioViewProps {
   onPushToChapterPremise?: (text: string, mode: 'append' | 'replace') => Promise<void>;
   onOpenSidebar: () => void;
   onSwitchToWrite: () => void;
+  hasBottomNav?: boolean;
 }
 
 const parseClusterDisplay = (
@@ -158,6 +159,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onPushToChapterPremise,
   onOpenSidebar,
   onSwitchToWrite,
+  hasBottomNav = false,
 }) => {
   const [selectedStep, setSelectedStep] = useState<PipelineStepKey>(
     activeRun?.current_step ?? 'step1_outline',
@@ -395,9 +397,13 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const loadedCardCount = compiledPreview.scannerTrace?.items.length ?? fow.entityBlocks.length;
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col nf-canvas-bg overflow-hidden">
+    <div
+      className={`fixed top-0 left-0 right-0 ${
+        hasBottomNav ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+3.5rem)] lg:bottom-0' : 'bottom-0'
+      } z-20 flex flex-col nf-canvas-bg overflow-hidden`}
+    >
       {/* 1. Header 2 tầng gọn */}
-      <header className="relative shrink-0 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/95 dark:border-[#242424] oled:bg-black/95 oled:border-[#212121] backdrop-blur-xl z-30">
+      <header className="relative shrink-0 pt-safe border-b sepia:bg-[#F4ECD8]/96 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/96 dark:border-[#242424] oled:bg-black/96 oled:border-[#212121] z-30">
         <div className="max-w-3xl mx-auto h-12 px-2.5 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-2">
           <div className="relative min-w-0 flex-1 flex items-center gap-0.5">
             <button
@@ -435,7 +441,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
             {showClusterMenu && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setShowClusterMenu(false)} />
-                <div className="absolute top-11 left-0 z-50 w-[min(calc(100vw-24px),360px)] max-h-72 overflow-y-auto rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3140] dark:bg-[#212121]/98 oled:border-[#2E2E2E] oled:bg-[#141414]/98 backdrop-blur-xl shadow-2xl p-1.5 space-y-1 animate-nf-fade-in">
+                <div className="absolute top-11 left-0 z-50 w-[min(calc(100vw-24px),360px)] max-h-72 overflow-y-auto rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3140] dark:bg-[#212121]/98 oled:border-[#2E2E2E] oled:bg-[#141414]/98 shadow-2xl p-1.5 space-y-1 animate-nf-fade-in">
                   {arcClusterMeta.availableClusters.length > 0 ? (
                     arcClusterMeta.availableClusters.map((c, idx) => {
                       const isActive =
@@ -750,6 +756,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
         onLockAutoScroll={() => setAutoScrollLocked(true)}
         userNote={pipelineNote}
         onUserNoteChange={onChangePipelineNote}
+        hasBottomNav={hasBottomNav}
       />
 
       <PromptInspectorModal

@@ -370,7 +370,7 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
           <button
             type="button"
             onClick={() => setShowNewArcForm((v) => !v)}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] sepia:hover:bg-[#d5a962] dark:bg-[#3B82F6] dark:text-white dark:hover:bg-[#2563EB] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] sepia:hover:bg-[#d5a962] dark:bg-[#2563EB] dark:text-white dark:hover:bg-[#1D4ED8] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
           >
             <FolderPlus className="w-4 h-4 shrink-0" />
             <span>Tiểu chặng mới</span>
@@ -446,7 +446,7 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
               </button>
               <button
                 type="submit"
-                className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] nf-tap cursor-pointer"
+                className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#1D4ED8] nf-tap cursor-pointer"
               >
                 Tạo Tiểu chặng
               </button>
@@ -788,7 +788,7 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
                 <button
                   type="button"
                   onClick={handleSaveRawInline}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#2563EB] nf-tap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:text-white text-xs font-semibold sepia:hover:bg-[#D4A359] dark:hover:bg-[#1D4ED8] nf-tap cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
                   <span>Sao lưu &amp; Lưu thay đổi</span>
@@ -830,7 +830,7 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
                           type="button"
                           onClick={handleSyncSec1}
                           disabled={isSyncingSec1}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold disabled:opacity-60 nf-tap shrink-0 cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold disabled:opacity-60 nf-tap shrink-0 cursor-pointer"
                         >
                           <RefreshCw className={`w-4 h-4 ${isSyncingSec1 ? 'animate-spin' : ''}`} />
                           <span>
@@ -1258,7 +1258,7 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
                             className="rounded-xl border border-neutral-200/80 dark:border-[#2E2E2E] px-3 py-2.5 text-xs space-y-0.5"
                           >
                             <div className="flex items-center gap-2">
-                              <ShieldAlert className="w-3.5 h-3.5 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                              <ShieldAlert className="w-3.5 h-3.5 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
                               <span className="font-mono font-semibold text-[#9A6B26] dark:text-[#60A5FA]">
                                 [{law.code.replace(/^\[|\]$/g, '')}]
                               </span>

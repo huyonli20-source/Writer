@@ -85,7 +85,7 @@ export const CodexRpgTab: React.FC<CodexRpgTabProps> = ({
         <button
           type="button"
           onClick={handleCreateDefaultRpg}
-          className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Tạo bảng chỉ số</span>
@@ -109,7 +109,7 @@ export const CodexRpgTab: React.FC<CodexRpgTabProps> = ({
           <button
             type="button"
             onClick={handleSaveRpg}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             <span>{rpgSavedToast ? 'Đã lưu' : 'Lưu chỉ số'}</span>
@@ -190,7 +190,7 @@ export const CodexRpgTab: React.FC<CodexRpgTabProps> = ({
         {/* Lilith Mốc 0..6 Stepper */}
         <div className="pt-2 border-t border-neutral-100 dark:border-[#242424] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+            <Sparkles className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
             <span className="text-xs font-medium text-neutral-800 dark:text-[#F3F3F3]">
               Mốc tiến hóa hệ thống (0–6)
             </span>
@@ -203,7 +203,7 @@ export const CodexRpgTab: React.FC<CodexRpgTabProps> = ({
                 onClick={() => setRpgDraft({ ...rpgDraft, lilith_tier: tier })}
                 className={`w-8 h-8 rounded-lg font-mono text-xs font-semibold transition-colors cursor-pointer ${
                   rpgDraft.lilith_tier === tier
-                    ? 'sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white'
+                    ? 'sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white'
                     : 'sepia:bg-[#EAE0C8] oled:bg-[#212121] dark:bg-[#262626] text-neutral-500 dark:text-[#A1A1AA]'
                 }`}
               >

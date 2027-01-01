@@ -70,7 +70,7 @@ export const CodexArchiveTab: React.FC<CodexArchiveTabProps> = ({
 
       <section className="space-y-2.5 pt-3 border-t sepia:border-[#DFD2B6] dark:border-[#2E2E2E]">
         <div className="flex items-center gap-2">
-          <History className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+          <History className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
           <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
             Lịch sử biến động Hồ sơ truyện ({codexHistory.length})
           </h3>

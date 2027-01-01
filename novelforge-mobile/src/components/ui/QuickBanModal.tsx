@@ -82,7 +82,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60"
       onClick={() => {
         if (!saving) onClose();
       }}
@@ -144,7 +144,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
                 onClick={() => setMode('replace')}
                 className={`h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                   mode === 'replace'
-                    ? 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white font-semibold shadow-xs'
+                    ? 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white font-semibold shadow-xs'
                     : 'text-[#5D4E3B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/5'
                 }`}
               >
@@ -216,7 +216,7 @@ export const QuickBanModal: React.FC<QuickBanModalProps> = ({
             <button
               type="submit"
               disabled={saving}
-              className="h-9 px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              className="h-9 px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
               <span>Lưu vào 00d.</span>

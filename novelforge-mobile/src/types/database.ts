@@ -89,7 +89,7 @@ export interface StepModelSlot {
 
 export type ReaderTheme = 'dark' | 'oled' | 'sepia';
 export type ReaderFont = 'serif' | 'sans';
-export type ReaderFontSize = 17 | 18 | 19;
+export type ReaderFontSize = 16 | 17 | 18 | 19;
 
 export interface StudioSettings {
   storageMode: StorageMode;

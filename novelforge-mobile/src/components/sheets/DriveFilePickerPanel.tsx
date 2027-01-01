@@ -111,7 +111,7 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
     <div className="rounded-2xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 sepia:bg-[#FAF5E8] dark:bg-[#131722] oled:bg-[#141414] p-4 space-y-3 text-xs">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-semibold text-[#231B12] dark:text-[#F5F5F5] min-w-0">
-          <CloudDownload className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+          <CloudDownload className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
           <span className="truncate">{title}</span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -171,7 +171,7 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
 
       {loadingList ? (
         <div className="py-5 flex items-center justify-center gap-2 text-[#6F5F4B] dark:text-[#A1A1AA]">
-          <Loader2 className="w-4 h-4 animate-spin sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+          <Loader2 className="w-4 h-4 animate-spin sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
           <span>Đang lấy danh sách tệp từ Google Drive...</span>
         </div>
       ) : files.length === 0 ? (
@@ -196,7 +196,7 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
                   {file.isGoogleDoc ? (
                     <FileText className="w-4 h-4 text-sky-500 shrink-0" />
                   ) : (
-                    <FileCode2 className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                    <FileCode2 className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
                   )}
                   <div className="min-w-0">
                     <div className="font-semibold text-[#231B12] dark:text-[#F5F5F5] truncate">
@@ -209,7 +209,7 @@ export const DriveFilePickerPanel: React.FC<DriveFilePickerPanelProps> = ({
                   </div>
                 </div>
                 {isBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                  <Loader2 className="w-4 h-4 animate-spin sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
                 ) : (
                   <span className="text-xs font-semibold text-[#8E5E1E] dark:text-[#60A5FA] shrink-0">
                     Kéo về

@@ -3,6 +3,7 @@ import { Bot, PenLine, Settings, Upload } from 'lucide-react';
 import { ManuscriptEditor } from './components/canvas/ManuscriptEditor';
 import { TopMicroBar } from './components/canvas/TopMicroBar';
 import { AppSidebar, type AppViewId } from './components/navigation/AppSidebar';
+import { BottomNavBar } from './components/navigation/BottomNavBar';
 import {
   clearStoredAppPin,
   fetchProxyHealth,
@@ -11,7 +12,7 @@ import {
 import type { ParsedHotProfile01 } from './engines/codex01Parser';
 import { compileStructuredRulesForDoc } from './engines/ruleDocParser';
 import { createUuid } from './utils/uuid';
-import { mergeChapterPremise } from './utils/editorHelpers';
+import { getWordGoalStatus, mergeChapterPremise } from './utils/editorHelpers';
 import {
   computeBridgeExcerpt,
   computeRetentionRate,
@@ -23,6 +24,7 @@ import { useFreeChat } from './hooks/useFreeChat';
 import { usePipelineController } from './hooks/usePipelineController';
 import { useProjectManager } from './hooks/useProjectManager';
 import { useVaultCrudHandlers } from './hooks/useVaultCrudHandlers';
+import { useVirtualKeyboardOpen } from './hooks/useVirtualKeyboardOpen';
 import { useWorkspaceImportHandlers } from './hooks/useWorkspaceImportHandlers';
 import type { IndexedDBAdapter } from './storage/IndexedDBAdapter';
 import type { StorageAdapter } from './storage/StorageAdapter';
@@ -295,6 +297,46 @@ export default function App() {
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [focusedLintMatchId, setFocusedLintMatchId] = useState<string | null>(null);
   const [hideTopBar, setHideTopBar] = useState(false);
+  const [isFocusMode, setIsFocusMode] = useState(false);
+  const [isGlobalInputFocused, setIsGlobalInputFocused] = useState(false);
+  const isGlobalKeyboardOpen = useVirtualKeyboardOpen(isGlobalInputFocused);
+  const showBottomNav = !(activeSheet === 'write' && isFocusMode) && !isGlobalKeyboardOpen;
+
+  useEffect(() => {
+    if (activeSheet !== 'write' && isFocusMode) {
+      setIsFocusMode(false);
+      setHideTopBar(false);
+    }
+  }, [activeSheet, isFocusMode]);
+
+  useEffect(() => {
+    const isTextInputEl = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName.toLowerCase();
+      if (tag === 'textarea') return true;
+      if (tag === 'input') {
+        const type = (target as HTMLInputElement).type?.toLowerCase() ?? 'text';
+        return !['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color'].includes(type);
+      }
+      return target.isContentEditable;
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      if (isTextInputEl(e.target)) {
+        setIsGlobalInputFocused(true);
+      }
+    };
+    const onFocusOut = () => {
+      window.setTimeout(() => {
+        setIsGlobalInputFocused(isTextInputEl(document.activeElement));
+      }, 60);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+    };
+  }, []);
   const [pinChecked, setPinChecked] = useState<boolean>(() => {
     try {
       return localStorage.getItem('novelforge_pin_required_hint') !== 'true';
@@ -483,6 +525,21 @@ export default function App() {
   useEffect(() => {
     let active = true;
     hydrateWorkspace(settings);
+
+    // Layer 3: Request persistent storage so Android Chrome (4GB RAM) is less likely to evict IndexedDB
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      void (async () => {
+        try {
+          const alreadyPersisted = await navigator.storage.persisted?.();
+          if (!alreadyPersisted) {
+            await navigator.storage.persist();
+          }
+        } catch {
+          // Ignore unsupported or denied storage persistence requests
+        }
+      })();
+    }
+
     fetchProxyHealth(undefined, 3000)
       .then((health) => {
         if (!active) return;
@@ -1364,7 +1421,7 @@ export default function App() {
     return (
       <div className="min-h-[100dvh] flex items-center justify-center p-6 nf-canvas-bg text-center">
         <div className="max-w-sm space-y-3">
-          <h1 className="font-display text-lg font-semibold text-[#2A2117] dark:text-[#F5F5F5] oled:text-white">
+          <h1 className="font-display text-lg font-semibold text-[#2A2117] dark:text-[#F5F5F5] oled:text-[#F0EEE9]">
             Không thể mở NovelForge
           </h1>
           <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] oled:text-[#A1A1AA]">
@@ -1387,7 +1444,7 @@ export default function App() {
   };
 
   const renderScreenHeader = (tab: 'vault' | 'review', extraBottom?: React.ReactNode) => (
-    <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/95 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/95 dark:border-[#242424] oled:bg-black/95 oled:border-[#262626] backdrop-blur-xl">
+    <header className="sticky top-0 z-30 pt-safe border-b sepia:bg-[#F4ECD8]/96 sepia:border-[#E2D6BC]/90 dark:bg-[#141414]/96 dark:border-[#242424] oled:bg-black/96 oled:border-[#262626]">
       <div className="max-w-3xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
@@ -1461,6 +1518,12 @@ export default function App() {
     (d) => d.doc_key.startsWith('skill_') && d.content_md.trim().length > 0,
   ).length;
 
+  const activeWordGoal = getWordGoalStatus(
+    lintReport.wordCount,
+    project.settings?.wordCountMin ?? 1500,
+    project.settings?.wordCountMax ?? 2000,
+  );
+
   return (
     <div className="min-h-screen nf-canvas-bg sepia:selection:bg-[#C89B54]/30 dark:selection:bg-[#3B82F6]/30">
       {/* VIEW 1: BẢN THẢO (Full-Screen Editorial Canvas) */}
@@ -1471,6 +1534,8 @@ export default function App() {
             chapter={activeChapter}
             wordCount={lintReport.wordCount}
             lintIssueCount={lintReport.matches.length}
+            wordGoalProgressPct={activeWordGoal.progressPct}
+            wordGoalState={activeWordGoal.state}
             saveState={saveState}
             storageMode={settings.storageMode}
             isPipelineRunning={isAnyAgentBusy}
@@ -1495,6 +1560,7 @@ export default function App() {
               handleSaveSettings({ ...settings, readerFontSize })
             }
             onOpenSettings={() => setSettingsOpen(true)}
+            onEnterFocusMode={() => setIsFocusMode(true)}
           />
 
           <main>
@@ -1545,6 +1611,9 @@ export default function App() {
                 void flushPendingChapterSaves();
                 setActiveChapterId(chapterId);
               }}
+              focusMode={isFocusMode}
+              onFocusModeChange={setIsFocusMode}
+              hasBottomNav={showBottomNav}
             />
           </main>
         </>
@@ -1573,6 +1642,7 @@ export default function App() {
             onChangePipelineNote={setAgentPipelineNote}
             onOpenSidebar={() => setSidebarOpen(true)}
             onSwitchToWrite={() => setActiveSheet('write')}
+            hasBottomNav={showBottomNav}
             onChangeMode={async (mode: PipelineRunMode) => {
               await handleSaveSettings({ ...settings, pipelineMode: mode });
               await handleSyncRunMode(mode);
@@ -1645,7 +1715,11 @@ export default function App() {
               </div>
             </div>,
           )}
-          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-10">
+          <main
+            className={`flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-4 ${
+              showBottomNav ? 'pb-[calc(env(safe-area-inset-bottom,0px)+5.5rem)] lg:pb-10' : 'pb-10'
+            }`}
+          >
             <Suspense fallback={<SheetSuspenseFallback />}>
               {vaultSubTab === 'arc' ? (
                 <ArcSheet
@@ -1722,7 +1796,11 @@ export default function App() {
       {activeSheet === 'review' && (
         <div className="min-h-screen flex flex-col">
           {renderScreenHeader('review')}
-          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pb-10">
+          <main
+            className={`flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 ${
+              showBottomNav ? 'pb-[calc(env(safe-area-inset-bottom,0px)+5.5rem)] lg:pb-10' : 'pb-10'
+            }`}
+          >
             <Suspense fallback={<SheetSuspenseFallback />}>
               <ReviewLockSheet
                 chapter={activeChapter}
@@ -1810,6 +1888,7 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
             onOpenGlobalFindReplace={() => void handleOpenGlobalSearch()}
+            hasBottomNav={showBottomNav}
           />
         </Suspense>
       )}
@@ -1836,6 +1915,26 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {/* Mobile Bottom Navigation Bar (< lg) */}
+      <BottomNavBar
+        activeView={activeSheet}
+        sidebarOpen={sidebarOpen}
+        isPipelineRunning={isAnyAgentBusy}
+        lintCount={lintReport.matches.length}
+        visible={showBottomNav}
+        onSelectView={(view) => {
+          if (view === 'review') setReviewInitialTab('errors');
+          setSidebarOpen(false);
+          setActiveSheet(view);
+          if (view !== 'write') {
+            setIsFocusMode(false);
+            setHideTopBar(false);
+          }
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }}
+        onOpenMore={() => setSidebarOpen(true)}
+      />
 
       {/* Left Sidebar Drawer (replaces fixed BottomPill) */}
       <AppSidebar

@@ -289,7 +289,7 @@ export const CodexActiveTab: React.FC<CodexActiveTabProps> = ({
       {/* Search Pill (shared for entity list & knowledge matrix) */}
       {categoryFilter !== '__relationships' && (
         <div className="flex items-center gap-2.5 h-11 px-4 rounded-full border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#212121] oled:border-[#262626] oled:bg-[#171717] focus-within:sepia:border-[#C89B54] focus-within:dark:border-[#4A4A4A]">
-          <Search className="w-4 h-4 text-[#7D6C56] dark:text-[#A1A1AA] shrink-0" />
+          <Search className="w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0" />
           <input
             type="search"
             value={searchQuery}
@@ -310,7 +310,7 @@ export const CodexActiveTab: React.FC<CodexActiveTabProps> = ({
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="p-1 rounded-full text-[#7D6C56] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              className="p-1 rounded-full text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
               aria-label="Xóa tìm kiếm"
             >
               <X className="w-3.5 h-3.5" />
@@ -494,7 +494,7 @@ export const CodexActiveTab: React.FC<CodexActiveTabProps> = ({
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Users className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+              <Users className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
               <div className="min-w-0">
                 <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                   Bảng Quan Hệ Đang Hoạt Động ({relationshipRows.length})
@@ -562,7 +562,7 @@ export const CodexActiveTab: React.FC<CodexActiveTabProps> = ({
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Shield className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+              <Shield className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
               <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-[#F5F5F5]">
                 Ma trận nhận thức (Ai biết / Chưa biết)
               </h3>
@@ -603,7 +603,7 @@ export const CodexActiveTab: React.FC<CodexActiveTabProps> = ({
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="min-h-[38px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold cursor-pointer"
+                  className="min-h-[38px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold cursor-pointer"
                 >
                   Lưu rào chắn
                 </button>

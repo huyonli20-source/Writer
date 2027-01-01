@@ -104,13 +104,20 @@ Tài liệu chuẩn bắt buộc tuân thủ cho mọi phiên làm việc trên 
 - **Dependencies:**
   - Không tự ý cài thêm thư viện UI/icon/animation bên ngoài vào `package.json` nếu chưa được người dùng duyệt trước.
 
-## 4. Mobile-First UX Rules (Ưu tiên điện thoại 375px–430px)
+## 4. Mobile-First UX Rules (Ưu tiên OPPO A53 `360×800` & điện thoại `360px–430px`)
 
 - **Touch target & Phản hồi chạm:**
   - Mọi nút bấm, tab, chip tương tác chính tối thiểu **`44px`** (`min-h-[44px]`).
-  - Dùng class **`.nf-tap`** (`scale(0.97)` tactile feedback) cho các điều khiển chạm.
-  - Tôn trọng safe-area trên iOS/Android bằng **`.pt-safe`**, **`.pb-safe`**, **`.pl-safe`**, **`.pr-safe`**.
+  - Dùng class **`.nf-tap`** (`scale(0.97)`, `touch-action: manipulation`) cho các điều khiển chạm để phản hồi tức thời và triệt tiêu độ trễ double-tap.
+  - Tôn trọng safe-area trên iOS/Android bằng **`.pt-safe`**, **`.pb-safe`**, **`.pl-safe`**, **`.pr-safe`** và CSS fast-path `--safe-area-max-inset-bottom` (không animate `padding-bottom` gây layout thrashing).
   - Tôn trọng `prefers-reduced-motion` (đã cấu hình sẵn trong `src/index.css`).
+- **Kỷ luật hiệu năng GPU (Adreno 610 · 90Hz) & RAM (4GB ColorOS):**
+  - **Cấm dùng `backdrop-blur-*`** trên các thanh `fixed`/`sticky`, popover nổi hoặc vùng cuộn để tránh rớt khung hình trên GPU Adreno 610; ưu tiên nền bán đục độ mờ cao (`96%–98%`) và lớp phủ modal tĩnh (`bg-black/60`).
+  - **Kỷ luật Page Lifecycle 4GB RAM:** Duy trì flush đồng bộ bản thảo khi tab bị ẩn, đóng băng hoặc hủy (`visibilitychange` khi `hidden`, `freeze`, `pagehide`) ở cả `ManuscriptEditor.tsx` (tầng debounce 250ms) và `useChapterAutoSave.ts` (ghi đồng bộ `novelforge_draft_rescue_v1` trước khi gọi async `flushPendingChapterSaves()`), kèm `navigator.storage.persist()` khi khởi động.
+- **Chuẩn tương phản WCAG 2.1 AA cho 3 theme:**
+  - **Dark / OLED Black:** Nút primary CTA chữ trắng **phải** dùng nền `#2563EB` (`hover: #1D4ED8`), **không** dùng `#3B82F6` đi kèm chữ trắng.
+  - **Warm Sepia:** Chữ/icon nhấn trên nền giấy sáng **phải** dùng `--nf-accent-ink` (`#8C5E1A`); chữ phụ **phải** dùng `--nf-ink-muted` (`#6F5F4B`), **không** dùng `#C89B54` hay `#7D6C56` làm màu chữ trên nền giấy sáng.
+  - **OLED Black:** Ưu tiên màu chữ dịu `#F0EEE9` thay vì `#FFFFFF` gắt ở vùng đọc và tiêu đề chính.
 - **Chống cắt cụt & bẻ dòng xấu:**
   - **Cấm** để nhãn tab/nút bị cắt cụt vô nghĩa (VD: `Mô hìn...`, `DeepSe...`).
   - **Cấm** ép chữ ngắn bẻ thành nhiều dòng dọc khó đọc (VD: `KHÓA / CỨNG / BẬT`); dùng `whitespace-nowrap`, rút gọn nhãn tiếng Việt súc tích, hoặc thanh cuộn ngang `.no-scrollbar`.
@@ -130,7 +137,7 @@ Tài liệu chuẩn bắt buộc tuân thủ cho mọi phiên làm việc trên 
 - **Bắt buộc khi nâng cấp UI/UX:**
   - Quy đổi toàn bộ màu sắc, font chữ, bo góc và border về đúng **Design System 3-theme của NovelForge** (`src/index.css`).
   - Giữ nguyên **100% props, event handlers, debounce 2 tầng (`250ms` ở `ManuscriptEditor.tsx` + `500ms` ở `App.tsx`) kèm `novelforge_draft_rescue_v1`, undo/redo per-span, và cơ chế Backup Vault**.
-  - Kiểm chứng trực quan bắt buộc bằng **Browser Tool** ở viewport **`375x812`** và **`412x915`** trên cả 3 theme (*Warm Sepia*, *Dark*, *OLED Black*).
+  - Kiểm chứng trực quan bắt buộc bằng **Browser Tool** ở **3 khung nhìn (`360×800`, `375×812`, `412×915`) × 3 theme (*Warm Sepia*, *Dark*, *OLED Black*)**, lấy **`360×800` (OPPO A53)** làm mốc hẹp ưu tiên hàng đầu.
 
 ## 6. Execution & Verification Protocol
 
@@ -142,6 +149,6 @@ Tài liệu chuẩn bắt buộc tuân thủ cho mọi phiên làm việc trên 
     2. `npm run test` (`tsx --test tests/engines.test.ts`)
     3. `npm run build` (`vite build`)
 - **Kiểm chứng trực quan cho tác vụ UI:**
-  - Kiểm tra thực tế trên trình duyệt ở 2 viewport mobile: **`375x812`** và **`412x915`**.
+  - Kiểm tra thực tế trên trình duyệt ở **3 viewport mobile: `360×800` (OPPO A53 ưu tiên), `375×812`, và `412×915`**.
   - Đối chiếu đủ cả **3 theme** (*Warm Sepia*, *Dark*, *OLED Black*).
-  - Đảm bảo không có lỗi console, không cắt chữ/bẻ dòng xấu, và không tràn ngang (`horizontal overflow`).
+  - Đảm bảo không có lỗi console, không cắt chữ/bẻ dòng xấu, toàn bộ CTA/nhãn phụ đạt chuẩn tương phản WCAG AA, và không tràn ngang (`horizontal overflow`).

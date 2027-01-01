@@ -89,7 +89,7 @@ function CheckboxBox({ checked }: { checked: boolean }) {
       aria-hidden="true"
       className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
         checked
-          ? 'sepia:bg-[#C89B54] sepia:border-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:border-[#3B82F6] dark:text-white'
+          ? 'sepia:bg-[#C89B54] sepia:border-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:border-[#3B82F6] dark:text-white'
           : 'sepia:border-[#CBBBA0] sepia:bg-[#FAF5E8] dark:border-[#404040] dark:bg-[#141414] oled:border-[#3A3A3A] oled:bg-black'
       }`}
     >
@@ -514,7 +514,7 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
         type="button"
         disabled={committing}
         onClick={() => void handleCommit()}
-        className="w-full min-h-[48px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-50 nf-tap cursor-pointer"
+        className="w-full min-h-[48px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8] disabled:opacity-50 nf-tap cursor-pointer"
       >
         <Lock className="w-4 h-4 shrink-0" />
         <span>

@@ -299,7 +299,7 @@ export const CodexImportDiffModal: React.FC<CodexImportDiffModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-[2px] animate-nf-fade-in"
+      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 animate-nf-fade-in"
       onClick={() => {
         if (!extracting && !submitting) onClose();
       }}
@@ -480,7 +480,7 @@ export const CodexImportDiffModal: React.FC<CodexImportDiffModalProps> = ({
                           true,
                         )
                       }
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer shrink-0 disabled:opacity-50"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-full sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer shrink-0 disabled:opacity-50"
                     >
                       {extracting ? (
                         <>
@@ -628,7 +628,7 @@ export const CodexImportDiffModal: React.FC<CodexImportDiffModalProps> = ({
                                   {row.item.code}
                                 </span>
                                 {row.item.category && (
-                                  <span className="text-[10px] sepia:text-[#7D6C56] dark:text-[#8E8E93] whitespace-nowrap">
+                                  <span className="text-[10px] sepia:text-[#6F5F4B] dark:text-[#8E8E93] whitespace-nowrap">
                                     · {CATEGORY_LABELS[row.item.category] ?? row.item.category}
                                   </span>
                                 )}

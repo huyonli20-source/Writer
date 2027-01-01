@@ -318,7 +318,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Studio settings"
@@ -1363,7 +1363,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     setDriveAuthBusy(false);
                                   }
                                 }}
-                                className="w-full min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-40 cursor-pointer"
+                                className="w-full min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:text-white font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8] disabled:opacity-40 cursor-pointer"
                               >
                                 {driveAuthBusy ? (
                                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1534,7 +1534,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenDriveBatchDrawer(draft.driveBridge)}
-                              className="flex-1 min-h-[42px] px-3 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white font-semibold flex items-center justify-center gap-1.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] whitespace-nowrap cursor-pointer"
+                              className="flex-1 min-h-[42px] px-3 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:text-white font-semibold flex items-center justify-center gap-1.5 sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8] whitespace-nowrap cursor-pointer"
                             >
                               <CloudDownload className="w-3.5 h-3.5 shrink-0" />
                               <span>Đồng bộ nhiều tệp</span>

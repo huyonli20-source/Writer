@@ -266,7 +266,7 @@ export const BannedWordsTab: React.FC<BannedWordsTabProps> = ({
         <button
           type="button"
           onClick={openAddForm}
-          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
         >
           <Plus className="w-4 h-4 shrink-0" />
           <span>Thêm</span>
@@ -383,7 +383,7 @@ export const BannedWordsTab: React.FC<BannedWordsTabProps> = ({
             <button
               type="submit"
               disabled={saving || !phraseDraft.trim()}
-              className="min-h-[44px] rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold disabled:opacity-50 nf-tap cursor-pointer"
+              className="min-h-[44px] rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold disabled:opacity-50 nf-tap cursor-pointer"
             >
               {saving ? 'Đang lưu...' : 'Lưu'}
             </button>

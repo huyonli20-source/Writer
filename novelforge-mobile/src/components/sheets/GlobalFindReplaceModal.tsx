@@ -316,7 +316,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
               key={sIdx}
               className="rounded-xl border sepia:border-[#E7DCC3] sepia:bg-[#F4ECD8]/70 dark:border-[#242424] dark:bg-[#141414] oled:border-[#222222] oled:bg-black px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[#2A2117] dark:text-[#E5E5E5] break-words"
             >
-              <span className="mr-1.5 font-mono text-[10px] text-[#7D6C56] dark:text-[#9E9E9E]">
+              <span className="mr-1.5 font-mono text-[10px] text-[#6F5F4B] dark:text-[#9E9E9E]">
                 [{sn.fieldLabel}]
               </span>
               <span>{sn.before}</span>
@@ -341,7 +341,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
       onClick={() => {
         if (!isReplacing) onClose();
       }}
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] sm:p-4"
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -521,7 +521,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
                       className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-45 nf-tap cursor-pointer ${
                         scope === 'all'
                           ? 'bg-red-600 text-white hover:bg-red-700'
-                          : 'sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white'
+                          : 'sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white'
                       }`}
                     >
                       <span>

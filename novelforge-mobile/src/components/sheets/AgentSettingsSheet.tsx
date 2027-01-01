@@ -73,7 +73,7 @@ export const AgentSettingsSheet: React.FC<AgentSettingsSheetProps> = ({
       aria-modal="true"
       aria-label="Cấu hình Trợ lý AI"
       onClick={onClose}
-      className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] sm:p-4"
+      className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/60 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}

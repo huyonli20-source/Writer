@@ -121,7 +121,7 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
             <h2 className="font-display text-xl font-semibold tracking-tight text-[#231B12] dark:text-[#F5F5F5]">
               Trợ lý AI · Chương {chapter.chapter_num}
             </h2>
-            <p className="text-xs text-[#7D6C56] dark:text-[#A1A1AA] leading-relaxed">
+            <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] leading-relaxed">
               {chapter.title} · Chọn bước trên thanh B1–B7 hoặc bấm Chạy để AI lập dàn ý, suy luận
               và viết trực tiếp.
             </p>
@@ -130,7 +130,7 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
             <button
               type="button"
               onClick={() => void onRunOrResume()}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] nf-tap cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:text-white text-xs font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8] nf-tap cursor-pointer"
             >
               <Sparkles className="w-4 h-4 shrink-0" />
               <span>Chạy quy trình 7 bước</span>
@@ -196,7 +196,7 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
                   <span
                     className={`w-6 h-6 rounded-lg text-[10.5px] font-mono font-bold flex items-center justify-center shrink-0 ${
                       isActiveNow
-                        ? 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white'
+                        ? 'sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white'
                         : st === 'failed' || err
                           ? 'bg-red-500/18 text-red-600 dark:text-red-300'
                           : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
@@ -234,9 +234,9 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
                   >
                     <span className="inline-flex items-center gap-1.5 min-w-0">
                       {isStreamingThinking ? (
-                        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
                       ) : (
-                        <Sparkles className="w-3.5 h-3.5 shrink-0 sepia:text-[#C89B54] dark:text-[#60A5FA]/80" />
+                        <Sparkles className="w-3.5 h-3.5 shrink-0 sepia:text-[#8C5E1A] dark:text-[#60A5FA]/80" />
                       )}
                       <span className="truncate">
                         Suy nghĩ của AI
@@ -320,7 +320,7 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
                 isActiveNow &&
                 !thinkingText && (
                   <div className="flex items-center gap-2 text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
                     <span>Đang kết nối và nhận luồng phản hồi từ AI...</span>
                   </div>
                 )
@@ -445,7 +445,7 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
                         isCheckpoint1Here ? 'step3_draft' : (nextStepKey as PipelineStepKey),
                       )
                     }
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] nf-tap cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:text-white text-xs font-semibold sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8] nf-tap cursor-pointer disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>Duyệt &amp; Chạy tiếp</span>

@@ -400,7 +400,7 @@ export const CleanMarkdownViewer: React.FC<CleanMarkdownViewerProps> = ({
                       return (
                         <div key={cIdx} className="space-y-0.5 min-w-0">
                           {headerLabel && (
-                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#7D6C56] dark:text-[#9E9E9E]">
+                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#6F5F4B] dark:text-[#9E9E9E]">
                               {headerLabel}
                             </div>
                           )}
@@ -712,7 +712,7 @@ export const CleanMarkdownViewer: React.FC<CleanMarkdownViewerProps> = ({
                         <button
                           type="button"
                           onClick={() => handleCommitSectionEdit(section)}
-                          className="inline-flex items-center gap-1 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
+                          className="inline-flex items-center gap-1 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold nf-tap cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5 shrink-0" />
                           <span>Xong mục</span>

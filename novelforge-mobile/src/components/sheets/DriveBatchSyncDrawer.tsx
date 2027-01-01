@@ -255,7 +255,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-[2px] pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Đồng bộ hàng loạt từ Google Drive"
@@ -269,7 +269,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
         <div className="px-4 sm:px-5 py-3.5 border-b sepia:border-[#DFD2B6] dark:border-[#1E222E] oled:border-[#1B1E26] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2 font-display text-base font-semibold text-[#231B12] dark:text-[#FFFFFF]">
-              <CloudDownload className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+              <CloudDownload className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
               <span className="truncate">Đồng bộ hàng loạt từ Drive</span>
             </div>
             <p className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] truncate mt-0.5">
@@ -397,7 +397,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
 
           {loading ? (
             <div className="py-10 flex items-center justify-center gap-2 text-neutral-500">
-              <Loader2 className="w-4 h-4 animate-spin sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+              <Loader2 className="w-4 h-4 animate-spin sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
               <span>Đang quét danh sách tệp trên Drive...</span>
             </div>
           ) : filteredFiles.length === 0 ? (
@@ -424,14 +424,14 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {checked ? (
-                        <CheckSquare className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                        <CheckSquare className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
                       ) : (
                         <Square className="w-4 h-4 text-neutral-400 shrink-0" />
                       )}
                       {file.isGoogleDoc ? (
                         <FileText className="w-4 h-4 text-sky-500 shrink-0" />
                       ) : (
-                        <FileCode2 className="w-4 h-4 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+                        <FileCode2 className="w-4 h-4 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
                       )}
                       <div className="min-w-0">
                         <div className="font-medium text-neutral-900 dark:text-[#F5F5F5] truncate">
@@ -475,7 +475,7 @@ export const DriveBatchSyncDrawer: React.FC<DriveBatchSyncDrawerProps> = ({
               type="button"
               disabled={selectedIds.size === 0 || syncing}
               onClick={handleBatchSync}
-              className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold flex items-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#2563EB] disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:text-white text-xs font-semibold flex items-center gap-2 sepia:hover:bg-[#d5a962] dark:hover:bg-[#1D4ED8] disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
             >
               {syncing ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

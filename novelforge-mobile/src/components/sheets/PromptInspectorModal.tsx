@@ -293,7 +293,7 @@ export const PromptInspectorModal: React.FC<PromptInspectorModalProps> = ({
       aria-modal="true"
       aria-label="Xem trước nội dung lệnh gửi AI"
       onClick={onClose}
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] sm:p-4"
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -331,13 +331,13 @@ export const PromptInspectorModal: React.FC<PromptInspectorModalProps> = ({
               className="inline-flex items-center gap-1 min-h-[34px] px-2 sm:px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#2A3140] dark:bg-[#191E29] oled:border-[#2F2F2F] oled:bg-[#11131A] text-[#2A2117] dark:text-[#F3F3F3] text-[11px] font-medium whitespace-nowrap nf-tap cursor-pointer"
               aria-label="Tải lệnh dưới dạng file .txt"
             >
-              <Download className="w-3.5 h-3.5 sepia:text-[#C89B54] dark:text-[#60A5FA] shrink-0" />
+              <Download className="w-3.5 h-3.5 sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0" />
               <span>Tải .txt</span>
             </button>
             <button
               type="button"
               onClick={() => void onCopyPrompt()}
-              className="inline-flex items-center gap-1 min-h-[34px] px-2 sm:px-2.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#3B82F6] dark:text-white text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+              className="inline-flex items-center gap-1 min-h-[34px] px-2 sm:px-2.5 rounded-xl sepia:bg-[#C89B54] sepia:text-[#0E1014] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
             >
               {copiedPrompt ? (
                 <Check className="w-3.5 h-3.5 shrink-0" />
@@ -675,7 +675,7 @@ export const PromptInspectorModal: React.FC<PromptInspectorModalProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 rounded-xl border sepia:border-[#E2D6BA] sepia:bg-[#FAF5E8]/70 dark:border-[#1F2533] dark:bg-[#1A1A1A] oled:border-[#1C202B] oled:bg-[#141414] px-2.5 py-1.5 text-[11px] text-[#5D4E3B] dark:text-[#A6ADB9] min-w-0">
-                <Lock className="w-3.5 h-3.5 shrink-0 sepia:text-[#C89B54] dark:text-[#60A5FA]" />
+                <Lock className="w-3.5 h-3.5 shrink-0 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
                 <span className="truncate">
                   Tường lửa:{' '}
                   {compiledPreview.hardFirewallBlocked.length > 0

@@ -76,7 +76,7 @@ export const ChapterFindReplaceBar: React.FC<ChapterFindReplaceBarProps> = ({
             }}
             placeholder="Tìm trong chương..."
             aria-label="Tìm trong chương"
-            className="flex-1 min-w-0 bg-transparent text-xs text-[#2A2117] dark:text-[#F3F3F3] oled:text-white placeholder:text-[#8E7D67] dark:placeholder:text-[#8E8E8E] focus:outline-none"
+            className="flex-1 min-w-0 bg-transparent text-[16px] sm:text-xs text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9] placeholder:text-[#8E7D67] dark:placeholder:text-[#8E8E8E] focus:outline-none"
           />
           {counterLabel && (
             <span className="font-mono tabular-nums text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] whitespace-nowrap shrink-0">
@@ -150,7 +150,7 @@ export const ChapterFindReplaceBar: React.FC<ChapterFindReplaceBarProps> = ({
           }}
           placeholder="Thay thế bằng..."
           aria-label="Thay thế bằng"
-          className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#141414] oled:border-[#2F2F2F] oled:bg-black text-xs text-[#2A2117] dark:text-[#F3F3F3] oled:text-white placeholder:text-[#8E7D67] dark:placeholder:text-[#8E8E8E] focus:outline-none focus:sepia:border-[#C89B54] focus:dark:border-[#3B82F6]"
+          className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#141414] oled:border-[#2F2F2F] oled:bg-black text-[16px] sm:text-xs text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9] placeholder:text-[#8E7D67] dark:placeholder:text-[#8E8E8E] focus:outline-none focus:sepia:border-[#C89B54] focus:dark:border-[#3B82F6]"
         />
 
         <button
@@ -166,7 +166,7 @@ export const ChapterFindReplaceBar: React.FC<ChapterFindReplaceBarProps> = ({
           type="button"
           disabled={matchesCount === 0}
           onClick={onReplaceAll}
-          className="min-h-[40px] px-3 shrink-0 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#3B82F6] dark:text-white text-xs font-semibold whitespace-nowrap disabled:opacity-40 nf-tap cursor-pointer"
+          className="min-h-[40px] px-3 shrink-0 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold whitespace-nowrap disabled:opacity-40 nf-tap cursor-pointer"
         >
           Thay hết
         </button>
