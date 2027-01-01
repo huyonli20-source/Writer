@@ -8,6 +8,8 @@ import {
   getStepSlot,
   type summarizeRunTelemetry,
 } from '../../engines/pipelineEngine';
+import { AiCostCacheCard } from '../ui/AiCostCacheCard';
+import type { ExtraAiTelemetryEntry } from '../../utils/aiTelemetryStats';
 import type { StudioSettings, ThinkingLevel } from '../../types/database';
 import type {
   PipelineRunMode,
@@ -23,6 +25,10 @@ export interface AgentSettingsSheetProps {
   selectedStep: PipelineStepKey;
   selectedMeta?: { index: number; shortLabel: string };
   activeRun: PipelineRunRecord | null;
+  pipelineRuns?: PipelineRunRecord[];
+  extraTelemetryLogs?: ExtraAiTelemetryEntry[];
+  projectId?: string;
+  currentChapterNum?: number;
   telemetry: ReturnType<typeof summarizeRunTelemetry>;
   strippedSecretsCount: number;
   cacheGroup: ReturnType<typeof compileThreeLayerContext>['cacheGroup'];
@@ -43,6 +49,10 @@ export const AgentSettingsSheet: React.FC<AgentSettingsSheetProps> = ({
   selectedStep,
   selectedMeta,
   activeRun,
+  pipelineRuns = [],
+  extraTelemetryLogs = [],
+  projectId,
+  currentChapterNum,
   telemetry,
   strippedSecretsCount,
   cacheGroup,
@@ -319,6 +329,17 @@ export const AgentSettingsSheet: React.FC<AgentSettingsSheetProps> = ({
               </div>
             );
           })()}
+
+          {/* Thẻ Chi phí & Hiệu suất Cache AI (theo Chương & Tháng) */}
+          {projectId && currentChapterNum !== undefined && (
+            <AiCostCacheCard
+              settings={settings}
+              pipelineRuns={pipelineRuns}
+              extraLogs={extraTelemetryLogs}
+              projectId={projectId}
+              currentChapterNum={currentChapterNum}
+            />
+          )}
 
           {/* Thống kê Token & Mã đệm */}
           <div className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/50 dark:border-[#2F2F2F] dark:bg-[#171717] oled:bg-black p-3 space-y-2">

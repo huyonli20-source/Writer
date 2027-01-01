@@ -30,6 +30,7 @@ import type {
   PipelineRunRecord,
   PipelineStepKey,
 } from '../../types/pipeline';
+import type { ExtraAiTelemetryEntry } from '../../utils/aiTelemetryStats';
 
 export interface StreamingStepState {
   stepKey: PipelineStepKey;
@@ -51,6 +52,8 @@ interface AgentStudioViewProps {
   rpgState: RpgStateRecord | null;
   settings: StudioSettings;
   activeRun: PipelineRunRecord | null;
+  pipelineRuns?: PipelineRunRecord[];
+  extraTelemetryLogs?: ExtraAiTelemetryEntry[];
   isRunning: boolean;
   streamingState: StreamingStepState | null;
   freeChat: UseFreeChatResult;
@@ -132,6 +135,8 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   rpgState,
   settings,
   activeRun,
+  pipelineRuns = [],
+  extraTelemetryLogs = [],
   isRunning,
   streamingState,
   freeChat,
@@ -611,6 +616,10 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
           selectedStep={selectedStep}
           selectedMeta={selectedMeta}
           activeRun={activeRun}
+          pipelineRuns={pipelineRuns}
+          extraTelemetryLogs={extraTelemetryLogs}
+          projectId={project.id}
+          currentChapterNum={chapter.chapter_num}
           telemetry={telemetry}
           strippedSecretsCount={fow.strippedSecrets.length}
           cacheGroup={compiledPreview.cacheGroup}

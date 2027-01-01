@@ -54,6 +54,8 @@ Tài liệu chuẩn bắt buộc tuân thủ cho mọi phiên làm việc trên 
     - **`novelforge_pin_required_hint`** (gợi ý trạng thái khóa mã PIN khi khởi động).
     - **`novelforge_editor_mode_v1`** (chế độ mở mặc định của `ManuscriptEditor`: `'lint' | 'write'`).
     - **`novelforge_free_chat_v1`** (lịch sử Chat tự do đa dự án, tối đa 40 tin/dự án).
+    - **`novelforge_writing_streak_v1`** (chuỗi ngày viết & số chữ mỗi ngày theo múi giờ địa phương `YYYY-MM-DD`).
+    - **`novelforge_ai_usage_extra_v1`** (telemetry nhẹ cho lượt AI Sửa nhanh tại chỗ, tối đa 100 bản ghi gần nhất).
 - **Core Engines (`src/engines/*`):**
   - Trong các tác vụ chỉ nâng cấp UI/UX, **không được sửa đổi hành vi** của:
     - `src/engines/contextCompiler.ts` — đặc biệt Layer 1 frozen cache prefix (từ doc `00a.`) để giữ cache hit + lọc Fog-of-War.

@@ -31,6 +31,7 @@ interface TopMicroBarProps {
   onChangeReaderFontSize: (size: ReaderFontSize) => void;
   onOpenSettings: () => void;
   onEnterFocusMode?: () => void;
+  onOpenStreak?: () => void;
 }
 
 const THEME_OPTIONS: Array<{
@@ -88,6 +89,7 @@ export const TopMicroBar: React.FC<TopMicroBarProps> = React.memo(({
   onChangeReaderFontSize,
   onOpenSettings,
   onEnterFocusMode,
+  onOpenStreak,
 }) => {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -354,21 +356,44 @@ export const TopMicroBar: React.FC<TopMicroBarProps> = React.memo(({
 
       {/* Ultra-thin 2px word goal progress indicator flush with bottom edge of TopMicroBar */}
       {wordGoalProgressPct !== undefined && (
-        <div
-          aria-hidden="true"
-          className="absolute bottom-0 left-0 right-0 h-[2px] sepia:bg-[#E7DCC3]/70 dark:bg-[#242424] oled:bg-[#1A1A1A] overflow-hidden pointer-events-none"
-        >
+        onOpenStreak ? (
+          <button
+            type="button"
+            onClick={onOpenStreak}
+            aria-label="Xem chuỗi ngày viết"
+            title="Chạm để xem chuỗi ngày viết & biểu đồ 7 ngày"
+            className="absolute bottom-0 left-0 right-0 h-3 flex items-end cursor-pointer bg-transparent border-0 p-0 focus:outline-none"
+          >
+            <div className="w-full h-[2px] sepia:bg-[#E7DCC3]/70 dark:bg-[#242424] oled:bg-[#1A1A1A] overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  wordGoalState === 'optimal'
+                    ? 'bg-emerald-500'
+                    : wordGoalState === 'over'
+                      ? 'bg-amber-500'
+                      : 'sepia:bg-[#8C5E1A] dark:bg-[#2563EB] oled:bg-[#2563EB]'
+                }`}
+                style={{ width: `${Math.max(0, Math.min(100, wordGoalProgressPct))}%` }}
+              />
+            </div>
+          </button>
+        ) : (
           <div
-            className={`h-full transition-all duration-300 ${
-              wordGoalState === 'optimal'
-                ? 'bg-emerald-500'
-                : wordGoalState === 'over'
-                  ? 'bg-amber-500'
-                  : 'sepia:bg-[#8C5E1A] dark:bg-[#2563EB] oled:bg-[#2563EB]'
-            }`}
-            style={{ width: `${Math.max(0, Math.min(100, wordGoalProgressPct))}%` }}
-          />
-        </div>
+            aria-hidden="true"
+            className="absolute bottom-0 left-0 right-0 h-[2px] sepia:bg-[#E7DCC3]/70 dark:bg-[#242424] oled:bg-[#1A1A1A] overflow-hidden pointer-events-none"
+          >
+            <div
+              className={`h-full transition-all duration-300 ${
+                wordGoalState === 'optimal'
+                  ? 'bg-emerald-500'
+                  : wordGoalState === 'over'
+                    ? 'bg-amber-500'
+                    : 'sepia:bg-[#8C5E1A] dark:bg-[#2563EB] oled:bg-[#2563EB]'
+              }`}
+              style={{ width: `${Math.max(0, Math.min(100, wordGoalProgressPct))}%` }}
+            />
+          </div>
+        )
       )}
     </header>
   );

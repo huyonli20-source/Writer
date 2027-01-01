@@ -3,8 +3,10 @@ import {
   BookOpen,
   Check,
   ClipboardCopy,
+  Download,
   Edit3,
   Eye,
+  Flame,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -17,10 +19,16 @@ import {
 } from 'lucide-react';
 import { ChapterFindReplaceBar } from './ChapterFindReplaceBar';
 import { ChapterReferencePanel } from './ChapterReferencePanel';
+import { LintMarkerRail } from './LintMarkerRail';
 import { WritingAccessoryBar, type QuickCharacterChip } from './WritingAccessoryBar';
 import { useVietnameseSpeech } from '../../hooks/useVietnameseSpeech';
 import { useVirtualKeyboardOpen } from '../../hooks/useVirtualKeyboardOpen';
 import { formatForPublish } from '../../utils/publishFormat';
+import {
+  findCodexSpansInText,
+  type CodexHighlightSpan,
+} from '../../utils/codexHighlighter';
+import type { EditorSelectionRange } from './InlineQuickEditBar';
 import {
   findTextOccurrences,
   getWordGoalStatus,
@@ -31,17 +39,27 @@ import type {
   ArcOutlineRecord,
   ChapterRecord,
   CodexEntry,
+  KnowledgeMatrixEntry,
   ProjectRecord,
   ReaderFont,
   ReaderFontSize,
   RpgStateRecord,
+  RuleDocRecord,
+  StudioSettings,
 } from '../../types/database';
 import type { LintMatch, Tier1LintReport } from '../../types/linter';
+import type { InteractiveSoftFixCard, PipelineStepLog } from '../../types/pipeline';
 
 export { formatForPublish };
 
 const InlineLintPopup = lazy(() =>
   import('./InlineLintPopup').then((m) => ({ default: m.InlineLintPopup })),
+);
+const InlineQuickEditBar = lazy(() =>
+  import('./InlineQuickEditBar').then((m) => ({ default: m.InlineQuickEditBar })),
+);
+const CodexQuickPeekSheet = lazy(() =>
+  import('./CodexQuickPeekSheet').then((m) => ({ default: m.CodexQuickPeekSheet })),
 );
 
 interface AdjacentChapterLink {
@@ -84,6 +102,20 @@ interface ManuscriptEditorProps {
   onFocusModeChange?: (active: boolean) => void;
   hasBottomNav?: boolean;
   quickCharacters?: QuickCharacterChip[];
+  settings?: StudioSettings;
+  ruleDocs?: RuleDocRecord[];
+  codexEntries?: CodexEntry[];
+  knowledgeMatrix?: KnowledgeMatrixEntry[];
+  allChapters?: ChapterRecord[];
+  rpgStates?: RpgStateRecord[];
+  isRpgEnabled?: boolean;
+  onEnsureFullChapters?: () => void;
+  onOpenCodexInVault?: () => void;
+  currentStreak?: number;
+  onOpenStreak?: () => void;
+  onOpenExportStudio?: () => void;
+  pendingSoftFixCards?: InteractiveSoftFixCard[];
+  onInlineEditTelemetryLog?: (log: PipelineStepLog) => void;
 }
 
 const TONE_LABELS: Record<string, string> = {
@@ -152,6 +184,20 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   onFocusModeChange,
   hasBottomNav = false,
   quickCharacters = [],
+  settings,
+  ruleDocs = [],
+  codexEntries = [],
+  knowledgeMatrix = [],
+  allChapters = [],
+  rpgStates = [],
+  isRpgEnabled = false,
+  onEnsureFullChapters,
+  onOpenCodexInVault,
+  currentStreak = 0,
+  onOpenStreak,
+  onOpenExportStudio,
+  pendingSoftFixCards = [],
+  onInlineEditTelemetryLog,
 }) => {
   const [canvasMode, setCanvasMode] = useState<'lint' | 'write'>(readSavedEditorMode);
   const [internalFocusMode, setInternalFocusMode] = useState(false);
@@ -163,6 +209,9 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const [refDrawerOpen, setRefDrawerOpen] = useState(false);
   const [isTextareaFocused, setIsTextareaFocused] = useState(false);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [selectionRange, setSelectionRange] = useState<EditorSelectionRange | null>(null);
+  const [codexPeekEnabled, setCodexPeekEnabled] = useState(false);
+  const [codexPeekEntryId, setCodexPeekEntryId] = useState<string | null>(null);
   const [copiedPublish, setCopiedPublish] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
@@ -184,6 +233,11 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const selectCanvasMode = (nextMode: 'lint' | 'write') => {
     if (nextMode !== canvasMode && scrollContainerRef.current) {
       pendingScrollRestoreRef.current = scrollContainerRef.current.scrollTop;
+    }
+    if (nextMode === 'lint') {
+      setSelectionRange(null);
+    } else {
+      setCodexPeekEntryId(null);
     }
     setCanvasMode(nextMode);
     try {
@@ -391,6 +445,8 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     setIsEditingTitle(false);
     setActiveMatchIndex(0);
     setFindOpen(false);
+    setSelectionRange(null);
+    setCodexPeekEntryId(null);
     lastUndoAtRef.current = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapter.id]);
@@ -515,6 +571,97 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   };
 
   const deferredLintReport = useDeferredValue(lintReport);
+  const deferredCodexEntries = useDeferredValue(codexEntries);
+
+  const codexSpans = useMemo<CodexHighlightSpan[]>(() => {
+    if (canvasMode !== 'lint' || !codexPeekEnabled || deferredCodexEntries.length === 0) {
+      return [];
+    }
+    const lintBaseText = chapter.human_final_draft || '';
+    if (!lintBaseText) return [];
+    const excludedRanges = deferredLintReport.matches.map((m) => ({
+      start: m.start,
+      end: m.end,
+    }));
+    return findCodexSpansInText(lintBaseText, deferredCodexEntries, excludedRanges);
+  }, [canvasMode, codexPeekEnabled, chapter.human_final_draft, deferredCodexEntries, deferredLintReport.matches]);
+
+  const codexPeekEntry = useMemo(
+    () => (codexPeekEntryId ? codexEntries.find((e) => e.id === codexPeekEntryId) ?? null : null),
+    [codexEntries, codexPeekEntryId],
+  );
+
+  const syncTextareaSelection = (el: HTMLTextAreaElement | null) => {
+    if (!el || canvasMode !== 'write') return;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    if (end - start >= 4) {
+      const text = el.value.slice(start, end);
+      if (text.trim().length >= 4) {
+        setSelectionRange((prev) =>
+          prev && prev.start === start && prev.end === end && prev.text === text
+            ? prev
+            : { start, end, text },
+        );
+        return;
+      }
+    }
+    setSelectionRange((prev) => (prev === null ? prev : null));
+  };
+
+  const handleAcceptInlineSuggestion = (
+    range: EditorSelectionRange,
+    suggestedText: string,
+  ) => {
+    const base = pendingDraftRef.current ?? manuscriptText;
+    let start = range.start;
+    let end = range.end;
+    if (base.slice(start, end) !== range.text) {
+      const foundIdx = base.indexOf(range.text);
+      if (foundIdx >= 0) {
+        start = foundIdx;
+        end = foundIdx + range.text.length;
+      } else {
+        return;
+      }
+    }
+    const nextText = `${base.slice(0, start)}${suggestedText}${base.slice(end)}`;
+    handleEditorChange(nextText, true);
+    setSelectionRange(null);
+  };
+
+  const handleOpenCodexPeek = (entryId: string) => {
+    setSelectedMatchId(null);
+    setCodexPeekEntryId(entryId);
+    onEnsureFullChapters?.();
+  };
+
+  const renderTextWithTts = (
+    text: string,
+    segStart: number,
+    keyPrefix: string,
+  ): React.ReactNode => {
+    const segEnd = segStart + text.length;
+    if (
+      ttsSpeaking &&
+      activeTtsChunk &&
+      segEnd > activeTtsChunk.start &&
+      segStart < activeTtsChunk.end
+    ) {
+      const localStart = Math.max(0, activeTtsChunk.start - segStart);
+      const localEnd = Math.min(text.length, activeTtsChunk.end - segStart);
+      return (
+        <React.Fragment key={keyPrefix}>
+          {text.slice(0, localStart)}
+          <mark className="rounded px-0.5 sepia:bg-[#C89B54]/24 sepia:text-[#231B12] dark:bg-[#3B82F6]/24 dark:text-[#F3F3F3] oled:bg-[#3B82F6]/28 oled:text-[#F0EEE9]">
+            {text.slice(localStart, localEnd)}
+          </mark>
+          {text.slice(localEnd)}
+        </React.Fragment>
+      );
+    }
+    return <React.Fragment key={keyPrefix}>{text}</React.Fragment>;
+  };
 
   const renderedSegments = useMemo(() => {
     const lintBaseText = chapter.human_final_draft || '';
@@ -860,17 +1007,40 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 <span aria-hidden="true" className="opacity-50">·</span>
                 <span>{CHAPTER_STATUS_LABELS[chapter.status] ?? chapter.status}</span>
                 <span aria-hidden="true" className="opacity-50">·</span>
-                <span
-                  className={`font-mono tabular-nums font-medium ${
-                    wordGoal.state === 'optimal'
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : wordGoal.state === 'over'
-                        ? 'text-amber-700 dark:text-amber-400'
-                        : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
-                  }`}
-                >
-                  {wordGoal.label}
-                </span>
+                {onOpenStreak ? (
+                  <button
+                    type="button"
+                    onClick={onOpenStreak}
+                    aria-label="Mở chuỗi ngày viết"
+                    className={`inline-flex items-center gap-1 font-mono tabular-nums font-medium cursor-pointer hover:underline ${
+                      wordGoal.state === 'optimal'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : wordGoal.state === 'over'
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
+                    }`}
+                  >
+                    <span>{wordGoal.label}</span>
+                    {currentStreak > 0 && (
+                      <span className="inline-flex items-center gap-0.5 text-[10.5px] sepia:text-[#8C5E1A] dark:text-amber-400">
+                        <Flame className="w-3 h-3 shrink-0" />
+                        {currentStreak} ngày
+                      </span>
+                    )}
+                  </button>
+                ) : (
+                  <span
+                    className={`font-mono tabular-nums font-medium ${
+                      wordGoal.state === 'optimal'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : wordGoal.state === 'over'
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
+                    }`}
+                  >
+                    {wordGoal.label}
+                  </span>
+                )}
               </div>
 
               {(() => {
@@ -1093,6 +1263,21 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                         <span>{copiedPublish ? 'Đã chép sạch' : 'Chép đăng'}</span>
                       </button>
 
+                      {onOpenExportStudio && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onOpenExportStudio();
+                          }}
+                          className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
+                        >
+                          <Download className="w-4 h-4 shrink-0 sepia:text-[#8C5E1A] dark:text-[#60A5FA]" />
+                          <span className="whitespace-nowrap">Xuất bản tệp...</span>
+                        </button>
+                      )}
+
                       {onExtractDeltaFromDraft && (
                         <>
                           <div className="h-px sepia:bg-[#E7DCC3] dark:bg-[#2E2E2E] oled:bg-[#242424] my-1" />
@@ -1172,7 +1357,17 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
               <textarea
                 ref={textareaRef}
                 value={manuscriptText}
-                onChange={(e) => handleEditorChange(e.target.value)}
+                onChange={(e) => {
+                  handleEditorChange(e.target.value);
+                  syncTextareaSelection(e.currentTarget);
+                }}
+                onSelect={(e) => syncTextareaSelection(e.currentTarget)}
+                onKeyUp={(e) => syncTextareaSelection(e.currentTarget)}
+                onMouseUp={(e) => syncTextareaSelection(e.currentTarget)}
+                onTouchEnd={(e) => {
+                  const target = e.currentTarget;
+                  window.setTimeout(() => syncTextareaSelection(target), 60);
+                }}
                 onFocus={() => setIsTextareaFocused(true)}
                 onBlur={() => {
                   setIsTextareaFocused(false);
@@ -1182,6 +1377,25 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 placeholder="Viết trực tiếp trên khung viết hoặc chạm mục Trợ lý ở thanh dưới để chạy quy trình 7 bước..."
                 className={`w-full min-h-[72vh] overflow-hidden bg-transparent border-0 p-0 text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9] placeholder:text-[#96836B] dark:placeholder:text-[#5C6370] focus:outline-none resize-none ${proseTypographyClass}`}
               />
+
+              {settings && (
+                <Suspense fallback={null}>
+                  <InlineQuickEditBar
+                    selection={selectionRange}
+                    fullText={manuscriptText}
+                    chapterNum={chapter.chapter_num}
+                    toneKey={chapter.outline_json?.tone}
+                    ruleDocs={ruleDocs}
+                    settings={settings}
+                    isKeyboardOpen={isKeyboardOpen}
+                    hasBottomNav={hasBottomNav}
+                    focusMode={focusMode}
+                    onAcceptSuggestion={handleAcceptInlineSuggestion}
+                    onTelemetryLog={onInlineEditTelemetryLog}
+                    onDismiss={() => setSelectionRange(null)}
+                  />
+                </Suspense>
+              )}
             </div>
           ) : !manuscriptText.trim() ? (
             <div className="min-h-[50vh] flex items-center justify-center py-12">
@@ -1225,35 +1439,67 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
+              {/* Lint & Soi Codex compact toolbar (never wraps awkwardly at 360px) */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCodexPeekEnabled((prev) => {
+                      const next = !prev;
+                      if (!next) setCodexPeekEntryId(null);
+                      return next;
+                    });
+                  }}
+                  aria-pressed={codexPeekEnabled}
+                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer transition-colors ${
+                    codexPeekEnabled
+                      ? 'sepia:border-[#8C5E1A]/60 sepia:bg-[#C89B54]/18 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/55 dark:bg-[#3B82F6]/20 dark:text-[#93C5FD] oled:border-[#3B82F6]/55 oled:bg-[#3B82F6]/20 oled:text-[#93C5FD]'
+                      : 'sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] dark:text-[#A1A1AA] oled:border-[#2F2F2F] oled:bg-[#141414] oled:text-[#A1A1AA]'
+                  }`}
+                >
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span>Soi Codex</span>
+                  {codexPeekEnabled && (
+                    <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-md sepia:bg-[#FAF5E8] sepia:text-[#8C5E1A] dark:bg-[#141414] dark:text-[#60A5FA] oled:bg-black oled:text-[#60A5FA]">
+                      {codexSpans.length}
+                    </span>
+                  )}
+                </button>
+
+                {lintReport.matches.length > 0 && (() => {
+                  const autoFixableCount = lintReport.matches.filter(
+                    (m) => m.suggestions.length > 0 && !m.manualOnly,
+                  ).length;
+                  return autoFixableCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={onApplyAllDeterministicFixes}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl sepia:bg-[#C89B54]/16 dark:bg-[#3B82F6]/20 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold hover:bg-[#C89B54]/24 nf-tap whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" />
+                      <span>Sửa tự động ({autoFixableCount})</span>
+                    </button>
+                  ) : onOpenBannedWordsTab ? (
+                    <button
+                      type="button"
+                      onClick={onOpenBannedWordsTab}
+                      className="inline-flex items-center justify-center min-h-[38px] px-3 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+                    >
+                      Mục Từ cấm →
+                    </button>
+                  ) : null;
+                })()}
+              </div>
+
               {lintReport.matches.length > 0 && (() => {
                 const autoFixableCount = lintReport.matches.filter(
                   (m) => m.suggestions.length > 0 && !m.manualOnly,
                 ).length;
                 return (
-                  <div className="flex items-center justify-between gap-3 py-2.5 px-3 rounded-2xl sepia:bg-[#EFE4CC]/60 dark:bg-[#212121] oled:bg-[#0B0D12] border sepia:border-[#E2D6BC]/80 dark:border-[#2A2A2A] oled:border-[#181B24] text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">
-                    <span className="min-w-0 leading-snug">
-                      {autoFixableCount > 0
-                        ? `Chạm từ gạch chân để sửa nhanh (${autoFixableCount} mục có gợi ý tự động).`
-                        : 'Chạm từ gạch chân để sửa tay, xóa hoặc bỏ qua — chưa có gợi ý tự động.'}
-                    </span>
-                    {autoFixableCount > 0 ? (
-                      <button
-                        type="button"
-                        onClick={onApplyAllDeterministicFixes}
-                        className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl sepia:bg-[#C89B54]/16 dark:bg-[#3B82F6]/20 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold hover:bg-[#C89B54]/24 nf-tap whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Wand2 className="w-3.5 h-3.5" />
-                        <span>Sửa tự động ({autoFixableCount})</span>
-                      </button>
-                    ) : onOpenBannedWordsTab ? (
-                      <button
-                        type="button"
-                        onClick={onOpenBannedWordsTab}
-                        className="inline-flex items-center justify-center min-h-[38px] px-3 rounded-xl border sepia:border-[#C89B54]/45 dark:border-[#3B82F6]/45 text-[#8E5E1E] dark:text-[#60A5FA] text-xs font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
-                      >
-                        Mục Từ cấm →
-                      </button>
-                    ) : null}
+                  <div className="py-2 px-3 rounded-2xl sepia:bg-[#EFE4CC]/60 dark:bg-[#212121] oled:bg-[#0B0D12] border sepia:border-[#E2D6BC]/80 dark:border-[#2A2A2A] oled:border-[#181B24] text-xs text-[#6F5F4B] dark:text-[#A1A1AA] leading-snug">
+                    {autoFixableCount > 0
+                      ? `Chạm từ gạch chân để sửa nhanh (${autoFixableCount} mục có gợi ý tự động).`
+                      : 'Chạm từ gạch chân để sửa tay, xóa hoặc bỏ qua — chưa có gợi ý tự động.'}
                   </div>
                 );
               })()}
@@ -1263,25 +1509,45 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
               >
                 {renderedSegments.map((seg) => {
                   if (seg.type === 'text') {
-                    if (
-                      ttsSpeaking &&
-                      activeTtsChunk &&
-                      seg.end > activeTtsChunk.start &&
-                      seg.start < activeTtsChunk.end
-                    ) {
-                      const localStart = Math.max(0, activeTtsChunk.start - seg.start);
-                      const localEnd = Math.min(seg.value.length, activeTtsChunk.end - seg.start);
-                      return (
-                        <React.Fragment key={seg.key}>
-                          {seg.value.slice(0, localStart)}
-                          <mark className="rounded px-0.5 sepia:bg-[#C89B54]/24 sepia:text-[#231B12] dark:bg-[#3B82F6]/24 dark:text-[#F3F3F3] oled:bg-[#3B82F6]/28 oled:text-[#F0EEE9]">
-                            {seg.value.slice(localStart, localEnd)}
-                          </mark>
-                          {seg.value.slice(localEnd)}
-                        </React.Fragment>
+                    if (codexPeekEnabled && codexSpans.length > 0) {
+                      const localSpans = codexSpans.filter(
+                        (sp) => sp.start >= seg.start && sp.end <= seg.end,
                       );
+                      if (localSpans.length > 0) {
+                        const nodes: React.ReactNode[] = [];
+                        let cursor = seg.start;
+                        for (const sp of localSpans) {
+                          if (sp.start > cursor) {
+                            const chunk = seg.value.slice(cursor - seg.start, sp.start - seg.start);
+                            nodes.push(renderTextWithTts(chunk, cursor, `${seg.key}-p-${cursor}`));
+                          }
+                          const isPeekActive = codexPeekEntryId === sp.entryId;
+                          nodes.push(
+                            <button
+                              key={`${seg.key}-cx-${sp.start}`}
+                              type="button"
+                              data-codex-peek={sp.entryId}
+                              onClick={() => handleOpenCodexPeek(sp.entryId)}
+                              title={`Tra nhanh Codex: ${sp.entryName}`}
+                              className={`inline text-left rounded-[3px] px-0.5 underline decoration-dotted decoration-[1.5px] underline-offset-4 sepia:decoration-[#8C5E1A]/80 dark:decoration-[#60A5FA]/80 oled:decoration-[#60A5FA]/80 cursor-pointer transition-colors ${
+                                isPeekActive
+                                  ? 'sepia:bg-[#C89B54]/20 dark:bg-[#3B82F6]/20'
+                                  : 'sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/12'
+                              }`}
+                            >
+                              {renderTextWithTts(sp.text, sp.start, `${seg.key}-cxt-${sp.start}`)}
+                            </button>,
+                          );
+                          cursor = sp.end;
+                        }
+                        if (cursor < seg.end) {
+                          const tail = seg.value.slice(cursor - seg.start);
+                          nodes.push(renderTextWithTts(tail, cursor, `${seg.key}-tail-${cursor}`));
+                        }
+                        return <React.Fragment key={seg.key}>{nodes}</React.Fragment>;
+                      }
                     }
-                    return <React.Fragment key={seg.key}>{seg.value}</React.Fragment>;
+                    return renderTextWithTts(seg.value, seg.start, seg.key);
                   }
                   const isActive = seg.match.id === selectedMatchId;
                   return (
@@ -1289,9 +1555,10 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                       key={seg.key}
                       type="button"
                       data-lint-id={seg.match.id}
-                      onClick={() =>
-                        setSelectedMatchId((prev) => (prev === seg.match.id ? null : seg.match.id))
-                      }
+                      onClick={() => {
+                        setCodexPeekEntryId(null);
+                        setSelectedMatchId((prev) => (prev === seg.match.id ? null : seg.match.id));
+                      }}
                       className={`inline text-left rounded-[3px] px-0.5 underline decoration-red-500/70 dark:decoration-red-400/75 decoration-wavy decoration-[1.5px] underline-offset-4 bg-red-500/8 dark:bg-red-500/14 text-[#732020] dark:text-red-100 transition-colors cursor-pointer ${
                         isActive ? 'ring-2 ring-[#C89B54]/80 bg-red-500/16 dark:bg-red-500/22' : ''
                       }`}
@@ -1497,6 +1764,40 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
             onClose={() => setSelectedMatchId(null)}
           />
         </Suspense>
+      )}
+
+      {/* 1-Tap Codex Quick Peek Bottom Sheet */}
+      {codexPeekEntry && (
+        <Suspense fallback={null}>
+          <CodexQuickPeekSheet
+            entry={codexPeekEntry}
+            chapterNum={chapter.chapter_num}
+            allChapters={allChapters}
+            codexEntries={codexEntries}
+            knowledgeMatrix={knowledgeMatrix}
+            rpgStates={rpgStates}
+            isRpgEnabled={isRpgEnabled}
+            onSelectEntry={(nextId) => {
+              setCodexPeekEntryId(nextId);
+              onEnsureFullChapters?.();
+            }}
+            onJumpToChapter={onSelectChapter}
+            onOpenCodexInVault={onOpenCodexInVault}
+            onClose={() => setCodexPeekEntryId(null)}
+          />
+        </Suspense>
+      )}
+
+      {/* Slim Right-Edge Lint & Soft-Fix Marker Rail */}
+      {canvasMode === 'lint' && !focusMode && manuscriptText.trim().length > 0 && (
+        <LintMarkerRail
+          text={chapter.human_final_draft || manuscriptText}
+          lintMatches={deferredLintReport.matches}
+          pendingSoftFixCards={pendingSoftFixCards}
+          hasBottomNav={hasBottomNav && !isKeyboardOpen}
+          onJumpToLintMatch={scrollToLintMatch}
+          onOpenReviewSheet={onOpenReviewSheet}
+        />
       )}
     </div>
   );

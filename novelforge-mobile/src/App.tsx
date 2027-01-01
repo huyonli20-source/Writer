@@ -90,6 +90,19 @@ import {
   applyReplaceOnProjectData,
   type GlobalSearchHitGroup,
 } from './engines/globalSearchEngine';
+import {
+  computeWritingStreakSummary,
+  readWritingStreakStore,
+  recordWordsDelta,
+  setDailyWordGoal,
+  type WritingStreakStore,
+} from './utils/writingStreak';
+import {
+  appendExtraAiTelemetryLog,
+  readExtraAiTelemetryLogs,
+  type ExtraAiTelemetryEntry,
+} from './utils/aiTelemetryStats';
+import type { PipelineStepLog } from './types/pipeline';
 
 const GlobalFindReplaceModal = lazy(() =>
   import('./components/sheets/GlobalFindReplaceModal').then((m) => ({
@@ -99,6 +112,16 @@ const GlobalFindReplaceModal = lazy(() =>
 const CodexImportDiffModal = lazy(() =>
   import('./components/ui/CodexImportDiffModal').then((m) => ({
     default: m.CodexImportDiffModal,
+  })),
+);
+const WritingStreakModal = lazy(() =>
+  import('./components/canvas/WritingStreakModal').then((m) => ({
+    default: m.WritingStreakModal,
+  })),
+);
+const ExportStudioModal = lazy(() =>
+  import('./components/sheets/review/ExportStudioModal').then((m) => ({
+    default: m.ExportStudioModal,
   })),
 );
 
@@ -380,6 +403,52 @@ export default function App() {
     storageMode: settings.storageMode,
     setChapters,
   });
+
+  const [streakStore, setStreakStore] = useState<WritingStreakStore>(() =>
+    readWritingStreakStore(),
+  );
+  const [streakOpen, setStreakOpen] = useState(false);
+  const [exportStudioOpen, setExportStudioOpen] = useState(false);
+  const [extraTelemetryLogs, setExtraTelemetryLogs] = useState<ExtraAiTelemetryEntry[]>(() =>
+    readExtraAiTelemetryLogs(),
+  );
+
+  const streakSummary = useMemo(
+    () => computeWritingStreakSummary(streakStore),
+    [streakStore],
+  );
+
+  const handleChangeContentWithStreak = useCallback(
+    (nextContent: string, targetChapterId?: string) => {
+      const target = targetChapterId
+        ? chaptersRef.current.find((c) => c.id === targetChapterId)
+        : activeChapter;
+      if (target && !target.body_deferred) {
+        const prevWords = countWords(target.human_final_draft || '');
+        const nextWords = countWords(nextContent);
+        const delta = nextWords - prevWords;
+        // Skip bulk paste of an entire old chapter into an empty chapter
+        if (delta > 0 && !(prevWords === 0 && delta > 2000)) {
+          setStreakStore(recordWordsDelta(delta));
+        }
+      }
+      handleChangeContent(nextContent, targetChapterId);
+    },
+    [activeChapter, handleChangeContent],
+  );
+
+  const handleInlineEditTelemetryLog = useCallback(
+    (log: PipelineStepLog) => {
+      if (!project || !activeChapter) return;
+      const updated = appendExtraAiTelemetryLog({
+        projectId: project.id,
+        chapterNum: activeChapter.chapter_num,
+        log,
+      });
+      setExtraTelemetryLogs(updated);
+    },
+    [project, activeChapter],
+  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1722,6 +1791,7 @@ export default function App() {
             }
             onOpenSettings={() => setSettingsOpen(true)}
             onEnterFocusMode={() => setIsFocusMode(true)}
+            onOpenStreak={() => setStreakOpen(true)}
           />
 
           <main>
@@ -1738,7 +1808,7 @@ export default function App() {
               wordCountMax={project.settings?.wordCountMax}
               focusedLintMatchId={focusedLintMatchId}
               onClearFocusedLintMatch={() => setFocusedLintMatchId(null)}
-              onChangeContent={handleChangeContent}
+              onChangeContent={handleChangeContentWithStreak}
               onApplySingleFix={handleApplySingleFix}
               onApplyAllDeterministicFixes={handleApplyAllDeterministicFixes}
               onScrollDirectionChange={setHideTopBar}
@@ -1775,6 +1845,27 @@ export default function App() {
               onFocusModeChange={setIsFocusMode}
               hasBottomNav={showBottomNav}
               quickCharacters={quickCharacters}
+              settings={effectiveSettings}
+              ruleDocs={ruleDocs}
+              codexEntries={codexEntries}
+              knowledgeMatrix={knowledgeMatrix}
+              allChapters={chapters}
+              rpgStates={rpgStates}
+              isRpgEnabled={isRpgEnabled}
+              onEnsureFullChapters={() => {
+                void ensureAllChaptersHydrated();
+              }}
+              onOpenCodexInVault={() => {
+                setVaultSubTab('active');
+                setActiveSheet('vault');
+              }}
+              currentStreak={streakSummary.currentStreak}
+              onOpenStreak={() => setStreakOpen(true)}
+              onOpenExportStudio={() => setExportStudioOpen(true)}
+              pendingSoftFixCards={(activeRun?.checkpoint_data.soft_fix_cards ?? []).filter(
+                (c) => c.status === 'pending',
+              )}
+              onInlineEditTelemetryLog={handleInlineEditTelemetryLog}
             />
           </main>
         </>
@@ -1794,6 +1885,8 @@ export default function App() {
             rpgState={activeRpgState}
             settings={settings}
             activeRun={activeRun}
+            pipelineRuns={pipelineRuns}
+            extraTelemetryLogs={extraTelemetryLogs}
             isRunning={isPipelineRunning}
             streamingState={streamingState}
             freeChat={freeChat}
@@ -2001,6 +2094,7 @@ export default function App() {
                   setActiveSheet('skills');
                   window.scrollTo({ top: 0, behavior: 'auto' });
                 }}
+                onOpenExportStudio={() => setExportStudioOpen(true)}
               />
             </Suspense>
           </main>
@@ -2201,6 +2295,10 @@ export default function App() {
             settings={settings}
             ruleDocs={ruleDocs}
             syncProgress={syncProgress}
+            pipelineRuns={pipelineRuns}
+            extraTelemetryLogs={extraTelemetryLogs}
+            projectId={project.id}
+            currentChapterNum={activeChapter.chapter_num}
             pinRequired={pinRequired}
             onLockApp={() => {
               clearStoredAppPin();
@@ -2252,6 +2350,31 @@ export default function App() {
             onCommitBatchDocs={handleCommitBatchDocs}
             onImportCodex01Items={handleImportCodex01Items}
             onImportChapters={handleImportChapters}
+          />
+        </Suspense>
+      )}
+
+      {streakOpen && (
+        <Suspense fallback={null}>
+          <WritingStreakModal
+            open={streakOpen}
+            store={streakStore}
+            onChangeDailyGoal={(goal) => setStreakStore(setDailyWordGoal(goal))}
+            onClose={() => setStreakOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {exportStudioOpen && (
+        <Suspense fallback={null}>
+          <ExportStudioModal
+            open={exportStudioOpen}
+            bookTitle={project.title}
+            activeChapter={activeChapter}
+            chapters={chapters}
+            arcs={arcs}
+            onEnsureFullChapters={ensureAllChaptersHydrated}
+            onClose={() => setExportStudioOpen(false)}
           />
         </Suspense>
       )}

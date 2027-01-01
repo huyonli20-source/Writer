@@ -84,6 +84,7 @@ interface ReviewLockSheetProps {
   onIgnoreLintTermForChapter?: (term: string) => Promise<void>;
   onRestoreChapterIgnoredTerms?: (term?: string) => Promise<void>;
   onOpenSkillsHub?: () => void;
+  onOpenExportStudio?: () => void;
   onJumpToLintMatch?: (matchId: string) => void;
 }
 
@@ -155,6 +156,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   onIgnoreLintTermForChapter,
   onRestoreChapterIgnoredTerms,
   onOpenSkillsHub,
+  onOpenExportStudio,
   onJumpToLintMatch,
 }) => {
   const [subTab, setSubTab] = useState<'errors' | 'banned' | 'deadlock' | 'lockin' | 'evolution'>(
@@ -1236,6 +1238,16 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                 )}
               </button>
             </div>
+          )}
+
+          {onOpenExportStudio && (
+            <button
+              type="button"
+              onClick={onOpenExportStudio}
+              className="w-full min-h-[44px] px-4 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8] sepia:text-[#8C5E1A] dark:border-[#333333] dark:bg-[#1A1A1A] dark:text-[#60A5FA] oled:border-[#2F2F2F] oled:bg-[#141414] oled:text-[#60A5FA] text-xs font-semibold inline-flex items-center justify-center gap-2 nf-tap cursor-pointer"
+            >
+              <span>Xuất bản (.txt / .md / .epub / .docx)</span>
+            </button>
           )}
         </div>
       )}

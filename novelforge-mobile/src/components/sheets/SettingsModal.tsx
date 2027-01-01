@@ -55,7 +55,10 @@ import {
   sanitizeCustomModelId,
 } from '../../utils/aiProxyShared';
 import { PWAInstallButton } from '../PWAInstallButton';
+import { AiCostCacheCard } from '../ui/AiCostCacheCard';
 import { CollapsibleSection } from '../ui/MobilePrimitives';
+import type { PipelineRunRecord } from '../../types/pipeline';
+import type { ExtraAiTelemetryEntry } from '../../utils/aiTelemetryStats';
 
 function formatBytesMb(bytes: number): string {
   const mb = bytes / (1024 * 1024);
@@ -68,6 +71,10 @@ interface SettingsModalProps {
   settings: StudioSettings;
   ruleDocs: RuleDocRecord[];
   syncProgress: SyncProgress | null;
+  pipelineRuns?: PipelineRunRecord[];
+  extraTelemetryLogs?: ExtraAiTelemetryEntry[];
+  projectId?: string;
+  currentChapterNum?: number;
   pinRequired?: boolean;
   onLockApp?: () => void;
   onClose: () => void;
@@ -180,6 +187,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   ruleDocs,
   syncProgress,
+  pipelineRuns = [],
+  extraTelemetryLogs = [],
+  projectId,
+  currentChapterNum,
   pinRequired = false,
   onLockApp,
   onClose,
@@ -822,6 +833,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </label>
                 </div>
               </div>
+
+              {/* Thẻ Chi phí & Hiệu suất Cache AI (theo Chương & Tháng) */}
+              {projectId && currentChapterNum !== undefined && (
+                <AiCostCacheCard
+                  settings={draft}
+                  pipelineRuns={pipelineRuns}
+                  extraLogs={extraTelemetryLogs}
+                  projectId={projectId}
+                  currentChapterNum={currentChapterNum}
+                />
+              )}
 
               {/* Per-Stage Matrix inside CollapsibleSection (default closed) */}
               {draft.routingMode === 'per_stage' && (
