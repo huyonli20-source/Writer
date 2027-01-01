@@ -20,6 +20,8 @@ import type {
   ProjectEditorialSettings,
   ProjectRecord,
 } from '../../types/database';
+import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { PWAInstallButton } from '../PWAInstallButton';
 
 export interface ProjectDashboardStats {
   chapterCount: number;
@@ -303,6 +305,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 }) => {
   const [filter, setFilter] = useState<'all' | 'active'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const { isInstallable, isInstalled, isIOS } = usePWAInstall();
+  const [pwaHintDismissed, setPwaHintDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('novelforge_pwa_hint_dismissed_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const showPwaHint = !isInstalled && (isInstallable || isIOS) && !pwaHintDismissed;
 
   // Create modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -457,7 +468,38 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-3 pb-24 space-y-4">
+      <main
+        className={`flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-3 space-y-4 ${
+          hasBottomNav ? 'pb-36 lg:pb-24' : 'pb-24'
+        }`}
+      >
+        {/* Compact Dismissible PWA Install Hint */}
+        {showPwaHint && (
+          <div className="flex items-center justify-between gap-2.5 rounded-2xl border sepia:border-[#D5C5A3] sepia:bg-[#FAF5E8] dark:border-[#353535] dark:bg-[#1A1A1A] oled:border-[#2F2F2F] oled:bg-[#141414] px-3 py-2.5">
+            <p className="min-w-0 flex-1 text-[11.5px] leading-snug text-[#6F5F4B] dark:text-[#A1A1AA]">
+              Cài màn hình chính để viết toàn màn hình &amp; mở nhanh ngoại tuyến.
+            </p>
+            <div className="flex items-center gap-1 shrink-0">
+              <PWAInstallButton compact />
+              <button
+                type="button"
+                aria-label="Đóng gợi ý cài ứng dụng"
+                onClick={() => {
+                  setPwaHintDismissed(true);
+                  try {
+                    sessionStorage.setItem('novelforge_pwa_hint_dismissed_v1', 'true');
+                  } catch {
+                    // Ignore storage error
+                  }
+                }}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 nf-tap cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Filter pills */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
           <button

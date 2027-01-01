@@ -37,6 +37,7 @@ interface ArcSheetProps {
   onUpdateArcStatus?: (arc: ArcOutlineRecord, status: ArcStatus) => Promise<void>;
   activeBinderTab?: ArcBinderTab;
   onChangeBinderTab?: (tab: ArcBinderTab) => void;
+  hideInternalTabBar?: boolean;
   onOpenImportHub?: () => void;
   onOpenGlobalFindReplace?: () => void;
 }
@@ -57,6 +58,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
   onUpdateArcStatus,
   activeBinderTab,
   onChangeBinderTab,
+  hideInternalTabBar = false,
   onOpenImportHub,
   onOpenGlobalFindReplace,
 }) => {
@@ -100,42 +102,44 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* 2-Tab Binder Segmented Control */}
-      <div
-        role="tablist"
-        aria-label="Không gian Bản thảo và Đại cương"
-        className="grid grid-cols-2 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#EAE0C8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#262626] oled:bg-[#121212] p-1 gap-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={currentTab === 'chapters'}
-          onClick={() => setTab('chapters')}
-          className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer transition-colors ${
-            currentTab === 'chapters'
-              ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2E2E2E] dark:text-white oled:bg-[#2A2A2A] oled:text-white shadow-xs'
-              : 'text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-[#231B12] dark:hover:text-white'
-          }`}
+      {/* 2-Tab Binder Segmented Control (hidden when rendered inside flat Vault chip bar) */}
+      {!hideInternalTabBar && (
+        <div
+          role="tablist"
+          aria-label="Không gian Bản thảo và Đại cương"
+          className="grid grid-cols-2 rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#EAE0C8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#262626] oled:bg-[#121212] p-1 gap-1"
         >
-          <BookOpen className="w-4 h-4 shrink-0" />
-          <span className="tabular-nums">Bản thảo ({chapters.length})</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currentTab === 'chapters'}
+            onClick={() => setTab('chapters')}
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer transition-colors ${
+              currentTab === 'chapters'
+                ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2E2E2E] dark:text-[#F3F3F3] oled:bg-[#2A2A2A] oled:text-[#F0EEE9] shadow-xs'
+                : 'text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-[#231B12] dark:hover:text-white'
+            }`}
+          >
+            <BookOpen className="w-4 h-4 shrink-0" />
+            <span className="tabular-nums">Bản thảo ({chapters.length})</span>
+          </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={currentTab === 'arcs'}
-          onClick={() => setTab('arcs')}
-          className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer transition-colors ${
-            currentTab === 'arcs'
-              ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2E2E2E] dark:text-white oled:bg-[#2A2A2A] oled:text-white shadow-xs'
-              : 'text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-[#231B12] dark:hover:text-white'
-          }`}
-        >
-          <FolderTree className="w-4 h-4 shrink-0" />
-          <span className="tabular-nums">Đại cương ({arcs.length})</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currentTab === 'arcs'}
+            onClick={() => setTab('arcs')}
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer transition-colors ${
+              currentTab === 'arcs'
+                ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2E2E2E] dark:text-[#F3F3F3] oled:bg-[#2A2A2A] oled:text-[#F0EEE9] shadow-xs'
+                : 'text-[#6F5F4B] dark:text-[#A1A1AA] hover:text-[#231B12] dark:hover:text-white'
+            }`}
+          >
+            <FolderTree className="w-4 h-4 shrink-0" />
+            <span className="tabular-nums">Đại cương ({arcs.length})</span>
+          </button>
+        </div>
+      )}
 
       {currentTab === 'chapters' ? (
         <ChaptersBinderTab

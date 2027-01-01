@@ -4,6 +4,7 @@ import { ManuscriptEditor } from './components/canvas/ManuscriptEditor';
 import { TopMicroBar } from './components/canvas/TopMicroBar';
 import { AppSidebar, type AppViewId } from './components/navigation/AppSidebar';
 import { BottomNavBar } from './components/navigation/BottomNavBar';
+import { HorizontalChipBar } from './components/ui/MobilePrimitives';
 import {
   clearStoredAppPin,
   fetchProxyHealth,
@@ -279,8 +280,9 @@ export default function App() {
   const [activeChapterId, setActiveChapterId] = useState<string>('');
   const [activeSheet, setActiveSheet] = useState<AppViewId>('write');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [vaultSubTab, setVaultSubTab] = useState<'arc' | 'active' | 'laws' | 'rpg' | 'archive' | 'vault'>('arc');
-  const [arcBinderTab, setArcBinderTab] = useState<'chapters' | 'arcs'>('chapters');
+  const [vaultSubTab, setVaultSubTab] = useState<
+    'chapters' | 'arcs' | 'active' | 'laws' | 'rpg' | 'archive' | 'vault'
+  >('chapters');
   const [reviewInitialTab, setReviewInitialTab] = useState<
     'errors' | 'banned' | 'deadlock' | 'lockin' | 'evolution'
   >('errors');
@@ -701,7 +703,7 @@ export default function App() {
   const isRpgEnabled = project?.settings?.enableRpgTracking !== false;
   useEffect(() => {
     if (!isRpgEnabled && vaultSubTab === 'rpg') {
-      setVaultSubTab('arc');
+      setVaultSubTab('chapters');
     }
   }, [isRpgEnabled, vaultSubTab]);
 
@@ -1284,8 +1286,7 @@ export default function App() {
         setActiveChapterId(hit.recordId);
         setActiveSheet('write');
       } else if (hit.targetType === 'arc') {
-        setArcBinderTab('arcs');
-        setVaultSubTab('arc');
+        setVaultSubTab('arcs');
         setActiveSheet('vault');
       } else {
         setVaultSubTab('active');
@@ -1546,8 +1547,7 @@ export default function App() {
             onOpenSidebar={() => setSidebarOpen(true)}
             onOpenAgent={() => setActiveSheet('agent')}
             onOpenArcSheet={() => {
-              setArcBinderTab('chapters');
-              setVaultSubTab('arc');
+              setVaultSubTab('chapters');
               setActiveSheet('vault');
             }}
             onOpenReviewSheet={() => {
@@ -1682,36 +1682,39 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* VIEW 3: TÀI LIỆU DỰ ÁN (Full-Screen unified with scrollable sub-tabs) */}
+      {/* VIEW 3: TÀI LIỆU DỰ ÁN (Full-Screen unified with single flat chip rail) */}
       {activeSheet === 'vault' && (
         <div className="min-h-screen flex flex-col">
           {renderScreenHeader(
             'vault',
             <div className="border-t sepia:border-[#E2D6BC]/60 dark:border-[#242424] oled:border-[#262626]/80">
-              <div className="max-w-3xl mx-auto px-3.5 sm:px-6 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap">
-                {(
-                  [
-                    { id: 'arc', label: 'Chặng & Chương' },
-                    { id: 'active', label: '01. Đang dùng' },
-                    { id: 'laws', label: 'Luật' },
-                    ...(isRpgEnabled ? ([{ id: 'rpg', label: 'Chỉ số' }] as const) : []),
-                    { id: 'archive', label: '02. Kho lưu' },
-                    { id: 'vault', label: 'Sao lưu' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setVaultSubTab(tab.id)}
-                    className={`min-h-[38px] px-4 rounded-full text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      vaultSubTab === tab.id
-                        ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-white'
-                        : 'bg-transparent sepia:text-[#6F5F4B] dark:text-[#A1A1AA] hover:dark:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+              <div className="max-w-3xl mx-auto px-3.5 sm:px-6 py-2">
+                <HorizontalChipBar ariaLabel="Mục tài liệu dự án">
+                  {(
+                    [
+                      { id: 'chapters', label: 'Chương' },
+                      { id: 'arcs', label: 'Chặng' },
+                      { id: 'active', label: 'Đang dùng' },
+                      { id: 'laws', label: 'Luật' },
+                      ...(isRpgEnabled ? ([{ id: 'rpg', label: 'Chỉ số' }] as const) : []),
+                      { id: 'archive', label: 'Kho lưu' },
+                      { id: 'vault', label: 'Sao lưu' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setVaultSubTab(tab.id)}
+                      className={`min-h-[40px] px-3.5 rounded-full text-xs font-semibold nf-tap whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        vaultSubTab === tab.id
+                          ? 'sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:bg-[#2A2A2A] dark:text-[#F3F3F3] oled:text-[#F0EEE9]'
+                          : 'bg-transparent sepia:text-[#6F5F4B] dark:text-[#A1A1AA] hover:dark:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </HorizontalChipBar>
               </div>
             </div>,
           )}
@@ -1721,7 +1724,7 @@ export default function App() {
             }`}
           >
             <Suspense fallback={<SheetSuspenseFallback />}>
-              {vaultSubTab === 'arc' ? (
+              {vaultSubTab === 'chapters' || vaultSubTab === 'arcs' ? (
                 <ArcSheet
                   arcs={arcs}
                   chapters={chapters}
@@ -1739,8 +1742,9 @@ export default function App() {
                   onSyncSection1ToCodex={handleSyncSection1ToCodex}
                   onCreateArc={handleCreateArc}
                   driveBridge={effectiveDriveBridge}
-                  activeBinderTab={arcBinderTab}
-                  onChangeBinderTab={setArcBinderTab}
+                  activeBinderTab={vaultSubTab}
+                  onChangeBinderTab={(tab) => setVaultSubTab(tab)}
+                  hideInternalTabBar
                   onOpenImportHub={() => setImportHubOpen(true)}
                   onOpenGlobalFindReplace={() => void handleOpenGlobalSearch()}
                   onUpdateArcStatus={async (arc, status) => {
@@ -1858,8 +1862,7 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
             onOpenBinderTab={(mode) => {
-              setArcBinderTab(mode);
-              setVaultSubTab('arc');
+              setVaultSubTab(mode);
               setActiveSheet('vault');
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
@@ -1874,7 +1877,7 @@ export default function App() {
             }}
             onOpenImportHub={() => setImportHubOpen(true)}
             onOpenVaultTab={(tab) => {
-              setVaultSubTab(tab);
+              setVaultSubTab(tab === 'arc' ? 'chapters' : tab);
               setActiveSheet('vault');
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
@@ -2055,6 +2058,29 @@ export default function App() {
             onOpenDriveBatchDrawer={(cfg) => setDriveBatchConfig(cfg)}
             onPushBackupToDrive={handlePushBackupToDrive}
             onSyncLocalToCloud={handleSyncLocalToCloud}
+            onExportLocalJson={async () => {
+              const targetAdapter = localAdapterRef.current ?? adapterRef.current;
+              if (!targetAdapter) {
+                showToast('Chưa sẵn sàng bộ nhớ cục bộ để xuất JSON.');
+                return;
+              }
+              try {
+                const dump = await targetAdapter.exportAll();
+                const dateStamp = new Date().toISOString().slice(0, 10);
+                const blob = new Blob([JSON.stringify(dump, null, 2)], {
+                  type: 'application/json',
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `novelforge-backup-${dateStamp}.json`;
+                a.click();
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                showToast(`Đã xuất bản sao lưu JSON (novelforge-backup-${dateStamp}.json).`);
+              } catch {
+                showToast('Không thể xuất bản sao lưu JSON.');
+              }
+            }}
           />
         </Suspense>
       )}

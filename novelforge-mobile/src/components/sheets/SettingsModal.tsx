@@ -8,6 +8,7 @@ import {
   Copy,
   Cpu,
   Database,
+  Download,
   Eye,
   EyeOff,
   FileCode2,
@@ -56,6 +57,12 @@ import {
 import { PWAInstallButton } from '../PWAInstallButton';
 import { CollapsibleSection } from '../ui/MobilePrimitives';
 
+function formatBytesMb(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (!Number.isFinite(mb) || mb < 0) return '0,0 MB';
+  return `${mb.toLocaleString('vi-VN', { minimumFractionDigits: mb < 10 ? 1 : 0, maximumFractionDigits: mb < 10 ? 1 : 0 })} MB`;
+}
+
 interface SettingsModalProps {
   open: boolean;
   settings: StudioSettings;
@@ -71,6 +78,7 @@ interface SettingsModalProps {
     config: DriveBridgeConfig,
   ) => Promise<{ name: string; url?: string }>;
   onSyncLocalToCloud: (url: string, anonKey: string) => Promise<void>;
+  onExportLocalJson?: () => Promise<void>;
 }
 
 const GEMINI_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite'];
@@ -180,6 +188,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenDriveBatchDrawer,
   onPushBackupToDrive,
   onSyncLocalToCloud,
+  onExportLocalJson,
 }) => {
   const [tab, setTab] = useState<'models' | 'storage'>('models');
   const [draft, setDraft] = useState<StudioSettings>(settings);
@@ -206,8 +215,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Progressive disclosure states
   const [matrixOpen, setMatrixOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(settings.storageMode === 'local');
   const [supabaseOpen, setSupabaseOpen] = useState(settings.storageMode === 'cloud');
   const [driveOpen, setDriveOpen] = useState(false);
+  const [storageEstimate, setStorageEstimate] = useState<{
+    usage?: number;
+    quota?: number;
+    supported: boolean;
+  }>({ supported: false });
+  const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null);
+  const [persistBusy, setPersistBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const [customModelMode, setCustomModelMode] = useState<Partial<Record<'openai' | 'anthropic', boolean>>>({});
 
   useEffect(() => {
@@ -216,6 +234,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setDriveAuth(getGoogleDriveAuthState());
     setMatrixOpen(false);
     setAdvancedOpen(false);
+    setLocalOpen(settings.storageMode === 'local');
     setSupabaseOpen(settings.storageMode === 'cloud');
     setDriveOpen(false);
     setCustomModelMode({
@@ -230,6 +249,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
     fetchProxyHealth().then(setHealth);
   }, [open, settings]);
+
+  useEffect(() => {
+    if (!open || tab !== 'storage') return;
+    let active = true;
+    const loadStorageInfo = async () => {
+      if (typeof navigator === 'undefined' || !navigator.storage) {
+        if (active) {
+          setStorageEstimate({ supported: false });
+          setStoragePersisted(null);
+        }
+        return;
+      }
+      try {
+        if (navigator.storage.estimate) {
+          const est = await navigator.storage.estimate();
+          if (active) {
+            setStorageEstimate({
+              usage: est.usage,
+              quota: est.quota,
+              supported: typeof est.usage === 'number',
+            });
+          }
+        } else if (active) {
+          setStorageEstimate({ supported: false });
+        }
+      } catch {
+        if (active) setStorageEstimate({ supported: false });
+      }
+      try {
+        if (navigator.storage.persisted) {
+          const p = await navigator.storage.persisted();
+          if (active) setStoragePersisted(p);
+        } else if (active) {
+          setStoragePersisted(null);
+        }
+      } catch {
+        if (active) setStoragePersisted(null);
+      }
+    };
+    void loadStorageInfo();
+    return () => {
+      active = false;
+    };
+  }, [open, tab]);
 
   if (!open) return null;
 
@@ -1120,13 +1183,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="button"
                       onClick={() => {
                         setDraft({ ...draft, storageMode: mode.id });
-                        if (mode.id === 'cloud') {
+                        if (mode.id === 'local') {
+                          setLocalOpen(true);
+                        } else {
                           setSupabaseOpen(true);
                         }
                       }}
                       className={`min-h-[52px] rounded-2xl border p-3 flex items-center gap-2 text-xs font-medium cursor-pointer ${
                         draft.storageMode === mode.id
-                          ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 text-[#9A6B26] dark:text-[#60A5FA]'
+                          ? 'sepia:border-[#C89B54] dark:border-[#3B82F6] sepia:bg-[#C89B54]/12 dark:bg-[#3B82F6]/16 sepia:text-[#8C5E1A] dark:text-[#60A5FA]'
                           : 'sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] text-neutral-600 dark:text-[#A6ADB9]'
                       }`}
                     >
@@ -1137,79 +1202,105 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })}
               </div>
 
-              {/* Supabase CollapsibleSection — default closed when storageMode === 'local' */}
+              {/* Accordion 1: Bộ nhớ cục bộ (IndexedDB) */}
               <CollapsibleSection
-                title="Đám mây Supabase"
-                subtitle={supabaseSummary}
-                icon={<Cloud className="w-4 h-4" />}
-                open={supabaseOpen}
-                onToggle={setSupabaseOpen}
+                title="Bộ nhớ cục bộ (IndexedDB)"
+                subtitle={
+                  storageEstimate.supported && typeof storageEstimate.usage === 'number'
+                    ? `Đã dùng ${formatBytesMb(storageEstimate.usage)}${storagePersisted ? ' · Lưu bền vững' : ''}`
+                    : 'Chế độ ưu tiên ngoại tuyến'
+                }
+                icon={<Database className="w-4 h-4" />}
+                open={localOpen}
+                onToggle={setLocalOpen}
               >
                 <div className="space-y-3 text-xs pt-1">
-                  <p className="text-[11px] text-neutral-500 dark:text-[#A1A1AA]">
-                    Khi nhập đủ URL và khóa Anon rồi lưu, ứng dụng tự động chuyển sang lưu đám mây (có thể chuyển lại trên máy bất cứ lúc nào).
-                  </p>
-                  <input
-                    value={draft.supabase.url}
-                    onChange={(e) => {
-                      const nextUrl = e.target.value;
-                      const shouldAutoCloud =
-                        Boolean(nextUrl.trim()) &&
-                        Boolean(draft.supabase.anonKey.trim()) &&
-                        !settings.supabase.url;
-                      setDraft({
-                        ...draft,
-                        storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
-                        supabase: { ...draft.supabase, url: nextUrl },
-                      });
-                    }}
-                    placeholder="https://your-project.supabase.co"
-                    className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
-                  />
-                  <input
-                    value={draft.supabase.anonKey}
-                    onChange={(e) => {
-                      const nextKey = e.target.value;
-                      const shouldAutoCloud =
-                        Boolean(draft.supabase.url.trim()) &&
-                        Boolean(nextKey.trim()) &&
-                        !settings.supabase.anonKey;
-                      setDraft({
-                        ...draft,
-                        storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
-                        supabase: { ...draft.supabase, anonKey: nextKey },
-                      });
-                    }}
-                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
-                    className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
-                  />
+                  <div className="rounded-xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] oled:border-[#262626] sepia:bg-[#F1E8D2] dark:bg-[#171717] oled:bg-[#0D0D0D] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                        Dung lượng thực tế
+                      </span>
+                      <span className="font-mono tabular-nums text-[11px] font-semibold text-[#231B12] dark:text-[#F3F3F3] oled:text-[#F0EEE9]">
+                        {storageEstimate.supported && typeof storageEstimate.usage === 'number'
+                          ? `${formatBytesMb(storageEstimate.usage)}${
+                              typeof storageEstimate.quota === 'number'
+                                ? ` / ${formatBytesMb(storageEstimate.quota)}`
+                                : ''
+                            }`
+                          : 'Không đo được trên trình duyệt này'}
+                      </span>
+                    </div>
 
-                  {supabaseConfigured && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t sepia:border-[#E2D6BC]/80 dark:border-[#262626] oled:border-[#212121]">
+                      <span className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                        Persistent Storage
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {storagePersisted === true ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                            <ShieldCheck className="w-3 h-3 shrink-0" />
+                            <span>Đã khóa bền vững</span>
+                          </span>
+                        ) : storagePersisted === false ? (
+                          <>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-medium sepia:bg-[#EAE0C8] sepia:text-[#6F5F4B] dark:bg-[#262626] dark:text-[#A1A1AA]">
+                              Chưa khóa bền vững
+                            </span>
+                            <button
+                              type="button"
+                              disabled={persistBusy}
+                              onClick={async () => {
+                                if (typeof navigator === 'undefined' || !navigator.storage?.persist) return;
+                                setPersistBusy(true);
+                                try {
+                                  const ok = await navigator.storage.persist();
+                                  setStoragePersisted(ok);
+                                } catch {
+                                  // ignore denied/unsupported
+                                } finally {
+                                  setPersistBusy(false);
+                                }
+                              }}
+                              className="min-h-[32px] px-2.5 rounded-lg border sepia:border-[#D5C5A3] dark:border-[#353535] sepia:bg-[#FAF5E8] dark:bg-[#212121] text-[10.5px] font-semibold sepia:text-[#8C5E1A] dark:text-[#60A5FA] nf-tap cursor-pointer disabled:opacity-45"
+                            >
+                              {persistBusy ? 'Đang hỏi...' : 'Yêu cầu lại'}
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-[10.5px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                            Không hỗ trợ
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {onExportLocalJson && (
                     <button
                       type="button"
-                      onClick={() => onSyncLocalToCloud(draft.supabase.url, draft.supabase.anonKey)}
-                      className="w-full min-h-[44px] rounded-xl sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 text-[#9A6B26] dark:text-[#60A5FA] font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#C89B54]/25 dark:hover:bg-[#3B82F6]/30 cursor-pointer"
+                      disabled={exportBusy}
+                      onClick={async () => {
+                        setExportBusy(true);
+                        try {
+                          await onExportLocalJson();
+                        } finally {
+                          setExportBusy(false);
+                        }
+                      }}
+                      className="w-full min-h-[44px] px-4 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] sepia:hover:bg-[#d5a962] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold flex items-center justify-center gap-2 nf-tap cursor-pointer disabled:opacity-45"
                     >
-                      <CloudUpload className="w-4 h-4" />
-                      <span>Đồng bộ dữ liệu từ máy lên đám mây</span>
-                    </button>
-                  )}
-
-                  {syncProgress && (
-                    <div className="rounded-xl sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-3 text-[11px] font-mono">
-                      <div>
-                        [{syncProgress.stage}] {syncProgress.message} ({syncProgress.syncedCount}/
-                        {syncProgress.totalCount})
-                      </div>
-                      {syncProgress.error && (
-                        <div className="text-red-500 mt-1">{syncProgress.error}</div>
+                      {exportBusy ? (
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      ) : (
+                        <Download className="w-4 h-4 shrink-0" />
                       )}
-                    </div>
+                      <span>Xuất bản sao lưu JSON</span>
+                    </button>
                   )}
                 </div>
               </CollapsibleSection>
 
-              {/* Google Drive CollapsibleSection — default closed, hides 3 action buttons when disconnected */}
+              {/* Accordion 2: Đồng bộ Google Drive — preserves OAuth & Apps Script */}
               {(() => {
                 const driveMode = resolveDriveSyncMode(draft.driveBridge);
                 const effectiveClientId = getEffectiveOAuthClientId(draft.driveBridge);
@@ -1595,6 +1686,88 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </CollapsibleSection>
                 );
               })()}
+
+              {/* Accordion 3: Đám mây Supabase */}
+              <CollapsibleSection
+                title="Đám mây Supabase"
+                subtitle={supabaseSummary}
+                icon={<Cloud className="w-4 h-4" />}
+                open={supabaseOpen}
+                onToggle={setSupabaseOpen}
+              >
+                <div className="space-y-3 text-xs pt-1">
+                  <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA]">
+                    Khi nhập đủ URL và khóa Anon rồi lưu, ứng dụng tự động chuyển sang lưu đám mây (có thể chuyển lại trên máy bất cứ lúc nào).
+                  </p>
+                  <input
+                    value={draft.supabase.url}
+                    onChange={(e) => {
+                      const nextUrl = e.target.value;
+                      const shouldAutoCloud =
+                        Boolean(nextUrl.trim()) &&
+                        Boolean(draft.supabase.anonKey.trim()) &&
+                        !settings.supabase.url;
+                      setDraft({
+                        ...draft,
+                        storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
+                        supabase: { ...draft.supabase, url: nextUrl },
+                      });
+                    }}
+                    placeholder="https://your-project.supabase.co"
+                    className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                  />
+                  <input
+                    value={draft.supabase.anonKey}
+                    onChange={(e) => {
+                      const nextKey = e.target.value;
+                      const shouldAutoCloud =
+                        Boolean(draft.supabase.url.trim()) &&
+                        Boolean(nextKey.trim()) &&
+                        !settings.supabase.anonKey;
+                      setDraft({
+                        ...draft,
+                        storageMode: shouldAutoCloud ? 'cloud' : draft.storageMode,
+                        supabase: { ...draft.supabase, anonKey: nextKey },
+                      });
+                    }}
+                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+                    className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                  />
+
+                  {supabaseConfigured && (
+                    <button
+                      type="button"
+                      onClick={() => onSyncLocalToCloud(draft.supabase.url, draft.supabase.anonKey)}
+                      className="w-full min-h-[44px] px-3 rounded-xl sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 sepia:text-[#8C5E1A] dark:text-[#60A5FA] font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#C89B54]/25 dark:hover:bg-[#3B82F6]/30 nf-tap cursor-pointer"
+                    >
+                      <CloudUpload className="w-4 h-4 shrink-0" />
+                      <span>Đồng bộ 11 bảng từ máy lên đám mây</span>
+                    </button>
+                  )}
+
+                  {syncProgress && (
+                    <div className="rounded-xl sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] p-3 text-[11px] font-mono space-y-2">
+                      <div>
+                        [{syncProgress.stage}] {syncProgress.message} ({syncProgress.syncedCount}/
+                        {syncProgress.totalCount})
+                      </div>
+                      {syncProgress.totalCount > 0 && (
+                        <div className="h-1.5 w-full rounded-full overflow-hidden sepia:bg-[#DDD0B3] dark:bg-[#2A2A2A] oled:bg-[#242424]">
+                          <div
+                            className="h-full rounded-full transition-all duration-300 sepia:bg-[#8C5E1A] dark:bg-[#2563EB]"
+                            style={{
+                              width: `${Math.min(100, Math.round((syncProgress.syncedCount / syncProgress.totalCount) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      )}
+                      {syncProgress.error && (
+                        <div className="text-red-600 dark:text-red-400">{syncProgress.error}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </CollapsibleSection>
 
               {/* Compact PWA Install Card */}
               <div className="flex items-center justify-between gap-3 rounded-2xl border sepia:border-[#DFD2B6] dark:border-[#2E2E2E] sepia:bg-[#FAF5E8] oled:bg-[#141414] dark:bg-[#1A1A1A] p-3.5">
