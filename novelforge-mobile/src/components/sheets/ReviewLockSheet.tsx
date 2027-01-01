@@ -550,8 +550,15 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                   className="rounded-2xl border sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2A2A2A] oled:bg-[#141414] p-4 space-y-2 text-xs"
                 >
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#60A5FA]">
-                      {card.badge} · {card.action === 'DELETE' ? 'Xóa bỏ' : 'Thay thế'}
+                    <span
+                      className={`font-mono font-semibold ${
+                        card.badge === 'GU'
+                          ? 'text-violet-700 dark:text-violet-300 oled:text-violet-300'
+                          : 'text-[#8E5E1E] dark:text-[#60A5FA]'
+                      }`}
+                    >
+                      {card.badge === 'GU' ? 'GU (Gu tác giả)' : card.badge} ·{' '}
+                      {card.action === 'DELETE' ? 'Xóa bỏ' : 'Thay thế'}
                     </span>
                     <span className="text-[#6F5F4B] dark:text-[#A1A1AA]">
                       {softStatusLabel[card.status] ?? card.status}

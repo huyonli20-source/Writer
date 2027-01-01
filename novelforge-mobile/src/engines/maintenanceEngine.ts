@@ -4,6 +4,7 @@ import type {
   CodexEntry,
   HumanEditDiffRecord,
   KnowledgeMatrixEntry,
+  RpgStateRecord,
   RuleDocKey,
   RuleDocRecord,
   StudioSettings,
@@ -62,6 +63,7 @@ export interface MaintenanceInput {
   ruleDocs: RuleDocRecord[];
   codexEntries: CodexEntry[];
   knowledgeMatrix: KnowledgeMatrixEntry[];
+  rpgState?: RpgStateRecord | null;
   activeArc: ArcOutlineRecord | null;
   chapters: ChapterRecord[];
   humanEditDiffs: HumanEditDiffRecord[];
@@ -248,6 +250,30 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
       0,
     );
     const oldChapterTags = hotCodex.filter((c) => /\(Ch\.\d+/i.test(c.current_state));
+    const zeroQtyItems = (input.rpgState?.inventory ?? []).filter((item) => {
+      const q = String(item?.qty ?? '').trim();
+      return q === '0' || /^0\s*\//.test(q);
+    });
+    const staleForeshadowings = hotCodex.filter(
+      (c) =>
+        (c.category === 'foreshadowing' || /^F-\d+/i.test(c.code)) &&
+        c.status === 'active' &&
+        /\[(?:ĐÃ TRẢ|ĐÃ ĐÓNG|HỦY)/i.test(c.current_state || ''),
+    );
+    const staleMocRegex = /\bMốc\s*[0-6]\b/i;
+    const staleMocHits: string[] = [];
+    if (staleMocRegex.test(doc00aRaw?.content_md ?? '')) {
+      staleMocHits.push('00a.');
+    }
+    for (const c of hotCodex) {
+      if (
+        staleMocRegex.test(
+          `${c.name} ${c.one_line_index} ${c.public_layer} ${c.secret_layer} ${c.current_state}`,
+        )
+      ) {
+        staleMocHits.push(c.code);
+      }
+    }
     const recentChapters = [...chapters]
       .filter((c) => c.summary_short.trim())
       .sort((a, b) => b.chapter_num - a.chapter_num)
@@ -258,6 +284,9 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
       '=== CHỈ SỐ SỨC KHỎE BỘ 3 LÕI ===',
       `- 00a.: ${countWords(doc00aRaw?.content_md ?? '')} từ (ngưỡng khuyến nghị <= 1.150 từ)`,
       `- 00b.: ${countWords(doc00bRaw?.content_md ?? '')} từ`,
+      `- Vật phẩm tiêu hao qty=0 còn sót trong kho đồ RPG: ${zeroQtyItems.length}${zeroQtyItems.length > 0 ? ` (${zeroQtyItems.map((i) => i.name).join(', ')})` : ''}`,
+      `- Phục bút F-xxx đã trả/đóng/hủy nhưng vẫn để active: ${staleForeshadowings.length}${staleForeshadowings.length > 0 ? ` (${staleForeshadowings.map((f) => f.code).join(', ')})` : ''}`,
+      `- Nhãn cũ "Mốc 0–6" còn sót (cần đổi sang "Giai đoạn 0–6"): ${staleMocHits.length}${staleMocHits.length > 0 ? ` (${staleMocHits.join(', ')})` : ''}`,
       `- 01. Hồ Sơ Nóng (Codex active/dormant): ${hotCodex.length} mục (~${codexWords} từ) · Archived (02.): ${archivedCodex.length} mục`,
       `- Thẻ bị dính tag số chương cũ (Ch.xxx) ở Trạng thái hiện tại: ${oldChapterTags.length} (${oldChapterTags.map((c) => c.code).join(', ') || 'Không có'})`,
       `- Ma trận nhận thức: ${knowledgeMatrix.length} mục`,

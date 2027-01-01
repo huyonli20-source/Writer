@@ -34,6 +34,7 @@ import type {
   HumanEditDiffRecord,
   KnowledgeMatrixEntry,
   ProjectRecord,
+  RpgStateRecord,
   RuleDocKey,
   RuleDocRecord,
   StudioSettings,
@@ -48,6 +49,7 @@ interface SkillsHubViewProps {
   ruleDocs: RuleDocRecord[];
   codexEntries: CodexEntry[];
   knowledgeMatrix: KnowledgeMatrixEntry[];
+  rpgState?: RpgStateRecord | null;
   activeArc: ArcOutlineRecord | null;
   chapters: ChapterRecord[];
   humanEditDiffs: HumanEditDiffRecord[];
@@ -102,6 +104,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
   ruleDocs,
   codexEntries,
   knowledgeMatrix,
+  rpgState,
   activeArc,
   chapters,
   humanEditDiffs,
@@ -340,6 +343,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
           ruleDocs,
           codexEntries,
           knowledgeMatrix,
+          rpgState,
           activeArc,
           chapters,
           humanEditDiffs,

@@ -280,6 +280,50 @@ export function extractJsonFromOutput<T>(raw: string): T | null {
   }
 }
 
+export const MERGED_SCENE_SENTINEL = '__MERGED_PREV_SCENE__';
+
+/**
+ * Groups contiguous scenes sharing the same tone_key into a single draft request
+ * (e.g. [T1, T1, T3] -> [[Sc1, Sc2], [Sc3]]; [T1, T3, T1] -> [[Sc1], [Sc2], [Sc3]]).
+ */
+export function groupContiguousScenesByTone(
+  scenes: OutlineSpec['scenes'],
+): OutlineSpec['scenes'][] {
+  const groups: OutlineSpec['scenes'][] = [];
+  for (const sc of scenes) {
+    const lastGroup = groups[groups.length - 1];
+    if (lastGroup && lastGroup[0]?.tone_key === sc.tone_key) {
+      lastGroup.push(sc);
+    } else {
+      groups.push([sc]);
+    }
+  }
+  return groups;
+}
+
+/**
+ * Increments explicit single Vietnamese ages (e.g. "18 tuổi" -> "19 tuổi")
+ * while avoiding approximate ranges (e.g. "~20–21 tuổi"). Also strips stale
+ * sync notes such as "(đồng bộ 19 sau 1/1/10027)" or "(chưa qua 1/1/10027...)".
+ */
+export function bumpVietnameseAgeInText(text: string): {
+  text: string;
+  changed: boolean;
+} {
+  if (!text) return { text, changed: false };
+  let changed = false;
+  const updated = text.replace(
+    /(?<![~\d–-])\b(\d{1,3})(\s*tuổi)(?!\s*[–-]\s*\d)(\s*\((?:đồng\s*bộ\s*\d+\s*sau|chưa\s*qua)\s*1\/1\/\d+[^)]*\))?/gi,
+    (_full, numStr: string, unit: string) => {
+      const n = Number(numStr);
+      if (!Number.isFinite(n) || n <= 0 || n >= 500) return _full;
+      changed = true;
+      return `${n + 1}${unit}`;
+    },
+  );
+  return { text: updated, changed };
+}
+
 function normalizeOutlineSpec(raw: OutlineSpec, fallbackTone: ChapterRecord['outline_json']['tone'] = 'tone_1'): OutlineSpec {
   return {
     chapter_goal: typeof raw.chapter_goal === 'string' ? raw.chapter_goal : '',
@@ -305,6 +349,14 @@ function normalizeOutlineSpec(raw: OutlineSpec, fallbackTone: ChapterRecord['out
         : [],
       scene_end_hook: typeof sc?.scene_end_hook === 'string' ? sc.scene_end_hook : '',
     })),
+    ...(Array.isArray(raw.vocab_hints)
+      ? {
+          vocab_hints: raw.vocab_hints
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+            .map((v) => v.trim())
+            .slice(0, 12),
+        }
+      : {}),
     ...(Array.isArray(raw.audit_notes) ? { audit_notes: raw.audit_notes } : {}),
   };
 }
@@ -426,23 +478,38 @@ function applyParsedArtifactsToCheckpoint(
     const parsed = extractJsonFromOutput<
       LogicErrorCard[] | { logic_cards?: LogicErrorCard[]; style_cards?: StyleErrorCard[] }
     >(outputText);
+    const normalizeStyleCards = (cards: StyleErrorCard[]): StyleErrorCard[] =>
+      cards.map((c) => ({
+        ...c,
+        type: c?.type === 'GU' || c?.type === 'GỌN' ? c.type : 'T2',
+      }));
     if (Array.isArray(parsed)) {
       cp.logic_cards = parsed;
     } else if (parsed && typeof parsed === 'object') {
       if (Array.isArray(parsed.logic_cards)) {
         cp.logic_cards = parsed.logic_cards;
       }
-      if (Array.isArray(parsed.style_cards)) {
-        cp.style_cards = parsed.style_cards;
+      if (Boolean(ctx.settings.mergedAuditMode) && Array.isArray(parsed.style_cards)) {
+        cp.style_cards = normalizeStyleCards(parsed.style_cards);
         cp.step_statuses.step5_style_audit = 'completed';
         cp.step_outputs.step5_style_audit =
-          'Đã gộp vào Bước 4 (Soi Logic & Văn Phong 1 lượt — có thể chạy lại riêng thủ công nếu muốn).';
+          'Đã gộp vào Bước 4 (Soi gộp B4+B5 — có thể chạy lại riêng Bước 5 nếu muốn).';
       }
     }
   } else if (stepKey === 'step5_style_audit') {
-    const parsed = extractJsonFromOutput<StyleErrorCard[]>(outputText);
-    if (Array.isArray(parsed)) {
-      cp.style_cards = parsed;
+    const parsed = extractJsonFromOutput<StyleErrorCard[] | { style_cards?: StyleErrorCard[] }>(
+      outputText,
+    );
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray(parsed.style_cards)
+        ? parsed.style_cards
+        : null;
+    if (rawList) {
+      cp.style_cards = rawList.map((c) => ({
+        ...c,
+        type: c?.type === 'GU' || c?.type === 'GỌN' ? c.type : 'T2',
+      }));
     }
   } else if (stepKey === 'step7_lockin') {
     const parsed = extractJsonFromOutput<LockinDelta>(outputText);
@@ -458,6 +525,10 @@ function applyParsedArtifactsToCheckpoint(
       no_repeat_checklist: parsed?.no_repeat_checklist || ctx.chapter.no_repeat_checklist || '',
       // Code ALWAYS overrides bridge_excerpt with exact last 200-250 words snapped to paragraph boundary
       bridge_excerpt: codeBridge,
+      ...(typeof parsed?.inworld_date === 'string' && parsed.inworld_date.trim()
+        ? { inworld_date: parsed.inworld_date.trim() }
+        : {}),
+      ...(parsed?.new_year_age_bump === true ? { new_year_age_bump: true } : {}),
       rpg_delta: parsed?.rpg_delta ?? {},
       codex_updates: Array.isArray(parsed?.codex_updates)
         ? parsed.codex_updates.filter(
@@ -695,13 +766,19 @@ export async function executePipelineStep(
       let totalMs = 0;
       let lastCacheMode: PipelineStepLog['cache_mode'] = 'none';
 
-      for (const sc of outlineSpec.scenes) {
-        // Resume support: skip already-completed scenes in checkpoint_data.scene_drafts
-        if (sceneDrafts[sc.scene_no] && sceneDrafts[sc.scene_no].trim().length > 0) {
+      const toneGroups = groupContiguousScenesByTone(outlineSpec.scenes);
+      for (const group of toneGroups) {
+        const pendingInGroup = group.filter(
+          (sc) => !(sceneDrafts[sc.scene_no] && sceneDrafts[sc.scene_no].trim().length > 0),
+        );
+        // Resume support: skip groups where every scene is already completed in scene_drafts
+        if (pendingInGroup.length === 0) {
           continue;
         }
+        const primaryScene = pendingInGroup[0];
+        const groupSceneNos = pendingInGroup.map((sc) => sc.scene_no);
         if (ctx.onChunk && emittedAnyText) {
-          ctx.onChunk({ type: 'text', delta: sc.scene_break === true ? '\n\n***\n\n' : '\n\n' });
+          ctx.onChunk({ type: 'text', delta: primaryScene.scene_break === true ? '\n\n***\n\n' : '\n\n' });
         }
         const compiled = compileThreeLayerContext({
           project: ctx.project,
@@ -721,7 +798,8 @@ export async function executePipelineStep(
           pinnedCodexCodes: runningRun.checkpoint_data.pinned_codex_codes,
           excludedCodexCodes: runningRun.checkpoint_data.excluded_codex_codes,
           mode: 'scene_by_scene',
-          sceneNo: sc.scene_no,
+          sceneNo: primaryScene.scene_no,
+          ...(groupSceneNos.length > 1 ? { sceneNos: groupSceneNos } : {}),
         });
 
         const res = await invokeAIProxy({
@@ -758,7 +836,10 @@ export async function executePipelineStep(
         if (res.thinking && !stepThinking) {
           stepThinking = res.thinking;
         }
-        sceneDrafts[sc.scene_no] = res.text.trim();
+        sceneDrafts[primaryScene.scene_no] = res.text.trim();
+        for (const extraSc of pendingInGroup.slice(1)) {
+          sceneDrafts[extraSc.scene_no] = MERGED_SCENE_SENTINEL;
+        }
         totalIn += res.log.input_tokens;
         totalCached += res.log.cached_tokens;
         totalOut += res.log.output_tokens;
@@ -766,10 +847,10 @@ export async function executePipelineStep(
         totalMs += res.log.duration_ms;
         lastCacheMode = res.log.cache_mode;
 
-        // Checkpoint immediately after each scene finishes so a later failure never loses or re-bills earlier scenes
+        // Checkpoint immediately after each tone group finishes so a later failure never loses or re-bills earlier groups
         runningRun.checkpoint_data = {
           ...runningRun.checkpoint_data,
-          active_scene_no: sc.scene_no,
+          active_scene_no: pendingInGroup[pendingInGroup.length - 1].scene_no,
           scene_drafts: { ...sceneDrafts },
           ...(stepThinking
             ? {
@@ -788,7 +869,7 @@ export async function executePipelineStep(
       for (let i = 0; i < outlineSpec.scenes.length; i += 1) {
         const sc = outlineSpec.scenes[i];
         const text = (sceneDrafts[sc.scene_no] || '').trim();
-        if (!text) continue;
+        if (!text || text === MERGED_SCENE_SENTINEL) continue;
         if (stitchedParts.length > 0) {
           stitchedParts.push(sc.scene_break === true ? '\n\n***\n\n' : '\n\n');
         }
@@ -799,7 +880,7 @@ export async function executePipelineStep(
       stepLog = {
         step: 'step3_draft',
         provider: slot.provider,
-        model: `${slot.model} (${outlineSpec.scenes.length} scenes)`,
+        model: `${slot.model} (${toneGroups.length} tone groups · ${outlineSpec.scenes.length} scenes)`,
         thinking: slot.thinking,
         input_tokens: totalIn,
         cached_tokens: totalCached,
@@ -898,6 +979,7 @@ export async function executePipelineStep(
       sceneNo: ctx.sceneNo ?? runningRun.checkpoint_data.active_scene_no ?? 1,
       prePatchedHardCount,
       targetClusterId: runningRun.checkpoint_data.selected_cluster_id,
+      mergedAuditMode: Boolean(ctx.settings.mergedAuditMode),
     });
 
     const slot = getStepSlot(ctx.settings, stepKey);
@@ -957,7 +1039,7 @@ export async function executePipelineStep(
       const stitchedParts: string[] = [];
       for (const n of sortedNos) {
         const part = (nextDrafts[n] || '').trim();
-        if (!part) continue;
+        if (!part || part === MERGED_SCENE_SENTINEL) continue;
         if (stitchedParts.length > 0) {
           const meta = specScenes.find((s) => s.scene_no === n);
           stitchedParts.push(meta?.scene_break === true ? '\n\n***\n\n' : '\n\n');
@@ -997,6 +1079,7 @@ export async function executePipelineStep(
       parsedRes.checkpoint.step_statuses.step2_outline_audit === 'completed';
     const step5Merged =
       stepKey === 'step4_logic_audit' &&
+      Boolean(ctx.settings.mergedAuditMode) &&
       parsedRes.checkpoint.step_statuses.step5_style_audit === 'completed';
     const nextStep = hasRemainingScenes
       ? 'step3_draft'
@@ -1073,6 +1156,7 @@ export async function commitExternalStepOutput(
     parsedRes.checkpoint.step_statuses.step2_outline_audit === 'completed';
   const step5Merged =
     stepKey === 'step4_logic_audit' &&
+    Boolean(ctx.settings.mergedAuditMode) &&
     parsedRes.checkpoint.step_statuses.step5_style_audit === 'completed';
   const nextStep = step2Skipped
     ? 'step3_draft'
@@ -1125,6 +1209,7 @@ export interface AtomicLockinResult {
   updatedKnowledge: KnowledgeMatrixEntry[];
   updatedRpg: RpgStateRecord | null;
   updatedArc: ArcOutlineRecord | null;
+  updatedProject?: ProjectRecord;
   lockedChapter: ChapterRecord;
   newHistory: CodexHistoryRecord[];
   diffRecord: HumanEditDiffRecord;
@@ -1354,6 +1439,48 @@ export async function commitAtomicLockinDelta(
   let updatedRpg: RpgStateRecord | null = rpgState ? structuredClone(rpgState) : null;
   if (!isHistoricalChapter && updatedRpg && delta.rpg_delta) {
     const rd = delta.rpg_delta;
+    if (typeof rd.realm === 'string' && rd.realm.trim()) {
+      updatedRpg.realm = rd.realm.trim();
+    }
+    const nextLilithTier = toFiniteNumber(rd.lilith_tier);
+    if (nextLilithTier !== null) {
+      updatedRpg.lilith_tier = Math.max(0, Math.min(6, Math.round(nextLilithTier)));
+    }
+    if (Array.isArray(rd.techniques_add) && rd.techniques_add.length > 0) {
+      const existingTechs = Array.isArray(updatedRpg.techniques) ? [...updatedRpg.techniques] : [];
+      const techSet = new Set(existingTechs.map((t) => t.trim().toLowerCase()));
+      for (const rawTech of rd.techniques_add) {
+        if (typeof rawTech !== 'string' || !rawTech.trim()) continue;
+        const cleanTech = rawTech.trim();
+        if (!techSet.has(cleanTech.toLowerCase())) {
+          techSet.add(cleanTech.toLowerCase());
+          existingTechs.push(cleanTech);
+        }
+      }
+      updatedRpg.techniques = existingTechs;
+    }
+    if (Array.isArray(rd.traits_add) && rd.traits_add.length > 0) {
+      const existingTraits = Array.isArray(updatedRpg.traits) ? [...updatedRpg.traits] : [];
+      const traitSet = new Set(existingTraits.map((t) => t.trim().toLowerCase()));
+      for (const rawTrait of rd.traits_add) {
+        if (typeof rawTrait !== 'string' || !rawTrait.trim()) continue;
+        const cleanTrait = rawTrait.trim();
+        if (!traitSet.has(cleanTrait.toLowerCase())) {
+          traitSet.add(cleanTrait.toLowerCase());
+          existingTraits.push(cleanTrait);
+        }
+      }
+      updatedRpg.traits = existingTraits;
+    }
+    const explicitAge = toFiniteNumber(rd.age);
+    const ageDelta = toFiniteNumber(rd.age_delta);
+    if (explicitAge !== null && explicitAge > 0) {
+      updatedRpg.age = Math.round(explicitAge);
+    } else if (ageDelta !== null && ageDelta !== 0) {
+      updatedRpg.age = Math.max(1, (Number.isFinite(updatedRpg.age) ? updatedRpg.age : 0) + Math.round(ageDelta));
+    } else if (delta.new_year_age_bump === true) {
+      updatedRpg.age = Math.max(1, (Number.isFinite(updatedRpg.age) ? updatedRpg.age : 0) + 1);
+    }
     if (rd.stat_changes && typeof rd.stat_changes === 'object') {
       for (const [k, v] of Object.entries(rd.stat_changes)) {
         if (k === 'str' || k === 'con' || k === 'agi' || k === 'spi') {
@@ -1441,6 +1568,57 @@ export async function commitAtomicLockinDelta(
     }
     updatedRpg.chapter_num = chapter.chapter_num;
     await adapter.saveRpgState(updatedRpg);
+  } else if (!isHistoricalChapter && updatedRpg && delta.new_year_age_bump === true) {
+    updatedRpg.age = Math.max(1, (Number.isFinite(updatedRpg.age) ? updatedRpg.age : 0) + 1);
+    updatedRpg.chapter_num = chapter.chapter_num;
+    await adapter.saveRpgState(updatedRpg);
+  }
+
+  // Cast-wide +1 age sync across active/dormant characters when crossing New Year's Day
+  if (!isHistoricalChapter && delta.new_year_age_bump === true) {
+    for (let i = 0; i < nextCodex.length; i += 1) {
+      const entry = nextCodex[i];
+      if (entry.category !== 'character' || entry.status === 'archived') continue;
+      const pubBump = bumpVietnameseAgeInText(entry.public_layer || '');
+      const idxBump = bumpVietnameseAgeInText(entry.one_line_index || '');
+      if (!pubBump.changed && !idxBump.changed) continue;
+      const before = structuredClone(entry);
+      const updatedEntry: CodexEntry = {
+        ...entry,
+        public_layer: pubBump.text,
+        one_line_index: idxBump.text,
+        updated_at: now,
+      };
+      nextCodex[i] = updatedEntry;
+      await adapter.saveCodexEntry(updatedEntry);
+
+      const ageHist: CodexHistoryRecord = {
+        id: createUuid(),
+        project_id: project.id,
+        chapter_num: chapter.chapter_num,
+        entity_code: before.code,
+        change_type: 'updated',
+        before_snapshot: { public_layer: before.public_layer, one_line_index: before.one_line_index },
+        after_snapshot: {
+          note: 'Đồng bộ +1 tuổi qua năm mới',
+          public_layer: updatedEntry.public_layer,
+          one_line_index: updatedEntry.one_line_index,
+        },
+        created_at: now,
+      };
+      await adapter.saveCodexHistory(ageHist);
+      newHistory.push(ageHist);
+    }
+  }
+
+  // Update project inworld_date if changed on non-historical chapter
+  let updatedProject: ProjectRecord | undefined;
+  if (!isHistoricalChapter && delta.inworld_date?.trim()) {
+    updatedProject = {
+      ...project,
+      current_inworld_date: delta.inworld_date.trim(),
+    };
+    await adapter.saveProject(updatedProject);
   }
 
   // 4. Update Beat Cluster status markers inside active arc_outlines (03.) preserving V2 Markdown tables
@@ -1496,6 +1674,7 @@ export async function commitAtomicLockinDelta(
     updatedKnowledge: nextKnowledge,
     updatedRpg,
     updatedArc,
+    ...(updatedProject ? { updatedProject } : {}),
     lockedChapter,
     newHistory,
     diffRecord,

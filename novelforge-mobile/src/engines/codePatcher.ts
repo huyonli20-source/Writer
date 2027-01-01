@@ -464,6 +464,7 @@ export function applyOutlinePatches(
       law_codes: [...(sc.law_codes ?? [])],
       beats: (sc.beats ?? []).map((b) => ({ ...b })),
     })),
+    ...(outline.vocab_hints ? { vocab_hints: [...outline.vocab_hints] } : {}),
     ...(outline.audit_notes ? { audit_notes: [...outline.audit_notes] } : {}),
   };
 

@@ -97,6 +97,47 @@ function splitTopLevelList(raw: string): string[] {
   return items;
 }
 
+/**
+ * Finds the index and length of a top-level arrow (`->`, `=>`, `→`) outside parentheses,
+ * square brackets, and quotes. Returns null if none found.
+ */
+function findTopLevelArrow(raw: string): { index: number; length: number } | null {
+  let depthParen = 0;
+  let depthBracket = 0;
+  let inQuote = false;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === '"' || ch === '“' || ch === '”') {
+      inQuote = !inQuote;
+      continue;
+    }
+    if (!inQuote) {
+      if (ch === '(') {
+        depthParen += 1;
+        continue;
+      }
+      if (ch === ')') {
+        depthParen = Math.max(0, depthParen - 1);
+        continue;
+      }
+      if (ch === '[') {
+        depthBracket += 1;
+        continue;
+      }
+      if (ch === ']') {
+        depthBracket = Math.max(0, depthBracket - 1);
+        continue;
+      }
+    }
+    if (!inQuote && depthParen === 0 && depthBracket === 0) {
+      if (ch === '→') return { index: i, length: 1 };
+      if ((ch === '-' || ch === '=') && raw[i + 1] === '>') return { index: i, length: 2 };
+    }
+  }
+  return null;
+}
+
 const CONTEXT_CONDITIONAL_RX =
   /(?:khi\s+dùng|khi\s+chỉ|khi\s+người|khi\s+đã|khi\s+tả|khi\s+nghỉ|khi\s+hấp|khi\s+dư|khi\s+nạn|trong\s+cảnh|với\s+người|với\s+phe|trừ\s|chỉ\s+bắt|chỉ\s+dùng|chỉ\s+giữ|ưu\s+tiên|tả\s+mắt|tả\s+ánh|tả\s+khối|tả\s+cảm|miễn\s+trừ|dùng\s+đo|đo\s+suy|nếu\s+rải|không\s+bắt)/i;
 
@@ -138,7 +179,9 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
   const seen = new Set<string>();
 
   let currentSectionNum = 0;
+  let currentSubsectionCode = '';
   let currentSectionLabel = '00d';
+  let inSemanticPart = false;
   let isSemanticSection = false;
   let tableRepColIsNoteOnly = false;
 
@@ -159,7 +202,9 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
     if (seen.has(dedupKey)) return;
     seen.add(dedupKey);
 
-    const codePrefix = `00d.M${currentSectionNum}`;
+    const codePrefix = currentSubsectionCode
+      ? `00d.${currentSubsectionCode}`
+      : `00d.M${currentSectionNum}`;
     const idx = rules.length + 1;
     const cleanedReps = allowEmptyDelete
       ? Array.from(new Set(replacements.map((r) => (r === '' ? '' : r.trim())).filter((r) => r === '' || r.length > 0)))
@@ -186,6 +231,58 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
     }
     if (/^\|?\s*:?-{2,}/.test(line)) continue;
 
+    // 0a. Detect PHẦN I / PHẦN II / MỤC I / MỤC II (with or without markdown # / **)
+    const partMatch = line.match(
+      /^(?:#{1,4}\s*)?(?:\*\*)?(?:PH[ẦA]N|M[ỤU]C)\s+([IVX\d]+)(?:\s*[—–:\-]\s*|\s+)(.+?)(?:\*\*)?$/i,
+    );
+    if (partMatch) {
+      tableRepColIsNoteOnly = false;
+      const partId = partMatch[1].trim().toUpperCase();
+      const partTitle = partMatch[2].replace(/[*`]/g, '').trim();
+      const isPartTwo = partId === 'II' || partId === '2';
+      const isPartOne = partId === 'I' || partId === '1';
+      currentSubsectionCode = '';
+      currentSectionLabel = `${partMatch[1]} ${partTitle}`.slice(0, 48);
+      if (isPartTwo || /nguyên tắc phê bình|hành văn|bố cục|ngữ nghĩa/i.test(partTitle)) {
+        inSemanticPart = true;
+        isSemanticSection = true;
+        if (isPartTwo) currentSectionNum = 2;
+      } else if (isPartOne) {
+        inSemanticPart = false;
+        isSemanticSection = false;
+        currentSectionNum = 1;
+      } else {
+        const numericPart = Number(partId);
+        if (Number.isFinite(numericPart) && numericPart > 0) {
+          currentSectionNum = numericPart;
+        }
+        isSemanticSection =
+          inSemanticPart ||
+          currentSectionNum === 6 ||
+          currentSectionNum === 7 ||
+          /nguyên tắc phê bình|hành văn|bố cục|ngữ nghĩa|tâm lý|nội cảm|trailer|nhịp kể|bôi chữ|tái miêu tả|ranh giới từ vựng/i.test(partTitle);
+      }
+      continue;
+    }
+
+    // 0b. Detect decimal subsections (e.g. "1.1. ...", "2.3. ...", "### 1.2 ...")
+    const decimalSubMatch = line.match(
+      /^(?:#{1,4}\s*)?(?:\*\*)?(\d+\.\d+)\.?\s+(.+?)(?:\*\*)?$/,
+    );
+    if (decimalSubMatch) {
+      tableRepColIsNoteOnly = false;
+      currentSubsectionCode = decimalSubMatch[1];
+      const heading = decimalSubMatch[2].replace(/[*`]/g, '').trim();
+      currentSectionNum = Number(decimalSubMatch[1].split('.')[0]) || currentSectionNum;
+      currentSectionLabel = `${currentSubsectionCode} ${heading}`.slice(0, 48);
+      isSemanticSection =
+        inSemanticPart ||
+        currentSectionNum === 6 ||
+        currentSectionNum === 7 ||
+        /nguyên tắc phê bình|hành văn|bố cục|ngữ nghĩa|tâm lý|nội cảm|trailer|nhịp kể|bôi chữ|tái miêu tả|ranh giới từ vựng/i.test(heading);
+      continue;
+    }
+
     // Track headings / numbered sections (Mục 0..7, ## 1. ..., or plain "2. Từ tiên hiệp...")
     const headingMatch =
       line.match(/^#{1,4}\s*(.+)$/) ||
@@ -200,13 +297,15 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
       const numMatch = heading.match(/(?:m[ụu]c|ph[ầa]n)\s*(\d+)/i) || heading.match(/^(\d+)[.)\s-]/);
       if (numMatch) {
         currentSectionNum = Number(numMatch[1]);
+        currentSubsectionCode = '';
       }
       currentSectionLabel = heading.slice(0, 48);
       // Mục 6 & Mục 7 (or narrative/semantic pacing/POV/trailer/context sections) are semantic-only (Tier-2)
       isSemanticSection =
+        inSemanticPart ||
         currentSectionNum === 6 ||
         currentSectionNum === 7 ||
-        /ngữ nghĩa|tâm lý|nội cảm|trailer|nhịp kể|bôi chữ|tái miêu tả|ranh giới từ vựng/i.test(heading);
+        /nguyên tắc phê bình|hành văn|bố cục|ngữ nghĩa|tâm lý|nội cảm|trailer|nhịp kể|bôi chữ|tái miêu tả|ranh giới từ vựng/i.test(heading);
       continue;
     }
 
@@ -265,9 +364,9 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
     // 2. Structured bullet comma-list: `- **Nhóm từ cấm:** term1, term2 (→ rep1 / rep2), term3; ...`
     // Supports colon either INSIDE (**Label:**), OUTSIDE (**Label**:), or unbold bullets copied from Google Docs.
     const boldListMatch =
-      line.match(/^[-*•●]\s*\*\*([^*:]{2,80}):\*\*\s*(.+)$/) ||
-      line.match(/^[-*•●]\s*\*\*([^*]{2,80})\*\*\s*:\s*(.+)$/) ||
-      line.match(/^[-*•●]\s*([^:\n*"“”]{2,80}):\s*(.+)$/);
+      line.match(/^[-*•●]\s*\*\*([^*:]{2,140}):\*\*\s*(.+)$/) ||
+      line.match(/^[-*•●]\s*\*\*([^*]{2,140})\*\*\s*:\s*(.+)$/) ||
+      line.match(/^[-*•●]\s*(?!\()([^:\n*"“”]{2,140}):\s*(.+)$/);
     if (!isSemanticSection && boldListMatch) {
       const catLabel = normalizePhrase(boldListMatch[1]);
       const rawBody = stripWhitelistParentheticals(boldListMatch[2]);
@@ -291,6 +390,68 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
             continue;
           }
 
+          // Check top-level arrow (`->`, `=>`, `→`) outside parens/brackets/quotes BEFORE quotedPrefix
+          // e.g. `"ký chủ" -> "chủ nhân"`, `"ký sinh" (chỉ Lilith) -> "dung hợp hoàn toàn với linh hồn"`
+          const topArrow = findTopLevelArrow(chunk);
+          if (topArrow) {
+            let leftPart = chunk.slice(0, topArrow.index).trim();
+            const rightPart = chunk.slice(topArrow.index + topArrow.length).trim().replace(/[.;]+$/, '').trim();
+
+            const leftNotes: string[] = [];
+            leftPart = leftPart.replace(/\(([^)]+)\)/g, (_, inner: string) => {
+              const cleaned = inner.trim();
+              if (cleaned) leftNotes.push(cleaned);
+              return ' ';
+            });
+            leftPart = leftPart.replace(/\[([^\]]+)\]/g, (_, inner: string) => {
+              const cleaned = inner.trim();
+              if (cleaned) leftNotes.push(cleaned);
+              return ' ';
+            });
+            leftPart = leftPart.replace(/\s+/g, ' ').trim();
+
+            const isDeleteOnly = /cắt bỏ|xóa|bỏ thẳng/i.test(rightPart);
+            const rightWithoutNotes = rightPart.replace(/\([^)]*\)/g, ' ').trim();
+            const rightStripped = rightWithoutNotes.replace(/^["“”'«`]+|["“”'»`]+$/g, '').trim();
+            const replacements = isDeleteOnly
+              ? ['']
+              : splitCandidateTerms(rightStripped).slice(0, 4);
+
+            const hasContextNote =
+              leftNotes.length > 0 || CONTEXT_CONDITIONAL_RX.test(leftPart);
+            const isConditional = !isClichéOrFrequency && hasContextNote;
+
+            const variants = leftPart
+              .split(/\s*\/\s*/)
+              .map((v) => normalizePhrase(v))
+              .filter(Boolean);
+
+            for (const variant of variants) {
+              if (/[[\]…+"“”]|(?:\.{3})|[:()]/.test(variant)) continue;
+              const wordCount = variant.split(/\s+/).filter(Boolean).length;
+              if (wordCount > 6) continue;
+              if (wordCount === 1 && AMBIGUOUS_SINGLE_WORDS.has(variant.toLowerCase()) && !isClichéOrFrequency) continue;
+              if (wordCount === 1 && isConditional) continue;
+
+              const itemSeverity: 'error' | 'warning' | 'style' =
+                isClichéOrFrequency || isConditional ? 'warning' : 'error';
+              const noteParts = [catLabel];
+              if (leftNotes.length > 0) noteParts.push(`(${leftNotes.join('; ')})`);
+              if (rightPart) noteParts.push(`→ ${rightPart.replace(/[*`]/g, '').slice(0, 80)}`);
+
+              pushTerm(
+                variant,
+                isClichéOrFrequency ? [] : replacements,
+                noteParts.join(' '),
+                itemSeverity,
+                ruleKind,
+                isConditional,
+                isDeleteOnly,
+              );
+            }
+            continue;
+          }
+
           // Extract inline parenthetical "(→ replacement)" or "(example1, example2)" (allowing trailing sentence period)
           const parenMatch = chunk.match(/\(([^)]+)\)\s*[.;]?\s*$/);
           const parenText = parenMatch ? parenMatch[1].trim() : '';
@@ -299,17 +460,21 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
 
           // Handle category-with-examples entries in 00d, e.g.:
           //   "gốc gọn (quát gọn, nói gọn, đứng gọn, hút gọn)"
+          //   "biến thể gốc \"gọn\" công nghiệp (nói gọn, chốt gọn)"
+          //   "\"phắt\" (quay phắt, gạt phắt, rút phắt)"
           //   "nhanh thừa nghĩa (liếc nhanh → liếc; quét nhanh → quan sát)"
           //   "kèo (mọi biến thể: kèo này, chốt kèo...)"
           //   "cực (cực nhanh, cực nhỏ)"
+          const normHead = normalizePhrase(headText);
           const isCategoryWithExamples =
             parenText.length > 0 &&
             !/^(?:->|=>|→)/.test(parenText) &&
             (
               /^gốc\s+/i.test(headText) ||
+              /biến\s+thể\s+gốc\s+["“”']?gọn["“”']?\s+công\s+nghiệp/i.test(headText) ||
               /thừa\s+nghĩa/i.test(headText) ||
               /^mọi\s+biến\s+thể\s*:/i.test(parenText) ||
-              /^(?:cực|kèo|nhanh)$/i.test(normalizePhrase(headText))
+              /^(?:cực|kèo|nhanh|phắt)$/i.test(normHead)
             );
 
           if (isCategoryWithExamples) {
@@ -331,7 +496,7 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
                   pushTerm(
                     exBan,
                     isClichéOrFrequency ? [] : exReps,
-                    `${catLabel} (${normalizePhrase(headText)})`,
+                    `${catLabel} (${normHead})`,
                     isClichéOrFrequency ? 'warning' : severity,
                     ruleKind,
                     false,
@@ -345,7 +510,7 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
                   pushTerm(
                     exBan,
                     [],
-                    `${catLabel} (${normalizePhrase(headText)})`,
+                    `${catLabel} (${normHead})`,
                     isClichéOrFrequency ? 'warning' : severity,
                     ruleKind,
                   );
@@ -353,6 +518,15 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
               }
             }
             continue;
+          }
+
+          // Strip trailing descriptive bracket notes like: `biết điều [làm Ryan khúm núm]`
+          let bracketNote = '';
+          const bracketMatch = headText.match(/\[([^\]]+)\]\s*$/);
+          if (bracketMatch) {
+            bracketNote = bracketMatch[1].trim();
+            headText = headText.slice(0, bracketMatch.index).trim();
+            if (!headText) continue;
           }
 
           // Handle quoted head followed by inline qualifier prose: `"quét" dùng cho mắt thường`, `"cô nương" với người quen`
@@ -365,7 +539,8 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
 
           const isConditional =
             Boolean(inlineQualifier) ||
-            CONTEXT_CONDITIONAL_RX.test(`${headText} ${inlineQualifier} ${parenText}`);
+            Boolean(bracketNote) ||
+            CONTEXT_CONDITIONAL_RX.test(`${headText} ${inlineQualifier} ${bracketNote} ${parenText}`);
           const isDeleteOnly = /cắt bỏ|xóa|bỏ thẳng/i.test(parenText);
           let replacements: string[] = [];
 
@@ -395,9 +570,11 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
 
             const itemSeverity: 'error' | 'warning' | 'style' =
               isClichéOrFrequency || isConditional ? 'warning' : severity;
-            const note = parenText
-              ? `${catLabel}: ${normalizePhrase(parenText).slice(0, 90)}`
-              : catLabel;
+            const noteSuffix = [bracketNote, parenText ? normalizePhrase(parenText) : '']
+              .filter(Boolean)
+              .join('; ')
+              .slice(0, 90);
+            const note = noteSuffix ? `${catLabel}: ${noteSuffix}` : catLabel;
 
             pushTerm(
               variant,
@@ -664,11 +841,26 @@ export function extractSemantic00dMarkdown(markdown: string): string {
   const sections = splitMarkdownByHeadings(markdown);
   if (sections.length <= 1) return markdown.trim();
 
-  const semanticSections = sections.filter((sec) =>
-    /m[ụu]c\s*[67]|^[67]\.\s|ngữ nghĩa|văn phong|nội cảm|trailer|nhịp|bôi chữ|tái miêu tả|độc thoại|miễn trừ|lưu ý chung|ranh giới từ vựng/i.test(
-      sec.heading,
-    ),
-  );
+  const semanticHeadingRx =
+    /^(?:ph[ầa]n\s*ii\b|ii\.\s)|m[ụu]c\s*[67]|^[67]\.\s|nguyên tắc phê bình|hành văn|bố cục|ngữ nghĩa|văn phong|nội cảm|trailer|nhịp|bôi chữ|tái miêu tả|độc thoại|miễn trừ|lưu ý chung|ranh giới từ vựng/i;
+
+  const semanticSections: MarkdownSection[] = [];
+  let inSemanticParentLevel: number | null = null;
+
+  for (const sec of sections) {
+    if (inSemanticParentLevel !== null && sec.level > inSemanticParentLevel) {
+      semanticSections.push(sec);
+      continue;
+    }
+    inSemanticParentLevel = null;
+
+    if (semanticHeadingRx.test(sec.heading)) {
+      semanticSections.push(sec);
+      if (sec.level <= 2) {
+        inSemanticParentLevel = sec.level;
+      }
+    }
+  }
 
   if (semanticSections.length === 0) {
     // Fallback: keep intro + any non-table prose paragraphs so nothing important is lost
@@ -720,7 +912,7 @@ export function splitMarkdownByHeadings(markdown: string): MarkdownSection[] {
     const mdHeading = trimmed.match(/^(#{1,4})\s+(.+)$/);
     const romanSection =
       !mdHeading &&
-      trimmed.match(/^(?:\*\*)?(?:M[ỤU]C|PH[ẦA]N)\s+([IVX\d]+)[.:\-\s]+([^*]+?)(?:\*\*)?$/i);
+      trimmed.match(/^(?:\*\*)?(?:M[ỤU]C|PH[ẦA]N)\s+([IVX\d]+)[.:\-\s—–]+([^*]+?)(?:\*\*)?$/i);
     // Standalone Roman heading without `#` (e.g. "I. RÀO CHẮN...", "IV. TẦNG A — ...")
     const plainRomanHeading =
       !mdHeading &&
@@ -728,11 +920,20 @@ export function splitMarkdownByHeadings(markdown: string): MarkdownSection[] {
       trimmed.length <= 120 &&
       !/[.!?]$/.test(trimmed) &&
       trimmed.match(/^(?:\*\*)?([IVX]{1,4})\.\s+([A-ZĐÀ-Ỹ0-9][^*]+?)(?:\*\*)?$/);
+    // Standalone decimal sub-heading without `#` (e.g. "1.1. ...", "2.3. ...")
+    const plainDecimalSub =
+      !mdHeading &&
+      !romanSection &&
+      !plainRomanHeading &&
+      trimmed.length <= 120 &&
+      !/[.!?]$/.test(trimmed) &&
+      trimmed.match(/^(?:\*\*)?(\d+\.\d+)\.?\s+([A-ZĐÀ-Ỹ0-9][^*]+?)(?:\*\*)?$/);
     // Standalone numbered sub-heading without `#` (e.g. "1. Dàn nữ chính đang đồng hành", "3. Bảng Quan Hệ Đang Hoạt Động")
     const plainNumberedSub =
       !mdHeading &&
       !romanSection &&
       !plainRomanHeading &&
+      !plainDecimalSub &&
       trimmed.length <= 95 &&
       !trimmed.includes(':') &&
       !/[.!?]$/.test(trimmed) &&
@@ -742,6 +943,7 @@ export function splitMarkdownByHeadings(markdown: string): MarkdownSection[] {
       !mdHeading &&
       !romanSection &&
       !plainRomanHeading &&
+      !plainDecimalSub &&
       !plainNumberedSub &&
       KNOWN_PLAIN_SUBHEADING_RX.test(trimmed.replace(/[*`]/g, '').trim());
 
@@ -759,6 +961,11 @@ export function splitMarkdownByHeadings(markdown: string): MarkdownSection[] {
       flush();
       currentLevel = 2;
       currentHeading = `${plainRomanHeading[1]}. ${plainRomanHeading[2].replace(/[*`]/g, '').trim()}`;
+      buf.push(line);
+    } else if (plainDecimalSub) {
+      flush();
+      currentLevel = 3;
+      currentHeading = `${plainDecimalSub[1]}. ${plainDecimalSub[2].replace(/[*`]/g, '').trim()}`;
       buf.push(line);
     } else if (plainNumberedSub) {
       flush();

@@ -39,6 +39,7 @@ import {
 import {
   createDefaultLockinSelection,
   filterLockinDeltaBySelection,
+  hasRpgDeltaChanges,
   verifyAndNormalizeLockinDelta,
   verifyQuoteInDraft,
 } from '../src/engines/extractionVerifier';
@@ -97,14 +98,18 @@ import { MOCK_STUDIO_FIXTURE } from './mockFixture';
 import type { ArcOutlineRecord, ChapterRecord, RuleDocRecord } from '../src/types/database';
 import type { LintMatch } from '../src/types/linter';
 import {
+  MERGED_SCENE_SENTINEL,
   analyzeMatrixCacheContinuity,
+  bumpVietnameseAgeInText,
   commitAtomicLockinDelta,
   commitExternalStepOutput,
   createPipelineRun,
   executePipelineStep,
   extractJsonFromOutput,
   getStepSlot,
+  groupContiguousScenesByTone,
 } from '../src/engines/pipelineEngine';
+import { DEFAULT_APP_SKILL_TEMPLATES } from '../src/storage/defaultAppSkills';
 import {
   compileStructuredRulesForDoc,
   extractRelevant00bBranches,
@@ -696,7 +701,7 @@ describe('contextCompiler Cache Hit prefix ordering & Fog-of-War', () => {
     assert.equal(s5.cacheGroup, 'C');
     assert.ok(s5.layer1FrozenCachePrefix.includes('[00A'));
     assert.ok(s5.layer2RoleOrTone.includes('[SKILL_STYLE'));
-    assert.ok(s5.layer2RoleOrTone.includes('NHỊP & GIỌNG TÔNG HIỆN HÀNH'));
+    assert.ok(s5.layer2RoleOrTone.includes('[MÔ-ĐUN TÔNG ĐỐI CHIẾU GU'));
     assert.ok(s5.layer3SurgicalDynamicPayload.includes('[00D · SEMANTIC-ONLY'));
     assert.ok(s5.layer3SurgicalDynamicPayload.includes('TIER-1 CODE LINTER SUMMARY'));
     assert.ok(s5.fullPromptText.indexOf('<<< LAYER 1') < s5.fullPromptText.indexOf('<<< LAYER 3'));
@@ -2054,7 +2059,21 @@ Kỹ Năng:
     });
     assert.ok(step1.sharedContextPrefix.includes('03_ACTIVE_SLICE'));
     assert.ok(!step1.layer3SurgicalDynamicPayload.includes('03_ACTIVE_SLICE'));
-    assert.ok(!step1.layer3SurgicalDynamicPayload.includes('[00C'));
+    assert.ok(step1.layer3SurgicalDynamicPayload.includes('[00C'));
+
+    const step3Check = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: largeArc,
+      chapter: ch140,
+      allChapters: seed.chapters,
+      stepKey: 'step3_draft',
+      fogOfWarEnabled: true,
+    });
+    assert.ok(!step3Check.layer3SurgicalDynamicPayload.includes('[00C'));
 
     const step5 = compileThreeLayerContext({
       project: seed.projects[0],
@@ -2289,7 +2308,9 @@ describe('Real Story Bible PDF alignment & Wave 1-3 regressions', () => {
       fogOfWarEnabled: true,
     });
     assert.ok(step5.layer2RoleOrTone.includes('Nhịp nhanh vui.'));
-    assert.ok(!step5.layer2RoleOrTone.includes('Đoạn mẫu rất dài không được nạp vào Bước 5.'));
+    assert.ok(step5.layer2RoleOrTone.includes('Đoạn mẫu rất dài không được nạp vào Bước 5.'));
+    assert.ok(step5.layer2RoleOrTone.includes('[MÔ-ĐUN TÔNG ĐỐI CHIẾU GU'));
+    assert.ok(!step4.layer2RoleOrTone.includes('Đoạn mẫu rất dài không được nạp vào Bước 5.'));
 
     const step7 = compileThreeLayerContext({
       project: seed.projects[0],
@@ -7137,6 +7158,850 @@ describe('pipeline-worker 4-provider parity', () => {
     }
   });
 });
+
+describe('Phase 1 Upgrade: new 00d/01/03 parsers & context completeness', () => {
+  it('parses 00d PHẦN I/II, top-level arrows, long frequency label, and extracts semantic PHẦN II cleanly', () => {
+    const md00dV2 = `
+PHẦN I — DANH SÁCH TỪ CẤM & TỪ TỦ AI
+
+1.1. Từ ngữ sai thế giới quan & xưng hô
+* AI Lilith: "ký chủ" -> "chủ nhân"; "ký sinh" (chỉ Lilith) -> "dung hợp hoàn toàn với linh hồn"
+* Từ thừa: "nằm chễm chệ / không nói thừa" (-> cắt bỏ)
+
+1.2. Từ sáo & từ tủ AI
+* Chỉ bắt khi lặp dày (>2 lần/cảnh hoặc sát 2 câu liền — giữ nguyên nếu rải rác tự nhiên đúng nhịp văn mẫu): lập tức, vội / vội vàng, khẽ
+* Biến thể sáo: biến thể gốc "gọn" công nghiệp (nói gọn, chốt gọn), "phắt" (quay phắt, gạt phắt)
+
+PHẦN II — 9 NGUYÊN TẮC PHÊ BÌNH HÀNH VĂN & BỐ CỤC
+
+2.1. Giữ góc nhìn giới hạn
+* Ví dụ minh họa cần tránh: "hắn ta đang thầm tính toán trong lòng" không được biến thành regex cấm cứng.
+
+2.2. Cấm kết trailer
+* Ví dụ: "Sóng gió thực sự chỉ mới bắt đầu."
+`;
+    const rules = parse00dMarkdownToRules(md00dV2);
+
+    const kyChu = rules.find((r) => r.pattern.includes('ký chủ'));
+    assert.ok(kyChu, 'should parse "ký chủ" -> "chủ nhân"');
+    assert.deepEqual(kyChu.replacements, ['chủ nhân']);
+    assert.equal(kyChu.manualOnly, undefined);
+    assert.equal(kyChu.severity, 'error');
+    assert.ok(kyChu.code.startsWith('00d.1.1.'), `expected 00d.1.1.* code, got ${kyChu.code}`);
+
+    const kySinh = rules.find((r) => r.pattern.includes('ký sinh'));
+    assert.ok(kySinh, 'should parse "ký sinh" (chỉ Lilith) -> ...');
+    assert.equal(kySinh.manualOnly, true);
+    assert.deepEqual(kySinh.replacements, ['dung hợp hoàn toàn với linh hồn']);
+
+    const namChemChe = rules.find((r) => r.pattern.includes('nằm chễm chệ'));
+    assert.ok(namChemChe, 'should parse delete-only slash variant');
+    assert.deepEqual(namChemChe.replacements, ['']);
+
+    const lapTuc = rules.find((r) => r.pattern.includes('lập tức'));
+    assert.ok(lapTuc, 'should parse frequency label longer than 80 chars');
+    assert.equal(lapTuc.kind, 'frequency_cliche');
+
+    const noiGon = rules.find((r) => r.pattern.includes('nói gọn'));
+    const quayPhat = rules.find((r) => r.pattern.includes('quay phắt'));
+    assert.ok(noiGon, 'should expand biến thể gốc "gọn" công nghiệp');
+    assert.ok(quayPhat, 'should expand "phắt" examples');
+
+    assert.ok(
+      !rules.some((r) => r.pattern.includes('hắn ta đang thầm tính toán')),
+      'PHẦN II examples must NOT become hard regex rules',
+    );
+
+    const semantic = extractSemantic00dMarkdown(md00dV2);
+    assert.ok(semantic.includes('2.1. Giữ góc nhìn giới hạn'));
+    assert.ok(semantic.includes('2.2. Cấm kết trailer'));
+    assert.ok(!semantic.includes('ký chủ'));
+  });
+
+  it('compiles B1-B4 with Lilith Giai đoạn, 03 Mục II/IV, knowledgeMatrix, 00C->vocab_hints, and B4 guardrails', () => {
+    const seed = cloneSeed();
+    const arcMd = `# 03. ĐẠI CƯƠNG CHẶNG 5A
+## I. SỔ PHỤC BÚT
+- F-010: Bí mật tháp cổ.
+
+## II. BIẾN ĐỘNG NHÂN VẬT
+* **Hầu tước Darian (Mới xuất hiện):** Chủ gia tộc phương Bắc, khẩu khí lạnh lùng ngắn gọn.
+
+## III. ĐẠI CƯƠNG CHI TIẾT
+| Cụm Nhịp | Chuỗi A -> B -> C | Kết quả & Hook | Neo & Cấm lộ |
+| --- | --- | --- | --- |
+| Cụm 1 [Ch.148] | A: Ryan vào Vương đô gặp Darian. | Hook: Bức thư niêm sáp đỏ. | [W1] |
+
+## IV. TÓM TẮT BẢN ĐỒ & KHO LUẬT ĐỘC QUYỀN CHẶNG
+- Vương đô Lothian — Mùa Đông lạnh giá.
+- [W1] Luật vào cổng: Kiểm tra ấn tín quý tộc.
+`;
+    const activeArc = { ...seed.arc_outlines[0], raw_md: arcMd };
+    const prevCh = {
+      ...seed.chapters[0],
+      chapter_num: 147,
+      title: 'Rời Ravenfall',
+      no_repeat_checklist: 'Đã lên xe rời cổng Bắc.',
+      bridge_excerpt: 'Bánh xe gỗ lăn qua vũng băng tan dưới ánh đèn cổng thành.',
+    };
+    const ch148 = {
+      ...seed.chapters[0],
+      id: 'ch-148-test',
+      chapter_num: 148,
+      title: 'Cổng Vương đô',
+      human_final_draft: 'Ryan bước xuống xe ngựa trước cổng Lothian.',
+    };
+    const km = [
+      {
+        id: 'km-test-1',
+        project_id: seed.projects[0].id,
+        secret_code: 'SEC_LILITH',
+        fact_summary: 'AI Lilith ẩn trong linh hồn Ryan',
+        known_by: [{ entity_code: 'CHAR_RYAN', since_chapter: 1, note: '' }],
+        unknown_to: ['CHAR_JULIA'],
+        hard_guardrail: true,
+        updated_at: new Date().toISOString(),
+      },
+    ];
+    const outlineWithVocab = {
+      chapter_goal: 'Vào Vương đô Lothian',
+      guardrails: ['Không lộ Lilith'],
+      chapter_laws: ['[W1] Kiểm tra ấn tín'],
+      vocab_hints: ['ấn tín', 'đại sảnh đá'],
+      scenes: [
+        {
+          scene_no: 1,
+          tone_key: 'tone_1' as const,
+          pov_code: 'CHAR_RYAN',
+          codex_codes: ['CHAR_RYAN'],
+          law_codes: ['W1'],
+          beats: [{ speed: 'Trọng tâm' as const, text: 'Ryan trình ấn tín.' }],
+          scene_end_hook: 'Bức thư đỏ.',
+        },
+      ],
+    };
+
+    const s1 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: km,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc,
+      chapter: ch148,
+      allChapters: [prevCh, ch148],
+      stepKey: 'step1_outline',
+      fogOfWarEnabled: true,
+    });
+    const s2 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: km,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc,
+      chapter: ch148,
+      allChapters: [prevCh, ch148],
+      stepKey: 'step2_outline_audit',
+      fogOfWarEnabled: true,
+      outlineSpec: outlineWithVocab,
+    });
+    const s3 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: km,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc,
+      chapter: ch148,
+      allChapters: [prevCh, ch148],
+      stepKey: 'step3_draft',
+      fogOfWarEnabled: true,
+      outlineSpec: outlineWithVocab,
+    });
+    const s4 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: km,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc,
+      chapter: ch148,
+      allChapters: [prevCh, ch148],
+      stepKey: 'step4_logic_audit',
+      fogOfWarEnabled: true,
+      outlineSpec: outlineWithVocab,
+    });
+    const s5 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: km,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc,
+      chapter: ch148,
+      allChapters: [prevCh, ch148],
+      stepKey: 'step5_style_audit',
+      fogOfWarEnabled: true,
+      outlineSpec: outlineWithVocab,
+    });
+    const s7 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: km,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc,
+      chapter: ch148,
+      allChapters: [prevCh, ch148],
+      stepKey: 'step7_lockin',
+      fogOfWarEnabled: true,
+      outlineSpec: outlineWithVocab,
+    });
+
+    assert.ok(s1.sharedContextPrefix.includes('Lilith Giai đoạn'));
+    assert.ok(!s1.sharedContextPrefix.includes('Lilith Mốc'));
+    assert.equal(s1.sharedContextPrefix, s2.sharedContextPrefix);
+    assert.ok(s1.sharedContextPrefix.includes('Hầu tước Darian'));
+    assert.ok(s1.sharedContextPrefix.includes('Vương đô Lothian'));
+    assert.ok(s1.sharedContextPrefix.includes('SEC_LILITH'));
+    assert.ok(s1.layer3SurgicalDynamicPayload.includes('[00C'));
+    assert.ok(s1.layer3SurgicalDynamicPayload.includes('"vocab_hints"'));
+
+    assert.ok(!s3.layer3SurgicalDynamicPayload.includes('[00C'));
+    assert.ok(s3.layer3SurgicalDynamicPayload.includes('ấn tín, đại sảnh đá'));
+
+    assert.equal(s4.sharedContextPrefix, s5.sharedContextPrefix);
+    assert.equal(s4.sharedContextPrefix, s7.sharedContextPrefix);
+    assert.ok(s4.layer3SurgicalDynamicPayload.includes('MA TRẬN NHẬN THỨC'));
+    assert.ok(s4.layer3SurgicalDynamicPayload.includes('Bánh xe gỗ lăn qua vũng băng tan'));
+    assert.ok(s4.layer3SurgicalDynamicPayload.includes('SEC_LILITH'));
+  });
+
+  it('parses plain-text character bullets and prefers Tài sản hiện hành cash gold in codex01Parser', () => {
+    const plain01 = `# 01. HỒ SƠ NÓNG (HẾT CH.147)
+
+## II. NHÂN VẬT CHÍNH
+- Tuổi: 18
+- Chức Nghiệp: Ma Đạo Sư Sơ Tam
+- Đơn hàng Solkar: tổng giá trị 1.050 kim tệ trả góp 3 đợt.
+- Tài sản hiện hành: 60 kim tệ tiền mặt, 9 Điểm Cống Hiến.
+
+## III. DÀN NHÂN VẬT
+### 1. Dàn nữ chính đang đồng hành
+* Julia (Chính cung):
+  * Định danh: Pháp sư ánh sáng tại Ravenfall.
+  * Khẩu khí: Điềm tĩnh, giữ lễ nghi.
+  * Trạng thái: Đồng hành cùng Ryan.
+`;
+    const parsed = parseHotProfile01Markdown(plain01);
+    assert.equal(parsed.rpgProfile?.currency?.gold, 60);
+    assert.equal(parsed.rpgProfile?.currency?.contribution, 9);
+    assert.ok(
+      parsed.items.some((i) => i.name.includes('Julia')),
+      'should parse plain-text * Julia (Chính cung): bullet without **',
+    );
+  });
+
+  it('syncs new Mục II NPCs and Mục IV W1-W5 laws in buildSection1SyncPayload without overwriting existing 01. characters', () => {
+    const seed = cloneSeed();
+    const arcMd = `# 03. CHẶNG 5A
+## I. SỔ PHỤC BÚT
+- F-020: Bức thư niêm sáp đỏ.
+
+## II. BIẾN ĐỘNG NHÂN VẬT
+* Ryan: Giữ nguyên thực lực Sơ Tam.
+* Selana (Mới xuất hiện): Sứ giả Hoàng thất, khẩu khí sắc bén và ít lời.
+
+## III. ĐẠI CƯƠNG CHI TIẾT
+| Cụm Nhịp | Chuỗi | Kết quả | Neo |
+| --- | --- | --- | --- |
+| Cụm 1 [Ch.148] | A: Gặp Selana. | Nhận thư mời. | [W1] |
+
+## IV. TÓM TẮT BẢN ĐỒ & KHO LUẬT ĐỘC QUYỀN CHẶNG
+- [W1] Luật cổng Vương đô: Kiểm tra huy hiệu cấp B.
+- [W2] Luật cấm đấu tay đôi: Nội thành cấm rút binh khí.
+`;
+    const parsedArc = parseV2ArcMarkdown(arcMd);
+    const arcRecord = {
+      ...seed.arc_outlines[0],
+      arc_code: '05.1a',
+      raw_md: arcMd,
+      parsed_sections: parsedArc.parsed_sections,
+    };
+    const existingRyan = seed.codex_entries.find((c) => c.name.toLowerCase().includes('ryan'));
+    const { codexToUpsert } = buildSection1SyncPayload({
+      arc: arcRecord,
+      projectId: seed.projects[0].id,
+      existingCodex: seed.codex_entries,
+      existingKnowledge: seed.knowledge_matrix,
+    });
+
+    if (existingRyan) {
+      assert.ok(
+        !codexToUpsert.some((c) => c.code === existingRyan.code),
+        'must NOT overwrite existing Ryan character from 01.',
+      );
+    }
+    const selana = codexToUpsert.find((c) => c.name.toLowerCase().includes('selana'));
+    assert.ok(selana, 'should create new NPC Selana from Mục II');
+    assert.ok(selana.voice_speech.toLowerCase().includes('khẩu khí'));
+
+    const w1 = codexToUpsert.find((c) => c.code === 'W1' && c.category === 'mechanic_law');
+    const w2 = codexToUpsert.find((c) => c.code === 'W2' && c.category === 'mechanic_law');
+    assert.ok(w1, 'should sync [W1] as mechanic_law');
+    assert.ok(w2, 'should sync [W2] as mechanic_law');
+  });
+});
+
+describe('Phase 2 Upgrade: separated B4/B5, GU style audit & App-Native skills', () => {
+  it('separates B4 (Logic-only) and B5 (00d Phần II + Full Tone GU) by default, and merges cleanly when mergedAuditMode=true', () => {
+    const seed = cloneSeed();
+    const ch = {
+      ...seed.chapters[0],
+      chapter_num: 148,
+      title: 'Cổng Vương đô',
+      human_final_draft: 'Ryan bước vào đại sảnh và rút tấm thẻ sắt ra đặt lên bàn đá.',
+      outline_json: { ...seed.chapters[0].outline_json, tone: 'tone_1' as const },
+    };
+    const ruleDocs = seed.rule_docs.map((d) =>
+      d.doc_key === 'tone_1'
+        ? { ...d, content_md: 'Nhịp vui mộc.\nVăn mẫu\nĐOẠN VĂN MẪU GỐC TÔNG 1.' }
+        : d.doc_key === '00d'
+          ? {
+              ...d,
+              content_md:
+                'PHẦN I — TỪ CẤM\n* "ký chủ" -> "chủ nhân"\n\nPHẦN II — NGUYÊN TẮC PHÊ BÌNH\n2.1. Giữ góc nhìn\n* Không tả nội cảm NPC.',
+            }
+          : d,
+    );
+
+    const s4Separated = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: ch,
+      allChapters: [ch],
+      stepKey: 'step4_logic_audit',
+      fogOfWarEnabled: true,
+      mergedAuditMode: false,
+    });
+    assert.ok(s4Separated.layer2RoleOrTone.includes('SKILL_LOGIC'));
+    assert.ok(!s4Separated.layer2RoleOrTone.includes('SKILL_STYLE'));
+    assert.ok(!s4Separated.layer2RoleOrTone.includes('ĐOẠN VĂN MẪU GỐC TÔNG 1.'));
+    assert.ok(s4Separated.layer3SurgicalDynamicPayload.includes('LogicErrorCard[]'));
+    assert.ok(!s4Separated.layer3SurgicalDynamicPayload.includes('00D · SEMANTIC-ONLY'));
+
+    const s4Merged = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: ch,
+      allChapters: [ch],
+      stepKey: 'step4_logic_audit',
+      fogOfWarEnabled: true,
+      mergedAuditMode: true,
+    });
+    assert.ok(s4Merged.layer2RoleOrTone.includes('SKILL_LOGIC'));
+    assert.ok(s4Merged.layer2RoleOrTone.includes('SKILL_STYLE'));
+    assert.ok(s4Merged.layer2RoleOrTone.includes('ĐOẠN VĂN MẪU GỐC TÔNG 1.'));
+    assert.ok(s4Merged.layer3SurgicalDynamicPayload.includes('00D · SEMANTIC-ONLY'));
+    assert.ok(s4Merged.layer3SurgicalDynamicPayload.includes('T2|GU|GỌN'));
+
+    const s5 = compileThreeLayerContext({
+      project: seed.projects[0],
+      ruleDocs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: ch,
+      allChapters: [ch],
+      stepKey: 'step5_style_audit',
+      fogOfWarEnabled: true,
+    });
+    assert.ok(s5.layer2RoleOrTone.includes('[MÔ-ĐUN TÔNG ĐỐI CHIẾU GU · TONE_1]'));
+    assert.ok(s5.layer2RoleOrTone.includes('ĐOẠN VĂN MẪU GỐC TÔNG 1.'));
+    assert.ok(s5.layer3SurgicalDynamicPayload.includes('2.1. Giữ góc nhìn'));
+    assert.ok(!s5.layer3SurgicalDynamicPayload.includes('ký chủ'));
+    assert.ok(s5.layer3SurgicalDynamicPayload.includes('T2|GU|GỌN'));
+  });
+
+  it('routes step4 -> step5 when mergedAuditMode=false, and skips step5 when mergedAuditMode=true with style_cards', async () => {
+    const seed = cloneSeed();
+    const runBase = createPipelineRun(seed.projects[0].id, 148, 'full_chapter');
+    const savedRuns: typeof runBase[] = [];
+    const adapter = {
+      savePipelineRun: async (r: typeof runBase) => {
+        savedRuns.push(r);
+      },
+      saveChapter: async () => undefined,
+      saveCodexEntry: async () => undefined,
+      saveKnowledgeEntry: async () => undefined,
+      saveRpgState: async () => undefined,
+      saveArcOutline: async () => undefined,
+    } as unknown as Parameters<typeof commitExternalStepOutput>[3]['adapter'];
+
+    const mergedOutput = JSON.stringify({
+      logic_cards: [],
+      style_cards: [
+        {
+          id: '#S1',
+          type: 'GU',
+          quote: 'câu cứng giọng dịch',
+          reason: 'Sượng nhịp',
+          action: 'REPLACE',
+          replacement: 'câu mộc gọn',
+        },
+      ],
+    });
+
+    const afterSep = await commitExternalStepOutput(runBase, 'step4_logic_audit', mergedOutput, {
+      adapter,
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      settings: {
+        ...({
+          storageMode: 'local',
+          routingMode: 'per_stage',
+          aiProvider: 'deepseek',
+          geminiModel: 'gemini-helium',
+          deepseekModel: 'deepseek-flash',
+          thinkingLevel: 'low',
+          executionMode: 'client',
+          pipelineMode: 'full_chapter',
+          fastOutlineMode: true,
+          mergedAuditMode: false,
+          checkpoint1PauseEnabled: true,
+          fogOfWarEnabled: true,
+          explicitGeminiCacheEnabled: false,
+          explicitCacheTtlMinutes: 45,
+          stepModelMatrix: {},
+          supabase: { url: '', anonKey: '' },
+          driveBridge: { mode: 'oauth', oauthClientId: '', bridgeUrl: '', bridgeSecret: '', folderId: '' },
+          theme: 'dark',
+          readerFont: 'serif',
+          readerFontSize: 18,
+        }),
+      },
+    });
+    assert.equal(afterSep.current_step, 'step5_style_audit');
+    assert.notEqual(afterSep.checkpoint_data.step_statuses.step5_style_audit, 'completed');
+
+    const afterMerged = await commitExternalStepOutput(runBase, 'step4_logic_audit', mergedOutput, {
+      adapter,
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+      settings: {
+        storageMode: 'local',
+        routingMode: 'per_stage',
+        aiProvider: 'deepseek',
+        geminiModel: 'gemini-helium',
+        deepseekModel: 'deepseek-flash',
+        thinkingLevel: 'low',
+        executionMode: 'client',
+        pipelineMode: 'full_chapter',
+        fastOutlineMode: true,
+        mergedAuditMode: true,
+        checkpoint1PauseEnabled: true,
+        fogOfWarEnabled: true,
+        explicitGeminiCacheEnabled: false,
+        explicitCacheTtlMinutes: 45,
+        stepModelMatrix: {},
+        supabase: { url: '', anonKey: '' },
+        driveBridge: { mode: 'oauth', oauthClientId: '', bridgeUrl: '', bridgeSecret: '', folderId: '' },
+        theme: 'dark',
+        readerFont: 'serif',
+        readerFontSize: 18,
+      },
+    });
+    assert.equal(afterMerged.current_step, 'step6_patch');
+    assert.equal(afterMerged.checkpoint_data.step_statuses.step5_style_audit, 'completed');
+    assert.equal(afterMerged.checkpoint_data.style_cards?.[0]?.type, 'GU');
+
+    const softCards = buildSoftFixCards([], [
+      {
+        id: '#1',
+        type: 'GU',
+        quote: 'câu cứng giọng dịch',
+        reason: 'Lệch gu tác giả',
+        action: 'REPLACE',
+        replacement: 'câu mộc gọn',
+      },
+    ]);
+    assert.equal(softCards.length, 1);
+    assert.equal(softCards[0].badge, 'GU');
+  });
+
+  it('ships 10 aligned App-Native skill templates with Giai đoạn 0-6, GU, patches, evidence_quote, and 1-in-1-out filter', () => {
+    assert.equal(DEFAULT_APP_SKILL_TEMPLATES.length, 10);
+    const byKey = new Map(DEFAULT_APP_SKILL_TEMPLATES.map((t) => [t.doc_key, t.content_md]));
+
+    for (const t of DEFAULT_APP_SKILL_TEMPLATES) {
+      assert.ok(
+        !t.content_md.includes('Mốc 0') || t.doc_key === 'skill_workflow_audit' || t.doc_key === 'skill_canon_maint',
+        `${t.doc_key} should use Giai đoạn 0–6 instead of old Mốc 0–6`,
+      );
+    }
+
+    assert.ok(byKey.get('skill_outline')?.includes('vocab_hints'));
+    assert.ok(byKey.get('skill_outline_audit')?.includes('patches'));
+    assert.ok(byKey.get('skill_draft')?.includes('1.600–1.800 chữ'));
+    assert.ok(byKey.get('skill_logic')?.includes('Giai đoạn'));
+    assert.ok(byKey.get('skill_style')?.includes('`GU`'));
+    assert.ok(byKey.get('skill_lockin')?.includes('evidence_quote'));
+    assert.ok(byKey.get('skill_evolve')?.includes('1 vào – 1 ra'));
+  });
+});
+
+describe('Phase 3 Upgrade: LockinDelta timeline/age bump, contiguous Tone grouping & canon diagnostics', () => {
+  it('groups contiguous same-tone scenes in Step 3 drafting and resumes safely without leaking MERGED_SCENE_SENTINEL', async () => {
+    const seed = cloneSeed();
+    const outline = {
+      chapter_goal: 'Test gom nhóm Tông',
+      guardrails: [],
+      chapter_laws: [],
+      scenes: [
+        {
+          scene_no: 1,
+          tone_key: 'tone_1' as const,
+          pov_code: 'CHAR_RYAN',
+          codex_codes: ['CHAR_RYAN'],
+          law_codes: [],
+          beats: [{ speed: 'Vừa' as const, text: 'BEAT_MOT_TONG_1' }],
+          scene_end_hook: 'Hook 1',
+        },
+        {
+          scene_no: 2,
+          tone_key: 'tone_1' as const,
+          pov_code: 'CHAR_RYAN',
+          codex_codes: ['CHAR_RYAN'],
+          law_codes: [],
+          beats: [{ speed: 'Vừa' as const, text: 'BEAT_HAI_TONG_1' }],
+          scene_end_hook: 'Hook 2',
+          scene_break: true,
+        },
+        {
+          scene_no: 3,
+          tone_key: 'tone_3' as const,
+          pov_code: 'CHAR_RYAN',
+          codex_codes: ['CHAR_RYAN'],
+          law_codes: [],
+          beats: [{ speed: 'Trọng tâm' as const, text: 'BEAT_BA_TONG_3' }],
+          scene_end_hook: 'Hook 3',
+          scene_break: true,
+        },
+      ],
+    };
+
+    const grouped = groupContiguousScenesByTone(outline.scenes);
+    assert.equal(grouped.length, 2);
+    assert.deepEqual(grouped[0].map((s) => s.scene_no), [1, 2]);
+    assert.deepEqual(grouped[1].map((s) => s.scene_no), [3]);
+
+    const run = createPipelineRun(seed.projects[0].id, 148, 'scene_by_scene');
+    run.checkpoint_data.outline_spec = outline;
+    const savedRuns: typeof run[] = [];
+    const adapter = {
+      savePipelineRun: async (r: typeof run) => {
+        savedRuns.push(structuredClone(r));
+      },
+      saveChapter: async () => undefined,
+      saveCodexEntry: async () => undefined,
+      saveCodexHistory: async () => undefined,
+      saveKnowledgeEntry: async () => undefined,
+      saveRpgState: async () => undefined,
+      saveArcOutline: async () => undefined,
+      saveBackupSnapshot: async () => undefined,
+      saveHumanEditDiff: async () => undefined,
+      saveProject: async () => undefined,
+    } as unknown as Parameters<typeof executePipelineStep>[2]['adapter'];
+
+    const capturedPrompts: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const bodyStr = typeof init?.body === 'string' ? init.body : '';
+      capturedPrompts.push(bodyStr);
+      const reply = capturedPrompts.length === 1 ? 'Đoạn 1+2.' : 'Đoạn 3.';
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          text: reply,
+          telemetry: {
+            provider: 'deepseek',
+            model: 'deepseek-flash',
+            inputTokens: 100,
+            cachedTokens: 0,
+            outputTokens: 50,
+            estCostUsd: 0.001,
+            cacheMode: 'deepseek_disk',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const baseCtx = {
+      adapter,
+      project: seed.projects[0],
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: { ...seed.chapters[0], chapter_num: 148 },
+      allChapters: seed.chapters,
+      settings: {
+        storageMode: 'local' as const,
+        routingMode: 'per_stage' as const,
+        aiProvider: 'deepseek' as const,
+        geminiModel: 'gemini-helium',
+        deepseekModel: 'deepseek-flash',
+        thinkingLevel: 'off' as const,
+        executionMode: 'client' as const,
+        pipelineMode: 'scene_by_scene' as const,
+        fastOutlineMode: true,
+        mergedAuditMode: false,
+        checkpoint1PauseEnabled: true,
+        fogOfWarEnabled: true,
+        explicitGeminiCacheEnabled: false,
+        explicitCacheTtlMinutes: 45,
+        stepModelMatrix: {},
+        supabase: { url: '', anonKey: '' },
+        driveBridge: { mode: 'oauth' as const, oauthClientId: '', bridgeUrl: '', bridgeSecret: '', folderId: '' },
+        theme: 'dark' as const,
+        readerFont: 'serif' as const,
+        readerFontSize: 18 as const,
+      },
+    };
+
+    try {
+      const res = await executePipelineStep(run, 'step3_draft', baseCtx);
+      assert.equal(capturedPrompts.length, 2, 'should call API only 2 times for [T1, T1, T3]');
+      assert.ok(capturedPrompts[0].includes('BEAT_MOT_TONG_1'));
+      assert.ok(capturedPrompts[0].includes('BEAT_HAI_TONG_1'));
+      assert.ok(capturedPrompts[1].includes('BEAT_BA_TONG_3'));
+      assert.ok(capturedPrompts[1].includes('Đoạn 1+2.'));
+      assert.ok(!res.outputText.includes(MERGED_SCENE_SENTINEL));
+      assert.equal(res.outputText, 'Đoạn 1+2.\n\n***\n\nĐoạn 3.');
+
+      // Resume test: group 1 already completed
+      capturedPrompts.length = 0;
+      const resumeRun = createPipelineRun(seed.projects[0].id, 148, 'scene_by_scene');
+      resumeRun.checkpoint_data.outline_spec = outline;
+      resumeRun.checkpoint_data.scene_drafts = {
+        1: 'Đoạn 1+2.',
+        2: MERGED_SCENE_SENTINEL,
+      };
+      const resumed = await executePipelineStep(resumeRun, 'step3_draft', baseCtx);
+      assert.equal(capturedPrompts.length, 1, 'should only fetch remaining tone group on resume');
+      assert.ok(capturedPrompts[0].includes('BEAT_BA_TONG_3'));
+      assert.ok(!resumed.outputText.includes(MERGED_SCENE_SENTINEL));
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('bumps Vietnamese ages cleanly, applies expanded LockinDelta RPG/world time, and protects historicalMode', async () => {
+    const bumped = bumpVietnameseAgeInText('Nhân loại, 18 tuổi (đồng bộ 19 sau 1/1/10027), Mục Sư.');
+    assert.equal(bumped.changed, true);
+    assert.equal(bumped.text, 'Nhân loại, 19 tuổi, Mục Sư.');
+
+    const rangeKeep = bumpVietnameseAgeInText('Khoảng ~20–21 tuổi, trầm tính.');
+    assert.equal(rangeKeep.changed, false);
+    assert.equal(rangeKeep.text, 'Khoảng ~20–21 tuổi, trầm tính.');
+
+    const seed = cloneSeed();
+    const project = { ...seed.projects[0], current_chapter: 148, current_inworld_date: 'Cuối Tháng 12/10026' };
+    const rpg = {
+      ...(seed.rpg_state[0]),
+      chapter_num: 147,
+      age: 18,
+      realm: 'Sơ Tam',
+      lilith_tier: 1,
+      techniques: ['Cũ'],
+      traits: ['Nhanh trí'],
+    };
+    const activeChar = {
+      ...seed.codex_entries[0],
+      id: 'char-active-age',
+      code: 'CHAR_JULIA_AGE',
+      category: 'character' as const,
+      status: 'active' as const,
+      name: 'Julia',
+      one_line_index: 'Pháp sư 18 tuổi',
+      public_layer: '18 tuổi (đồng bộ 19 sau 1/1/10027), tính cách điềm tĩnh.',
+    };
+    const archivedChar = {
+      ...seed.codex_entries[0],
+      id: 'char-arch-age',
+      code: 'CHAR_OLD_AGE',
+      category: 'character' as const,
+      status: 'archived' as const,
+      name: 'Lão già',
+      one_line_index: '60 tuổi',
+      public_layer: '60 tuổi, đã mất.',
+    };
+
+    const savedProjects: typeof project[] = [];
+    const adapter = {
+      saveCodexEntry: async () => undefined,
+      saveCodexHistory: async () => undefined,
+      saveKnowledgeEntry: async () => undefined,
+      saveRpgState: async () => undefined,
+      saveArcOutline: async () => undefined,
+      saveBackupSnapshot: async () => undefined,
+      saveHumanEditDiff: async () => undefined,
+      saveChapter: async () => undefined,
+      saveProject: async (p: typeof project) => {
+        savedProjects.push(p);
+      },
+    } as unknown as Parameters<typeof commitAtomicLockinDelta>[1]['adapter'];
+
+    const delta = {
+      summary_short: 'Tân Sinh Tiết 1/1/10027.',
+      no_repeat_checklist: 'Đã ăn tiệc đón năm mới.',
+      bridge_excerpt: '',
+      inworld_date: 'Đầu Tháng 1/10027',
+      new_year_age_bump: true,
+      rpg_delta: {
+        realm: 'Ảnh Kiếm Sĩ (Trung cấp)',
+        lilith_tier: 2,
+        techniques_add: ['Tinh Hải Minh Tưởng Pháp', 'Cũ'],
+        traits_add: ['Vô Ảnh'],
+      },
+      codex_updates: [],
+      knowledge_updates: [],
+      foreshadowing_updates: [],
+      arc_03_marks: [],
+      milestone_alerts: [],
+    };
+
+    const res = await commitAtomicLockinDelta(delta, {
+      adapter,
+      project,
+      settings: {} as Parameters<typeof commitAtomicLockinDelta>[1]['settings'],
+      ruleDocs: seed.rule_docs,
+      codexEntries: [activeChar, archivedChar],
+      knowledgeMatrix: [],
+      rpgState: rpg,
+      activeArc: null,
+      chapter: { ...seed.chapters[0], chapter_num: 148 },
+      allChapters: seed.chapters,
+    });
+
+    assert.equal(res.historicalMode, false);
+    assert.equal(res.updatedProject?.current_inworld_date, 'Đầu Tháng 1/10027');
+    assert.equal(savedProjects.length, 1);
+    assert.equal(res.updatedRpg?.age, 19);
+    assert.equal(res.updatedRpg?.realm, 'Ảnh Kiếm Sĩ (Trung cấp)');
+    assert.equal(res.updatedRpg?.lilith_tier, 2);
+    assert.deepEqual(res.updatedRpg?.techniques, ['Cũ', 'Tinh Hải Minh Tưởng Pháp']);
+    assert.deepEqual(res.updatedRpg?.traits, ['Nhanh trí', 'Vô Ảnh']);
+    assert.equal(res.updatedCodex.find((c) => c.code === 'CHAR_JULIA_AGE')?.one_line_index, 'Pháp sư 19 tuổi');
+    assert.equal(res.updatedCodex.find((c) => c.code === 'CHAR_OLD_AGE')?.one_line_index, '60 tuổi');
+
+    // Historical chapter MUST NOT overwrite project/RPG/codex ages
+    const histRes = await commitAtomicLockinDelta(delta, {
+      adapter,
+      project,
+      settings: {} as Parameters<typeof commitAtomicLockinDelta>[1]['settings'],
+      ruleDocs: seed.rule_docs,
+      codexEntries: [activeChar],
+      knowledgeMatrix: [],
+      rpgState: rpg,
+      activeArc: null,
+      chapter: { ...seed.chapters[0], chapter_num: 10 },
+      allChapters: seed.chapters,
+    });
+    assert.equal(histRes.historicalMode, true);
+    assert.equal(histRes.updatedProject, undefined);
+    assert.equal(histRes.updatedRpg?.age, 18);
+    assert.equal(histRes.updatedRpg?.realm, 'Sơ Tam');
+    assert.equal(histRes.updatedCodex.find((c) => c.code === 'CHAR_JULIA_AGE')?.one_line_index, 'Pháp sư 18 tuổi');
+  });
+
+  it('verifies expanded RPG/worldTime filters and 0-token canon maintenance sensors', () => {
+    assert.equal(hasRpgDeltaChanges({ realm: 'Trung cấp' }), true);
+    assert.equal(hasRpgDeltaChanges({ techniques_add: ['Tinh Hải'] }), true);
+    assert.equal(hasRpgDeltaChanges({}), false);
+
+    const baseDelta = {
+      summary_short: 'S',
+      no_repeat_checklist: 'N',
+      bridge_excerpt: 'B',
+      inworld_date: 'Đầu Tháng 1/10027',
+      new_year_age_bump: true,
+      rpg_delta: {},
+      codex_updates: [],
+      knowledge_updates: [],
+      foreshadowing_updates: [],
+      arc_03_marks: [],
+      milestone_alerts: [],
+    };
+    const filteredOff = filterLockinDeltaBySelection(baseDelta, {
+      includeMeta: true,
+      includeRpg: false,
+      includeWorldTime: false,
+      codexIndices: [],
+      knowledgeIndices: [],
+      foreshadowingIndices: [],
+      arcMarkIndices: [],
+    });
+    assert.equal(filteredOff.inworld_date, undefined);
+    assert.equal(filteredOff.new_year_age_bump, undefined);
+
+    const seed = cloneSeed();
+    const compiledMaint = compileMaintenancePrompt({
+      taskKey: 'skill_canon_maint',
+      settings: {} as Parameters<typeof compileMaintenancePrompt>[0]['settings'],
+      ruleDocs: seed.rule_docs.map((d) =>
+        d.doc_key === '00a' ? { ...d, content_md: `${d.content_md}\nLilith Mốc 1` } : d,
+      ),
+      codexEntries: [
+        {
+          ...seed.codex_entries[0],
+          code: 'F-099',
+          category: 'foreshadowing',
+          status: 'active',
+          current_state: '[ĐÃ TRẢ] Bí mật chiếc hộp đá.',
+        },
+      ],
+      knowledgeMatrix: [],
+      rpgState: {
+        ...seed.rpg_state[0],
+        inventory: [{ name: 'Bình thuốc hết', qty: '0', location: 'person' }],
+      },
+      activeArc: null,
+      chapters: seed.chapters,
+      humanEditDiffs: [],
+    });
+    assert.ok(compiledMaint.layer3.includes('qty=0 còn sót trong kho đồ RPG: 1 (Bình thuốc hết)'));
+    assert.ok(compiledMaint.layer3.includes('vẫn để active: 1 (F-099)'));
+    assert.ok(compiledMaint.layer3.includes('Nhãn cũ "Mốc 0–6" còn sót (cần đổi sang "Giai đoạn 0–6"): 1 (00a.)'));
+  });
+});
+
+
+
 
 
 

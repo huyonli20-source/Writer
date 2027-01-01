@@ -65,6 +65,7 @@ interface AgentStudioViewProps {
   onToggleFogOfWar: () => void;
   onToggleCheckpoint1: () => void;
   onToggleFastOutline?: () => void;
+  onToggleMergedAudit?: () => void;
   onSelectCluster?: (clusterId: string) => void | Promise<void>;
   onUpdatePinnedCodex?: (pinnedCodes: string[], excludedCodes: string[]) => void | Promise<void>;
   onUpdateSettings: (next: StudioSettings) => Promise<void>;
@@ -148,6 +149,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onToggleFogOfWar,
   onToggleCheckpoint1,
   onToggleFastOutline,
+  onToggleMergedAudit,
   onSelectCluster,
   onUpdatePinnedCodex,
   onUpdateSettings,
@@ -627,6 +629,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
           onChangeMode={onChangeMode}
           onToggleCheckpoint1={onToggleCheckpoint1}
           onToggleFastOutline={onToggleFastOutline}
+          onToggleMergedAudit={onToggleMergedAudit}
           onToggleFogOfWar={onToggleFogOfWar}
           onUpdateSettings={onUpdateSettings}
           onOpenSettings={onOpenSettings}

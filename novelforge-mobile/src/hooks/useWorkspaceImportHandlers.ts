@@ -801,18 +801,144 @@ export function useWorkspaceImportHandlers({
         setKnowledgeMatrix(nextKm);
       }
 
-      // Import Mục VI no_repeat_checklist & bridge_excerpt onto the latest chapter before activeChapter (or activeChapter if Ch.1)
-      if (parsedProfile && (parsedProfile.noRepeatChecklist || parsedProfile.bridgeExcerpt)) {
+      // Import Mục VI no_repeat_checklist & bridge_excerpt onto the latest chapter before activeChapter
+      // (or create anchor locked chapters when bootstrapping a fresh Ch.1 project from 01. ending at Ch.N)
+      if (
+        parsedProfile &&
+        (parsedProfile.noRepeatChecklist ||
+          parsedProfile.bridgeExcerpt ||
+          parsedProfile.chapterSummaries.length > 0)
+      ) {
         const prevChapters = chapters
           .filter((c) => activeChapter && c.chapter_num < activeChapter.chapter_num)
           .sort((a, b) => b.chapter_num - a.chapter_num);
-        const targetCh = prevChapters[0] ?? activeChapter;
-        if (targetCh) {
+        const sourceChNum =
+          parsedProfile.rpgProfile?.chapter_num ??
+          parsedProfile.chapterSummaries.at(-1)?.chapterNum;
+
+        if (prevChapters[0]) {
+          const targetCh = prevChapters[0];
           const updatedCh: ChapterRecord = {
             ...targetCh,
             no_repeat_checklist: parsedProfile.noRepeatChecklist || targetCh.no_repeat_checklist,
             bridge_excerpt: parsedProfile.bridgeExcerpt || targetCh.bridge_excerpt,
             summary_short: parsedProfile.latestChapterSummary || targetCh.summary_short,
+          };
+          await adapterRef.current.saveChapter(updatedCh);
+          setChapters((prev) => prev.map((c) => (c.id === updatedCh.id ? updatedCh : c)));
+        } else if (sourceChNum && sourceChNum >= 1) {
+          const nextChapters = [...chapters];
+          const makeAnchorChapter = (
+            chapterNum: number,
+            overrides: Partial<ChapterRecord>,
+          ): ChapterRecord => ({
+            id: createUuid(),
+            project_id: project.id,
+            chapter_num: chapterNum,
+            title: `Chương ${chapterNum} (Mốc từ 01.)`,
+            arc_code: activeArc?.arc_code ?? '',
+            outline_json: {
+              premise: '',
+              tone: 'tone_1',
+              pov_code: 'CHAR_RYAN',
+              cliffhanger_goal: '',
+              scene_cards: [],
+            },
+            scenes_json: [],
+            ai_clean_draft: '',
+            human_final_draft: '',
+            summary_short: '',
+            no_repeat_checklist: '',
+            bridge_excerpt: '',
+            status: 'locked',
+            word_count: 0,
+            delta_log: [],
+            locked_at: now,
+            ...overrides,
+          });
+
+          const existingAnchor = nextChapters.find((c) => c.chapter_num === sourceChNum);
+          if (existingAnchor) {
+            const updatedAnchor: ChapterRecord = {
+              ...existingAnchor,
+              no_repeat_checklist:
+                parsedProfile.noRepeatChecklist || existingAnchor.no_repeat_checklist,
+              bridge_excerpt: parsedProfile.bridgeExcerpt || existingAnchor.bridge_excerpt,
+              summary_short: parsedProfile.latestChapterSummary || existingAnchor.summary_short,
+              status: 'locked',
+            };
+            await adapterRef.current.saveChapter(updatedAnchor);
+            const idx = nextChapters.findIndex((c) => c.id === updatedAnchor.id);
+            if (idx >= 0) nextChapters[idx] = updatedAnchor;
+          } else {
+            const anchorSummary =
+              parsedProfile.latestChapterSummary ||
+              parsedProfile.chapterSummaries.find((s) => s.chapterNum === sourceChNum)?.summary ||
+              '';
+            const anchorCh = makeAnchorChapter(sourceChNum, {
+              summary_short: anchorSummary,
+              no_repeat_checklist: parsedProfile.noRepeatChecklist,
+              bridge_excerpt: parsedProfile.bridgeExcerpt,
+            });
+            await adapterRef.current.saveChapter(anchorCh);
+            nextChapters.push(anchorCh);
+          }
+
+          // Create previous summary anchor (e.g. Ch.146) when available and missing
+          const prevSummaryRow = parsedProfile.chapterSummaries.find(
+            (s) => s.chapterNum === sourceChNum - 1,
+          );
+          if (
+            prevSummaryRow &&
+            sourceChNum - 1 >= 1 &&
+            !nextChapters.some((c) => c.chapter_num === prevSummaryRow.chapterNum)
+          ) {
+            const prevAnchor = makeAnchorChapter(prevSummaryRow.chapterNum, {
+              summary_short: prevSummaryRow.summary,
+            });
+            await adapterRef.current.saveChapter(prevAnchor);
+            nextChapters.push(prevAnchor);
+          }
+
+          // If the project only has the initial empty Ch.1 chapter, advance it to sourceChNum + 1 (e.g. Ch.148)
+          if (
+            chapters.length === 1 &&
+            activeChapter &&
+            activeChapter.chapter_num === 1 &&
+            !activeChapter.human_final_draft.trim()
+          ) {
+            const targetChapterNum = sourceChNum + 1;
+            const advancedCh: ChapterRecord = {
+              ...activeChapter,
+              chapter_num: targetChapterNum,
+              title:
+                activeChapter.title && !/^chương\s*1\b/i.test(activeChapter.title.trim())
+                  ? activeChapter.title
+                  : `Chương ${targetChapterNum}`,
+            };
+            await adapterRef.current.saveChapter(advancedCh);
+            const idx = nextChapters.findIndex((c) => c.id === activeChapter.id);
+            if (idx >= 0) nextChapters[idx] = advancedCh;
+
+            const nextProject: ProjectRecord = {
+              ...project,
+              current_chapter: targetChapterNum,
+            };
+            await adapterRef.current.saveProject(nextProject);
+            setProject?.(nextProject);
+            setProjects?.((prev) =>
+              prev.map((p) => (p.id === nextProject.id ? nextProject : p)),
+            );
+          }
+
+          nextChapters.sort((a, b) => a.chapter_num - b.chapter_num);
+          setChapters(nextChapters);
+        } else if (activeChapter) {
+          const updatedCh: ChapterRecord = {
+            ...activeChapter,
+            no_repeat_checklist: parsedProfile.noRepeatChecklist || activeChapter.no_repeat_checklist,
+            bridge_excerpt: parsedProfile.bridgeExcerpt || activeChapter.bridge_excerpt,
+            summary_short: parsedProfile.latestChapterSummary || activeChapter.summary_short,
           };
           await adapterRef.current.saveChapter(updatedCh);
           setChapters((prev) => prev.map((c) => (c.id === updatedCh.id ? updatedCh : c)));
@@ -832,6 +958,8 @@ export function useWorkspaceImportHandlers({
       ruleDocs,
       chapters,
       activeChapter,
+      setProject,
+      setProjects,
       setBackupSnapshots,
       setCodexEntries,
       setRpgStates,

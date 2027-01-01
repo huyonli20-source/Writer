@@ -47,6 +47,7 @@ export interface OutlineSpec {
     scene_end_hook: string;
     scene_break?: boolean;
   }>; // <= 320 words total across 2-3 scenes
+  vocab_hints?: string[]; // Optional 5-10 curated 00c terms from Step 1
   audit_notes?: string[]; // Populated in Step 2
 }
 
@@ -110,10 +111,10 @@ export interface LogicErrorCard {
   replacement: string;
 }
 
-// Output of Step 5 Tier-2 (Semantic Style Audit)
+// Output of Step 5 Tier-2 (Semantic Style Audit + Author GU Audit)
 export interface StyleErrorCard {
   id: string; // e.g. "#1"
-  type: 'T2' | 'GỌN';
+  type: 'T2' | 'GU' | 'GỌN';
   quote: string; // Exact substring in chapter text
   reason: string;
   action: 'DELETE' | 'REPLACE';
@@ -125,9 +126,17 @@ export interface LockinDelta {
   summary_short: string; // <= 120 words
   no_repeat_checklist: string;
   bridge_excerpt: string; // COMPUTED BY CODE: exact last 200-250 words snapped to paragraph boundary
+  inworld_date?: string;
+  new_year_age_bump?: boolean;
   rpg_delta: {
+    age?: number;
+    age_delta?: number;
+    realm?: string;
+    lilith_tier?: number;
     stat_changes?: Record<string, number>;
     skill_updates?: Array<{ name: string; level?: number; progress?: number; max?: boolean }>;
+    techniques_add?: string[];
+    traits_add?: string[];
     currency_delta?: Partial<{ gold: number; silver: number; copper: number; contribution: number }>;
     inventory_add?: Array<{ name: string; qty: string; location: string }>;
     inventory_remove?: string[];
@@ -187,11 +196,11 @@ export interface AppliedHardPatchSpan {
   undone?: boolean;
 }
 
-// Step 6 Interactive Soft Fixes (GỌN and C2/C3 cards with Accept/Reject)
+// Step 6 Interactive Soft Fixes (GỌN, GU, and C2/C3 cards with Accept/Reject)
 export interface InteractiveSoftFixCard {
   id: string;
   source: 'logic_c2_c3' | 'style_t2_gon';
-  badge: 'C2' | 'C3' | 'T2' | 'GỌN';
+  badge: 'C2' | 'C3' | 'T2' | 'GU' | 'GỌN';
   quote: string;
   reason: string;
   action: 'DELETE' | 'REPLACE';

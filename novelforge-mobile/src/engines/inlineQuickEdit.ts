@@ -5,6 +5,7 @@ import type {
 } from '../types/database';
 import type { PipelineStepLog } from '../types/pipeline';
 import { invokeAIProxy } from './aiClient';
+import { extractCompactToneHeader } from './contextCompiler';
 import { getStepSlot } from './pipelineEngine';
 import { countWords } from './tier1Linter';
 
@@ -89,11 +90,16 @@ export function buildInlineQuickEditPrompt(
       ? `${ACTION_INSTRUCTIONS.custom}\nYêu cầu của tác giả: ${trimmedCustom}`
       : ACTION_INSTRUCTIONS[action];
 
+  const toneDoc = ruleDocs.find((d) => d.doc_key === toneKey);
+  const rawToneGuide = toneDoc ? extractCompactToneHeader(toneDoc.content_md) : '';
+  const toneGuide = rawToneGuide.slice(0, 600).trim();
+
   const layer2RoleTone = [
     '[VAI TRÒ · BIÊN TẬP VIÊN VĂN XUÔI TIỂU THUYẾT MẠNG TIẾNG VIỆT]',
     `Nhiệm vụ: ${INLINE_QUICK_EDIT_LABELS[action]}.`,
     actionRule,
     OUTPUT_RULE,
+    ...(toneGuide ? [`[NHỊP & GIỌNG TÔNG HIỆN HÀNH]\n${toneGuide}`] : []),
   ].join('\n\n');
 
   const safeBefore =

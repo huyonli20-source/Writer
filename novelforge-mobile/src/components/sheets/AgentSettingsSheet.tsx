@@ -36,6 +36,7 @@ export interface AgentSettingsSheetProps {
   onChangeMode: (mode: PipelineRunMode) => void;
   onToggleCheckpoint1: () => void;
   onToggleFastOutline?: () => void;
+  onToggleMergedAudit?: () => void;
   onToggleFogOfWar: () => void;
   onUpdateSettings: (next: StudioSettings) => Promise<void>;
   onOpenSettings?: () => void;
@@ -60,6 +61,7 @@ export const AgentSettingsSheet: React.FC<AgentSettingsSheetProps> = ({
   onChangeMode,
   onToggleCheckpoint1,
   onToggleFastOutline,
+  onToggleMergedAudit,
   onToggleFogOfWar,
   onUpdateSettings,
   onOpenSettings,
@@ -158,15 +160,33 @@ export const AgentSettingsSheet: React.FC<AgentSettingsSheetProps> = ({
               <button
                 type="button"
                 onClick={onToggleFastOutline}
-                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-colors ${
+                className={`flex items-center justify-between gap-2 min-h-[44px] px-3 py-2 rounded-xl border cursor-pointer transition-colors nf-tap ${
                   settings.fastOutlineMode
-                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#2F2F2F] dark:bg-[#171717] text-[#6F5F4B] dark:text-[#A1A1AA]'
+                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 oled:text-emerald-300'
+                    : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#2F2F2F] dark:bg-[#171717] oled:border-[#262626] oled:bg-[#0E0E0E] text-[#6F5F4B] dark:text-[#A1A1AA] oled:text-[#A1A1AA]'
                 }`}
               >
-                <span className="font-medium">Dàn ý 1 lượt (gộp B1+B2)</span>
-                <span className="font-mono text-[11px] font-semibold">
+                <span className="font-medium text-left">Dàn ý 1 lượt (gộp B1+B2)</span>
+                <span className="font-mono text-[11px] font-semibold shrink-0">
                   {settings.fastOutlineMode ? 'BẬT' : 'TẮT'}
+                </span>
+              </button>
+            )}
+
+            {/* Toggle 3b: Soi gộp B4+B5 */}
+            {onToggleMergedAudit && (
+              <button
+                type="button"
+                onClick={onToggleMergedAudit}
+                className={`flex items-center justify-between gap-2 min-h-[44px] px-3 py-2 rounded-xl border cursor-pointer transition-colors nf-tap ${
+                  settings.mergedAuditMode
+                    ? 'sepia:border-[#C89B54]/60 sepia:bg-[#C89B54]/12 dark:border-[#3B82F6]/60 dark:bg-[#3B82F6]/15 oled:border-[#3B82F6]/60 oled:bg-[#3B82F6]/15 text-[#8C5E1A] dark:text-[#60A5FA] oled:text-[#60A5FA]'
+                    : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#2F2F2F] dark:bg-[#171717] oled:border-[#262626] oled:bg-[#0E0E0E] text-[#6F5F4B] dark:text-[#A1A1AA] oled:text-[#A1A1AA]'
+                }`}
+              >
+                <span className="font-medium text-left">Soi gộp B4+B5 (chương nhẹ)</span>
+                <span className="font-mono text-[11px] font-semibold shrink-0">
+                  {settings.mergedAuditMode ? 'BẬT' : 'TẮT'}
                 </span>
               </button>
             )}

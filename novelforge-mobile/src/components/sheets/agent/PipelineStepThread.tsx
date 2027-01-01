@@ -373,8 +373,15 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
                           className="rounded-xl border sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 dark:border-[#252C3B] dark:bg-[#0D1119] p-2.5 space-y-1.5 text-xs"
                         >
                           <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-mono font-semibold text-[#8E5E1E] dark:text-[#60A5FA]">
-                              {card.badge} · {card.action === 'DELETE' ? 'Xóa' : 'Thay'}
+                            <span
+                              className={`font-mono font-semibold ${
+                                card.badge === 'GU'
+                                  ? 'text-violet-700 dark:text-violet-300 oled:text-violet-300'
+                                  : 'text-[#8E5E1E] dark:text-[#60A5FA]'
+                              }`}
+                            >
+                              {card.badge === 'GU' ? 'GU (Gu tác giả)' : card.badge} ·{' '}
+                              {card.action === 'DELETE' ? 'Xóa' : 'Thay'}
                             </span>
                             <span className="text-[#6F5F4B] dark:text-[#A1A1AA]">
                               {SOFT_STATUS_LABELS[card.status]}

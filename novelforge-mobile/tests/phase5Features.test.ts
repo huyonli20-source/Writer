@@ -196,6 +196,46 @@ test('buildInlineQuickEditPrompt covers all 5 actions and trims contextBefore/co
   assert.match(customRes.layer2RoleTone, /Đổi sang giọng hài hước\./);
 });
 
+test('buildInlineQuickEditPrompt appends compact tone_2 header without sample prose and keeps Layer 1 byte-identical', () => {
+  const doc00a = makeRuleDoc00a('Luật bất biến 00a.');
+  const docTone2: RuleDocRecord = {
+    id: 'tone-2-test',
+    project_id: 'proj-1',
+    doc_key: 'tone_2',
+    title: 'Tông 2 · Chế tạo & Suy luận',
+    content_md: [
+      'Nhịp & giọng riêng: Gọn gàng, thực dụng, ưu tiên chi tiết thao tác kỹ thuật rõ ràng.',
+      'Văn mẫu',
+      'Đoạn văn mẫu cực dài không được nhồi vào Quick Edit.',
+    ].join('\n'),
+    structured_json: null,
+    updated_at: new Date().toISOString(),
+  };
+
+  const compiledBase = buildInlineQuickEditPrompt({
+    action: 'rewrite',
+    selectedText: 'Ryan chỉnh lại mạch khắc.',
+    ruleDocs: [doc00a],
+    chapterNum: 12,
+    toneKey: 'tone_2',
+  });
+  const compiledWithTone = buildInlineQuickEditPrompt({
+    action: 'rewrite',
+    selectedText: 'Ryan chỉnh lại mạch khắc.',
+    ruleDocs: [doc00a, docTone2],
+    chapterNum: 12,
+    toneKey: 'tone_2',
+  });
+
+  assert.equal(compiledWithTone.layer1FrozenPrefix, compiledBase.layer1FrozenPrefix);
+  assert.match(compiledWithTone.layer2RoleTone, /NHỊP & GIỌNG TÔNG HIỆN HÀNH/);
+  assert.match(compiledWithTone.layer2RoleTone, /thao tác kỹ thuật rõ ràng/);
+  assert.equal(
+    compiledWithTone.layer2RoleTone.includes('Đoạn văn mẫu cực dài không được nhồi vào Quick Edit.'),
+    false,
+  );
+});
+
 test('runInlineQuickEdit rejects empty selection, >1000 words, and empty custom instruction', async () => {
   const settings = makeSettings();
 

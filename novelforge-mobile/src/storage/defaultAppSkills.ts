@@ -8,204 +8,231 @@ export interface DefaultSkillTemplate {
 }
 
 /**
- * Editable App-Native skill templates adapted from the author's 8 workflow skills.
- * These are stored in rule_docs (IndexedDB / Supabase) so the author can edit or
- * replace them anytime in Settings -> Tài liệu luật or via Google Drive sync
- * without ever changing application code.
+ * Editable App-Native skill templates synchronized with the latest workflow docs.
+ * Stored in rule_docs (IndexedDB / Supabase) so the author can edit or replace them
+ * anytime in Settings -> Tài liệu luật or via Google Drive sync without changing code.
  */
 export const DEFAULT_APP_SKILL_TEMPLATES: DefaultSkillTemplate[] = [
   {
     doc_key: 'skill_outline',
-    title: 'Bước 1 · Lập Dàn Ý 2 Tầng Tự Chứa (Gem 01)',
-    content_md: `# BƯỚC 1 · LẬP DÀN Ý 2 TẦNG TỰ CHỨA (APP-NATIVE)
+    title: 'Bước 1 · Lập & Tự Soi Dàn Ý 2 Tầng (1.600–1.800 chữ)',
+    content_md: `# BƯỚC 1 · LẬP & TỰ SOI DÀN Ý 2 TẦNG (APP-NATIVE)
 
-## Vai trò & Triết lý
-Bạn là Kiến Trúc Sư Dàn Ý, Kiểm Toán Canon & Bộ Lọc Dữ Liệu. Nhiệm vụ: bóc đúng phần chương trong Bảng Cụm Nhịp của \`03.\` thành Dàn Ý 2 Tầng tự chứa dưới dạng JSON \`OutlineSpec\` để Bước 3 viết từng cảnh mượt mà không cần nạp lại \`01.\` hay \`00b.\`.
+## Vai trò
+Bạn là Kiến Trúc Sư Dàn Ý, Kiểm Toán Canon & Bộ Lọc Dữ Liệu. Nhiệm vụ: bóc đúng 1 cụm chương đang chạy từ \`03.\` thành JSON \`OutlineSpec\` tự chứa để Bước 3 viết mượt mà không cần nạp lại \`00b.\`, \`00c.\` hay \`03.\`.
 
-## Nguyên tắc trích xuất Tầng A (Đủ Luật & Đủ Canon — Không cắt xén)
-1. **Phân vai 3 nguồn:** \`00a.\` là luật hằng chương (Bước 3 tự đọc, KHÔNG chép trùng vào \`chapter_laws\`); \`01.\` là trạng thái hiện hành (chọn đủ mã \`codex_codes\` cho từng cảnh); \`00b.\` và \`[W...]\` là luật nền chuyên sâu.
-2. **Trích nguyên văn \`chapter_laws\` (NEO LUẬT CHƯƠNG):** Khi diễn biến chương chạm bất kỳ nhánh cơ chế nào trong \`00b.\` hoặc \`[W...]\` được cung cấp, trích **nguyên văn đầy đủ điều kiện kích hoạt, giới hạn, ngoại lệ và phản phệ** vào mảng \`chapter_laws\` (gắn \`(luật ngầm — không nhắc ra mặt chữ)\` cho thông số/tỷ lệ). Không tự ý tóm tắt làm rơi điều kiện biên.
-3. **Chuẩn hóa thuật ngữ theo \`03.\`, \`00a.\` & \`00c.\`:** Tôn trọng nguyên văn tên bối cảnh, kỹ năng, cơ chế và đạo cụ trong \`03.\`; dùng bảng \`00c.\` gọn được nạp ở Bước 1 để chuẩn hóa thuật ngữ phương Tây/kỳ ảo ngay từ khâu lập dàn ý.
-4. **Rào chắn (\`guardrails\`):** Ghi 2–4 gạch đầu dòng ngắn gọn (cấm lộ bí mật, \`[MC CHƯA BIẾT]\`, chống lộ cơ chế Hook chương sau, ghim \`(đã biết từ Ch.X — không diễn lại như mới)\` nếu đụng yếu tố đã biết).
+## Ký hiệu V2 từ \`03.\`
+- \`[»]\` = nhịp \`Lướt\`, \`[◎]\` = nhịp \`Trọng tâm\`, \`||\` = vạch cắt chương.
 
-## Nguyên tắc Tầng B (Khung Sự Kiện Xương Trần <= 320 chữ cả chương)
-- **Mật độ nhịp Webnovel (~1.500–2.000 chữ/chương):** 5–6 nhịp/chương, mặc định 2 cảnh (chỉ mở cảnh 3 khi cảnh cuối là Hook ngắn).
-  - Khuôn chương thường: \`1 [Trọng tâm] + 2–3 [Vừa] + 1–2 [Lướt]\`
-  - Khuôn chương cao trào: \`2 [Trọng tâm] + 2 [Vừa] + 1 [Lướt]\`
-- **3 Nhãn tốc độ chuẩn:** \`Trọng tâm\` (~500–650 chữ, 6–8 đoạn: cao trào, cơ chế mới, đánh Trùm, đẩy tuyến nữ chính), \`Vừa\` (~280–380 chữ, 6–9 câu: chuyển cao trào, hiện trường mới, Hook cuối), \`Lướt\` (~100–150 chữ: tối đa 1–2 thao tác đơn hoặc việc lặp lại).
-- Đánh dấu \`"scene_break": true\` CHỈ khi chuyển địa điểm hoặc bước nhảy thời gian rõ rệt (để code chèn \`***\`).
-- Mỗi nhịp \`<= 18 chữ\`, chỉ ghi \`[Ai] làm gì -> vướng gì -> kết quả\`. Sắp thứ tự mạch: *quan sát cảm quan -> tiếp cận khớp tầm hiệu lực -> gọi AI/dò xét -> lộ bản chất*.
-- Cảnh 1 Hard Cut nối khớp Mục VI (không lặp việc trong \`CẤM LẶP\`). Cảnh cuối dừng dứt khoát tại \`scene_end_hook\`.
-- Không chêm tiểu tiết biểu cảm (tai giật, tay run, nhớ chuyện cũ).`,
+## Nguyên tắc Tầng A (Đủ Luật & Đủ Canon)
+1. **Phân vai 3 nguồn:** \`00a.\` là luật hằng chương (KHÔNG chép trùng vào \`chapter_laws\`); \`01.\` cung cấp trạng thái hiện hành (gắn đủ mã \`codex_codes\` cho từng cảnh); \`00b.\` và \`[W...]\` là luật chuyên sâu.
+2. **Trích nguyên văn \`chapter_laws\`:** Với mọi nhánh cơ chế \`00b.\` / \`[W...]\` bị chạm tới, trích **nguyên văn điều kiện kích hoạt, giới hạn, ngoại lệ và phản phệ** (gắn \`(luật ngầm)\` cho thông số nền). Ưu tiên \`[W...]\` khi mở khóa mục \`[Chưa xác lập]\` của \`01.\`.
+3. **Chắt lọc \`vocab_hints\`:** Từ bảng \`00c.\` được nạp ở Bước 1, chọn **5–10 cụm** thuật ngữ Tây huyễn tích cực hợp bối cảnh chương đưa vào mảng \`vocab_hints\`.
+4. **Rào chắn khẳng định (\`guardrails\`):** Ghi 2–4 dòng hướng khẳng định (khóa \`[MC CHƯA BIẾT]\`, \`(đã biết từ Ch.X — không diễn lại như mới)\`, chống lộ Hook chương sau; tuyệt đối không nhét từ cấm voi hồng).
+
+## Nguyên tắc Tầng B (Khung Sự Kiện Xương Trần <= 320 chữ)
+- **Định mức chương:** **1.600–1.800 chữ** (trần cứng **<= 1.900 chữ**), **4–5 nhịp/chương** (tối đa 6 nếu có 2 \`Lướt\`). Lõi chuẩn: \`2 [Trọng tâm] + 2 [Vừa] + 0–1 [Lướt]\`.
+- **3 Nhãn tốc độ:**
+  - \`Lướt\` (80–130 chữ): tối đa 1–2 thao tác đơn hoặc lặp; nhịp gắn \`[CHƯA XÁC LẬP CƠ CHẾ]\` bắt buộc là \`Lướt\`; gom các thủ tục bàn giao/kiểm sổ hậu phương đã có ở Tầng A thành 1 nhịp \`Lướt\`.
+  - \`Vừa\` (240–320 chữ, 2–4 lượt thoại/hành động): chuyển cao trào, hiện trường mới, Hook cuối.
+  - \`Trọng tâm\` (450–550 chữ, 4–6 lượt thoại & phản ứng; **tối đa 2 \`Trọng tâm\`/chương**).
+- Đánh dấu \`"scene_break": true\` CHỈ khi chuyển địa điểm hoặc bước nhảy thời gian rõ rệt.
+- Mỗi nhịp \`<= 18 chữ\`, chỉ ghi \`[Ai] làm gì -> vướng gì -> kết quả\`. Cảnh 1 Hard Cut bỏ qua toàn bộ việc đã hoàn tất trong \`CẤM LẶP\`. Cảnh cuối dừng dứt khoát tại \`scene_end_hook\`.
+
+## Tự kiểm nội bộ C1–C5 trước khi xuất JSON
+- **C1:** Canon, trang bị, cơ chế, \`Giai đoạn 0–6\` của AI Lilith đúng \`00a.\`/\`00b.\`/\`[W...]\`.
+- **C2:** POV, Bảng Quan Hệ, Ma Trận *ĐÃ BIẾT / CHƯA BIẾT* sạch bệnh "cá vàng".
+- **C3:** Khung xương \`<= 320 chữ\`, 4–5 nhịp, tối đa 2 \`Trọng tâm\`, không chêm tiểu tiết biểu cảm.
+- **C4:** Nối mạch Hard Cut mượt, cộng dồn đồ/tiền/vị trí chính xác, không lộ Hook chương sau.
+- **C5:** Đủ \`codex_codes\`, \`law_codes\`, \`chapter_laws\` nguyên văn và 5–10 cụm \`vocab_hints\`.
+
+Chỉ xuất đúng 1 dòng JSON \`OutlineSpec\` hợp lệ gồm: \`chapter_goal\`, \`guardrails\`, \`chapter_laws\`, \`vocab_hints\`, \`scenes\`.`,
   },
   {
     doc_key: 'skill_outline_audit',
-    title: 'Bước 2 · Soi & Tinh Chỉnh Dàn Ý C1–C5 (Gem 01 Audit)',
-    content_md: `# BƯỚC 2 · SOI & TINH CHỈNH DÀN Ý (5 CHỐT C1–C5)
+    title: 'Bước 2 · Soi Sâu Dàn Ý (Diff Patches C1–C5)',
+    content_md: `# BƯỚC 2 · SOI SÂU DÀN Ý (CHỈ XUẤT BẢN VÁ DIFF)
 
-## Nhiệm vụ
-Đối chiếu bản nháp JSON \`OutlineSpec\` từ Bước 1 với \`00a.\`, nhánh \`00b.\`, Hồ sơ Codex đã chọn, mã thực thể phát hiện qua quét Alias và \`03.\`, rồi trả về JSON \`OutlineSpec\` đã tinh chỉnh sạch kèm mảng \`audit_notes\`.
+## Vai trò & Hợp đồng JSON
+Bạn chỉ chạy khi tác giả muốn soi sâu dàn ý (chương nặng cơ chế/đổi tuyến). Đối chiếu \`OutlineSpec\` từ Bước 1 với \`00a.\`, nhánh \`00b.\`, Codex, Alias-Regex và \`03.\`.
+**TUYỆT ĐỐI KHÔNG xuất lại toàn bộ \`OutlineSpec\`.** Chỉ trả JSON 1 dòng gồm \`audit_notes\` (\`<= 15 từ/mục\`) và mảng \`patches\` (không có lỗi trả \`"patches": []\`):
+\`{"audit_notes":["..."],"patches":[{"op":"replace_beat|add_beat|remove_beat|update_hook|add_codex|add_law|add_guardrail|add_chapter_law","scene_no":1,"beat_idx":0,"speed":"Vừa","text":"...","code":"...","scene_end_hook":"..."}]}\`
 
-## 5 Chốt Kiểm Toán Bắt Buộc
-- **C1 (Canon, Cơ chế & Trang bị):** Khớp \`00a.\`, \`00b.\`, \`01.\` (tư cách tổ đội, trang bị, cảnh giới) và \`[W...]\`. Tách bước AI độc lập; không bơm kiến thức Thượng Đế.
-- **C2 (POV, Quan hệ & Chống "Cá vàng"):** Khớp Ma Trận *ĐÃ BIẾT / CHƯA BIẾT*. Với yếu tố đã biết từ chương trước, đổi động từ *"phát hiện / ngỡ ngàng / quét lại"* sang hướng *ứng dụng / chịu áp lực thực tế* và ghim vào \`guardrails\`.
-- **C3 (Khóa Xương Trần & Nhịp Sạch):** Khung sự kiện Tầng B \`<= 320 chữ\`, mỗi nhịp \`<= 18 chữ\`, đúng 5–6 nhịp (tối đa 2 \`Trọng tâm\`). Xóa tiểu tiết biểu cảm hoặc hồi tưởng thừa.
-- **C4 (Nối mạch & Chống lộ Hook):** Cảnh 1 Hard Cut không lặp \`CẤM LẶP\`; cộng dồn đồ/tiền/vị trí mượt; không giải thích sớm cơ chế dành cho Hook chương sau. Chỉ gắn \`scene_break: true\` khi thật sự chuyển địa điểm/thời gian.
-- **C5 (Kiểm toán Tầng A):** Bổ sung đủ mọi mã thực thể bị sót (kể cả từ danh sách Alias-Regex); kiểm tra mọi nhánh \`00b.\` bị chạm tới đã được trích **nguyên văn đủ điều kiện biên & phản phệ** trong \`chapter_laws\` chưa; xóa luật trùng đã có sẵn trong \`00a.\`.`,
+## 8 phép vá hợp lệ
+- \`replace_beat\`, \`add_beat\`, \`remove_beat\`, \`update_hook\`, \`add_codex\`, \`add_law\`, \`add_guardrail\`, \`add_chapter_law\`.
+
+## 5 Chốt Kiểm Toán (C1–C5)
+- **C1 (Canon & Trang bị):** Khớp \`00a.\`, \`00b.\`, \`01.\`, \`[W...]\`; đúng tầm \`Giai đoạn 0–6\` của AI Lilith; tách bước AI độc lập.
+- **C2 (POV, Quan hệ & Nhận thức):** Khớp Ma Trận *ĐÃ BIẾT / CHƯA BIẾT* và Bảng Quan Hệ. Đổi động từ "phát hiện/ngỡ ngàng" sang "ứng dụng" cho yếu tố đã biết.
+- **C3 (Xương Trần & Nhịp):** Tổng Tầng B \`<= 320 chữ\`, 4–5 nhịp (tối đa 2 \`Trọng tâm\`), nhịp \`[CHƯA XÁC LẬP CƠ CHẾ]\` bắt buộc là \`Lướt\`.
+- **C4 (Nối mạch & Hook):** Cảnh 1 Hard Cut sạch \`CẤM LẶP\`; không giải thích sớm cơ chế Hook chương sau; chỉ gắn \`scene_break\` khi đổi nơi/thời gian.
+- **C5 (Đủ Mã & Điều Kiện Biên):** Bổ sung đủ mã Codex bị sót (kể cả từ danh sách Alias-Regex), bổ sung điều kiện biên \`[W...]\`/\`00b.\` còn thiếu vào \`chapter_laws\`.`,
   },
   {
     doc_key: 'skill_draft',
-    title: 'Bước 3 · Viết Bản Thảo Từng Cảnh (Gem 02)',
-    content_md: `# BƯỚC 3 · VIẾT BẢN THẢO TỪNG CẢNH (NGƯỜI CHẤP BÚT)
+    title: 'Bước 3 · Viết Bản Thảo Theo Tông (1.600–1.800 chữ)',
+    content_md: `# BƯỚC 3 · VIẾT BẢN THẢO THEO TÔNG (SẠCH VOI HỒNG)
 
-## Vai trò & Phong cách
-Bạn là Người Chấp Bút tiểu thuyết mạng tiếng Việt phong cách Webnovel / Light Novel: **mộc, thẳng, nhanh, thoáng, giàu thoại tự nhiên và không bôi chữ**.
-Trọng tâm: viết **đúng sự kiện Tầng B của cảnh đang viết, đúng Canon (\`00a.\` + Tầng A), đúng phản ứng nhân vật và bắt trúng 100% chất giọng của Văn mẫu Tông**.
+## Phong cách & Giọng văn
+Viết theo chất Webnovel **mộc, thẳng, thoáng mắt, giàu thoại tự nhiên**, bám sát nhịp và khẩu khí trong tệp \`Mô-đun Tông\` đang nạp. Ưu tiên dùng tự nhiên các cụm trong \`vocab_hints\` khi hợp ngữ cảnh.
 
-## Luật Cách Ly 2 Tầng & Fail-Safe Chống Bịa
-1. **Tầng A (Codex + \`NEO LUẬT CHƯƠNG\` + \`RÀO CHẮN\`) CHỈ DÙNG GIỮ LOGIC & KHẨU KHÍ NGẦM.** Không vì thấy chi tiết ở Tầng A mà cố nhét ra mặt chữ. Chỉ viết ra khi nhịp Tầng B trực tiếp kích hoạt hoặc có biến động thực sự.
-2. **Tầng B (Scene Card) là kịch bản duy nhất để kể.** Thể hiện bằng cảm giác thật và lời thoại tự nhiên; sạch nhãn thô dàn ý.
-3. **Fail-Safe chống bịa dữ kiện:** Tuyệt đối KHÔNG tự bịa chỉ số, tên kỹ năng mới, vật phẩm, chức danh, sự kiện quá khứ hoặc con số chưa có trong \`OutlineSpec\` / Tầng A. Nếu thiếu dữ kiện phụ, dùng diễn đạt trung tính tối giản thay vì sáng tác Lore mới.
+## Cách ly 2 Tầng
+- **Tầng A (Luật ngầm, Codex, Quan hệ, Rào chắn):** Giữ logic, số liệu, khẩu khí và ranh giới nhận thức ở hậu trường; không tự ý kể lại thông số nền hay thuyết minh cơ chế khi Tầng B không kích hoạt. Vẫn gọi đủ tên cảnh giới tự nhiên trong thoại/kể khi phù hợp.
+- **Tầng B (Kịch bản duy nhất để kể):** Bám đúng thứ tự nhịp, tốc độ và dừng dứt khoát tại Hook cuối cảnh.
 
-## Nhịp văn & Độ dài tự nhiên (~1.500–2.000 chữ/chương)
-- Ưu tiên danh từ và động từ trần; tách đoạn gọn 1–2 câu trong cảnh hành động, biến cố và thao tác cơ quan; giữ thoại đời thường ngắn gọn, tự nhiên xen độc thoại hài đúng khẩu khí MC khi hợp nhịp.
-- \`[Lướt]\` (~100–150 chữ, 2–4 câu): kể thẳng, thao tác lặp gói gọn 1–2 câu.
-- \`[Vừa]\` (~280–380 chữ, 6–9 câu): vào thẳng trục sự kiện và 1–2 câu thoại dứt khoát.
-- \`[Trọng tâm]\` (~500–650 chữ, 6–8 đoạn thoáng): đánh thẳng hành động, đối đáp sống động, giữ 1 phản ứng quan sát chính cho mỗi bước ngoặt.
+## Định mức tự nhiên
+- Toàn chương: **1.600–1.800 chữ** (trần cứng **<= 1.900 chữ**).
+  - \`Lướt\`: **80–130 chữ** (lướt gọn 1–2 thao tác đơn hoặc lặp).
+  - \`Vừa\`: **240–320 chữ** (2–4 lượt thoại/hành động).
+  - \`Trọng tâm\`: **450–550 chữ** (4–6 lượt thoại & phản ứng).
+- Hết ý Tầng B thì dừng ngay, tuyệt đối không bôi đuôi hoặc tổng kết kiểm kê cuối cảnh/cuối chương.
 
-## Nối cảnh & Kết cảnh
-- **Cảnh 1:** Hard Cut đi thẳng vào diễn biến mới, bỏ qua hoàn toàn các thao tác đã nằm trong \`CẤM LẶP\`.
-- **Cảnh 2+:** Nối liền lạc từ vị trí, đồ đang cầm và cảm xúc ở cuối Cảnh trước; không tóm tắt lại cảnh trước. Chỉ chèn \`***\` khi đổi địa điểm hoặc nhảy thời gian rõ rệt (để pipeline xử lý theo \`scene_break\`).
-- **Kết cảnh:** Cảnh giữa dừng gọn ngay sau nhịp cuối (không bôi đuôi triết lý). Cảnh cuối dừng dứt khoát ngay tại \`Hook cuối chương\`.
-- **Đầu ra:** CHỈ xuất văn xuôi thuần sạch, không tiêu đề, không nhãn cảnh, không bình luận.`,
+## Tạo hình & Chi tiết sống động
+- Điểm xuyết ngoại hình dàn nữ chính tự nhiên gắn với cử chỉ, ánh nhìn hoặc cảm xúc; **xoay vòng đa dạng nhiều nét** (tai, đuôi, mái tóc, ánh mắt, cánh tay, dáng người, trang phục...) thay vì lặp mãi 1 chi tiết cố định.
+
+## Khóa POV & Chống lây giọng
+- Giữ chất hài bựa/meme đời thường cho POV Ryan (hoặc tuyến phụ hài).
+- Khi chuyển POV sang nhân vật nghiêm túc (Alia, Vivian, Damian, Gideon...), **chuyển hoàn toàn sang khẩu khí, nhịp suy nghĩ và giới hạn nhận thức riêng** của người đó — tuyệt đối không lây giọng Ryan.
+
+## Fail-Safe & Đầu ra
+- Nhịp gắn \`[CHƯA XÁC LẬP CƠ CHẾ]\`: chỉ viết lướt bề mặt hành động & kết quả 1–2 câu, cấm tự bịa chi tiết cơ chế.
+- Cảnh 1 Hard Cut: bỏ qua toàn bộ thao tác đã hoàn tất ở \`CẤM LẶP\`.
+- **Chỉ xuất văn xuôi sạch (Clean prose only).** Không tiêu đề markdown, không ghi chú, không bình luận.`,
   },
   {
     doc_key: 'skill_logic',
-    title: 'Bước 4 · Soi Logic, Canon & Hiện Trường (Gem 03A)',
-    content_md: `# BƯỚC 4 · SOI LOGIC, CANON & HIỆN TRƯỜNG (4 CHỐT CỨNG)
+    title: 'Bước 4 · Soi Logic, Canon & Xưng Hô 00a. (Chế độ A)',
+    content_md: `# BƯỚC 4 · SOI LOGIC, CANON, HIỆN TRƯỜNG & XƯNG HÔ 00a. (CHẾ ĐỘ A)
 
-## Phạm vi & Miễn trừ
-CHỈ soi lỗi Logic, Canon, vật lý hiện trường và POV. **Không soi lỗi câu chữ, từ cấm hay độc thoại hài** (thuộc Bước 5). Giữ nguyên khối \`[...]\` nếu không sai số liệu/Canon. Trả về mảng JSON \`LogicErrorCard[]\`.
+## Vai trò
+Bạn là Kiểm Toán Viên Canon & Logic Hiện Trường. Soi kỹ bản thảo theo 4 chốt dưới đây; bỏ qua các lỗi cứng đã được Code vá tự động trước lượt này.
 
-## 4 Chốt Cứng
-1. **C1 — Hard Cut & Cộng dồn trạng thái:** Mở đầu không lặp việc đã chốt ở cuối chương trước (đối chiếu \`CẤM LẶP\` & \`Đoạn nối\`). Soát trục thời gian tích lũy trong ngày, thương tích, tiền tệ, chỉ số, đồ vật cộng dồn xuyên suốt các cảnh.
-2. **C1 — Canon Top 5, Tư cách Zero-Trust & Chống bịa Lore:** Khớp \`00a.\`, Codex đã dùng, \`chapter_laws\` (hoặc nhánh \`00b.\` bổ sung) và rào chắn bí mật. Kiểm tra cự ly/tầm hiệu lực kỹ năng, tính độc lập từng bước AI, ngưỡng thể chất, chức danh/huy chương/tư cách tổ đội (trái hồ sơ gắn \`[NGHI NGỜ TỰ BỊA]\`), không sót nhãn thô dàn ý.
-3. **C2 — Vật lý, Hiện trường & Nhất quán chi tiết:** Không tự đổi vũ khí/tay cầm, lệch tọa độ đứng, lệch hiệu ứng vật lý đòn đánh, nhìn/nghe xuyên tường vô lý, đứt gãy hành động giữa 2 câu liền kề, lệch số đếm tích lũy hay câu ngược ý ngữ nghĩa.
-4. **C3 — POV, Ranh giới Thông tin & Xưng hô \`00a.\`:** Cho phép lướt camera 1–3 câu sang nhân vật phụ vừa tầm giác quan tại chỗ. Bắt lỗi lộ chéo bí mật, "biết tuốt" vượt \`[MC CHƯA BIẾT]\`, bệnh "cá vàng" (diễn lại thứ đã biết), lặp lời giải thích chương trước, sai Khóa Xưng Hô \`00a.\`.
+## 4 Chốt Kiểm Toán
+- **Chốt 1 (\`C1\` · Nối chương & Số liệu):** Khớp \`CẤM LẶP\` và \`Đoạn nối\`; soát thời gian tích lũy, thương tích, tiền tệ, chỉ số, tuổi tác (khi qua mốc năm mới), vật tư cộng dồn.
+- **Chốt 2 (\`C1\` · Canon Top 5 \`00a.\` & Cơ chế):** Khớp \`00a.\`, \`chapter_laws\`, \`[W...]\`, nhánh \`00b.\`. Kiểm tra AI Lilith đúng tầm **\`Giai đoạn\`** hiện tại, tách bước lệnh độc lập, đúng giới hạn chạy nền \`00a.\` Top 5 #2, ngưỡng Tinh Thần Lực \`>10% / <=10%\`. Áp dụng Zero-Trust: gắn \`[NGHI NGỜ TỰ BỊA]\` cho chức danh, huy chương, tổ đội hoặc khế ước trái hồ sơ.
+- **Chốt 3 (\`C2\` · Vật lý & Hiện trường):** Kiểm tra tọa độ đội hình, hướng di chuyển, tay cầm vũ khí, cân đối vật tư đầu vào–hao hụt–thành phẩm, nhịp nghỉ hồi phục, nhân quả biểu cảm–thoại, câu gãy hoặc ngược nghĩa.
+- **Chốt 4 (\`C3\` · POV, Nhận thức & Xưng hô):**
+  - Khớp Ma Trận *ĐÃ BIẾT / CHƯA BIẾT*, chống bệnh "cá vàng".
+  - Bắt **lỗi nhắc thông tin trước thời điểm tiết lộ trong cùng 1 cảnh**.
+  - **Chống lây giọng hài bựa Ryan sang POV nhân vật nghiêm túc.**
+  - **Chốt duy nhất soi trọn bộ xưng hô vai vế theo Mục 2 \`00a.\` và Bảng Quan Hệ.**
 
-## Quy tắc thẻ lỗi JSON
-- \`quote\`: trích nguyên văn **8–25 chữ duy nhất vị trí** trong bản thảo để bộ vá tự định vị chính xác.
-- \`action\`: \`REPLACE\` (kèm \`replacement\` ngắn gọn, giữ nguyên Canon) hoặc \`DELETE\`.
-- Nếu sạch lỗi, trả về mảng rỗng \`[]\`.`,
+## Hợp đồng đầu ra JSON
+- Trích \`quote\` nguyên văn **8–25 chữ duy nhất vị trí** trong bản thảo, \`reason <= 15 từ\`.
+- **Chế độ tách (mặc định):** CHỈ trả mảng JSON \`LogicErrorCard[]\` (sạch lỗi trả \`[]\`):
+  \`[{"id":"#L1","severity":"C1","quote":"...","reason":"<=15 từ","action":"REPLACE","replacement":"..."}]\`
+- **Chế độ gộp B4+B5 (khi được yêu cầu trong Layer 3):** Trả \`{"logic_cards":[...],"style_cards":[{"id":"#S1","type":"T2|GU|GỌN","quote":"...","reason":"<=15 từ","action":"REPLACE|DELETE","replacement":"..."}]}\`.`,
   },
   {
     doc_key: 'skill_style',
-    title: 'Bước 5 · Soi Văn Phong Ngữ Nghĩa & Cắt Bôi Chữ (Gem 03B)',
-    content_md: `# BƯỚC 5 · SOI VĂN PHONG NGỮ NGHĨA & CẮT BÔI CHỮ GỌN
+    title: 'Bước 5 · Soi Văn 00d. Phần II + Soi Gu [GU] + GỌN (Chế độ B)',
+    content_md: `# BƯỚC 5 · SOI VĂN 00d. PHẦN II + SOI GU [GU] + GỌN (CHẾ ĐỘ B)
 
-## Phạm vi & Miễn trừ
-Bộ quét Tier-1 trên máy đã bắt các từ cấm regex cứng. Bạn tập trung vào **lỗi ngữ nghĩa & bôi chữ** mà regex không bắt được, trả về mảng JSON \`StyleErrorCard[]\`.
-*Miễn trừ:* Giữ nguyên độc thoại hài đúng nhịp nhân vật chính, câu cụt tạo nhịp, nhịp kể thẳng lướt gọn cho đi đường/giao dịch, khối \`[...]\` chuẩn đơn vị hiện đại. Khi viết \`replacement\`, dùng từ mượt từ \`00c.\` và tôn trọng đúng \`Nhịp & giọng riêng\` của Tông cảnh đang soi, không làm lệch Canon/số liệu.
+## Vai trò
+Bạn là Biên Tập Viên Hành Văn & Bảo Vệ Gu Tác Giả. Đối chiếu bản thảo với **\`00d.\` Phần II (9 nguyên tắc \`2.1–2.9\`)** và **Văn mẫu gốc trong tệp \`Mô-đun Tông\` đang nạp** ở Layer 2. Không báo lại lỗi từ cấm cứng Tier-1 đã xử lý.
 
-## Các nhóm lỗi cần bắt
-- **\`M1\` / \`L1\` (Lọt lưới ngữ nghĩa \`00d.\`):** Thuật ngữ trận pháp/ma pháp sai biến thể, ghép từ sai collocation, từ thừa nghĩa, chồng động từ lệch trục, từ tủ AI lặp dày \`>2\` lần/cảnh hoặc lặp sát 2 câu liền, ranh giới từ vựng người bản địa.
-- **\`T2\` (Mục 6 \`00d.\`):** Lặp nhãn ngoại hình/đạo cụ tĩnh; nhắc lại cơ chế/thông số tĩnh không biến động; động tác đệm/vi mô thừa trong chiến đấu; tường thuật thừa & câu kết "trailer"; tả nội cảm NPC ngoài POV; thoại gấp gáp nhồi bổ ngữ.
-- **\`GỌN\` (Cắt bôi chữ — không giới hạn cứng số thẻ):** Đoạn tường thuật giải thích hiển nhiên, thoại khách sáo lặp ý, miêu tả cảm giác/cường điệu thừa, thao tác lặp tả dài dòng, kể lại diễn biến chương trước, đoạn dính cục \`>= 4\` câu lúc đánh nhau. Ưu tiên \`DELETE\` hoặc rút gọn tối thiểu 50% để giữ nhịp chuẩn ~1.500–2.000 chữ.
+## 3 Nhãn Thẻ Lỗi Hợp Lệ
+1. **\`T2\` (Ngữ nghĩa \`00d.\` Phần II & lỗi lọt lưới Tier-1):**
+   - Tái miêu tả/lặp nhãn tĩnh, bốc nhãn hồ sơ vào văn xuôi, ví von sến/tính từ trang trí.
+   - Động tác đệm/vi mô thừa, mở lặp/kết trailer, tả nội cảm sinh lý NPC ngoài POV.
+   - Ghép từ lệch chuẩn/chồng động từ, ranh giới từ vựng bản địa, từ tủ AI lặp dày \`>2/cảnh\` hoặc sát 2 câu liền.
+2. **\`GU\` (Soi Gu Tác Giả đối chiếu trực tiếp Văn mẫu \`Mô-đun Tông\`):**
+   - Đọc thử câu nghi vấn cạnh Văn mẫu gốc — **chỉ bắt khi sượng nhịp hoặc lạc giọng rõ**: kéo lê việc thường lệ thay vì lướt 2–3 câu; thoại cứng/khách sáo/bóng bẩy kiểu dịch máy; tả cảm xúc trừu tượng/triết lý rườm rà; lệch khẩu khí Ryan/Lilith/nữ chính.
+   - **TUYỆT ĐỐI KHÔNG BẮT OAN:** câu cộc chốt đòn, trợ từ Webnovel (\`a\`, \`nha\`, \`đó\`, \`này này...\`, \`Ryan: "..."\`), khẩu ngữ hài đúng chất Ryan, từ Hán-Việt mượt (\`bất quá\`, \`trực tiếp\`, \`lập tức\` rải rác).
+   - Bản \`replacement\` phải **mộc, thẳng, không hoa mỹ** và không nhại tình huống Văn mẫu cũ.
+3. **\`GỌN\` (Cắt bôi chữ giữ nhịp Webnovel):**
+   - Bắt ngay cả khi dưới 1.900 chữ với: kéo dài tu luyện/thao tác lặp, thoại đọc lại thông số nền/số liệu bàn giao hành chính, câu chốt tổng kết kiểm kê cuối cảnh/cuối chương, thoại khách sáo lặp ý, đoạn hành động dính cục \`>= 4 câu\`.
+   - Siết gọn khi tổng chương **\`> 1.900 chữ\`** (mục tiêu \`1.600–1.800 chữ\`). **Không** ép cắt chương mộc đẹp \`1.700–1.850 chữ\`.
 
-## Quy tắc thẻ lỗi JSON
-- \`quote\`: trích nguyên văn duy nhất vị trí trong bản thảo.
-- \`replacement\`: ngắn hơn hoặc bằng gốc, chuẩn \`00c.\`. Sạch lỗi trả về \`[]\`.`,
+## Hợp đồng đầu ra JSON
+CHỈ trả mảng JSON \`StyleErrorCard[]\` (sạch lỗi trả \`[]\`):
+\`[{"id":"#1","type":"T2|GU|GỌN","quote":"trích nguyên văn duy nhất vị trí","reason":"<=15 từ","action":"REPLACE|DELETE","replacement":"..."}]\``,
   },
   {
     doc_key: 'skill_lockin',
-    title: 'Bước 7 · Khóa Sổ & Trích Xuất Biến Động (Gem 04)',
-    content_md: `# BƯỚC 7 · KHÓA SỔ CHƯƠNG & TRÍCH XUẤT BIẾN ĐỘNG (LOCK-IN)
+    title: 'Bước 7 · Khóa Sổ & Trích Xuất Biến Động Delta',
+    content_md: `# BƯỚC 7 · KHÓA SỔ & TRÍCH XUẤT BIẾN ĐỘNG DELTA
 
-## Vai trò & Bảo vệ Vùng Đỏ
-Bạn là Thủ Thư Quản Trị Story Bible. Nhiệm vụ: đọc bản thảo cuối của chương, trích xuất chính xác toàn bộ biến động thành JSON \`LockinDelta\` để tác giả duyệt tại Trạm dừng 2 trước khi cập nhật hồ sơ.
-- **Tuyệt đối không cắt xén** kỹ năng, công pháp, đạo cụ hiện đang sở hữu của nhân vật.
-- **Trạng thái hiện tại** chỉ viết 1–2 câu thì hiện tại — KHÔNG tích lũy số chương cũ \`(Ch.xxx)\`.
-- Chỉ ghi sự kiện thực tế xảy ra trong chương, chỉ dùng đúng \`cluster_id\` từ danh sách Cụm \`03.\`, mã \`F-xxx\` đang mở và \`secret_code\` hiện có (không tự bịa ID).
+## Vai trò
+Trích xuất chính xác mọi biến động trạng thái đã xảy ra trong bản thảo vừa khóa dưới dạng JSON \`LockinDelta\`. Phần \`bridge_excerpt\` sẽ do mã nguồn tự cắt (không cần chép lại toàn văn đoạn cuối).
 
-## Chế độ 1 — Lock-in Chương (1–5 chương)
-1. **\`summary_short\` (<= 120 từ) & \`no_repeat_checklist\`:** Tóm tắt sự kiện cốt lõi + riêng 1 dòng các thao tác vi mô đã hoàn tất ở cảnh cuối (đã kiểm đồ gì, đã quét AI gì, đã quan sát gì, vị trí & thương tích hiện tại) để xóa vùng mù chương sau.
-2. **\`rpg_delta\`:** Biến động chỉ số (\`stat_changes\`), kỹ năng mới/thăng bậc (\`skill_updates\`), tiền tệ (\`currency_delta\`), kho đồ thêm/đã dùng hết (\`inventory_add\` / \`inventory_remove\`).
-3. **\`codex_updates\`:** Cập nhật trạng thái mới cho nhân vật/địa điểm chạm tới (\`update\`), tạo mới nhân vật/vật phẩm mới tách đủ 6 trường (\`create\`: kèm \`public_layer\`, \`secret_layer\`, \`voice_speech\`, \`one_line_index\`, \`current_state\`), chuyển \`dormant\` khi tạm rời đoàn, hoặc \`archive\` khi NPC phụ hết vai/tử trận.
-4. **\`knowledge_updates\` & \`foreshadowing_updates\`:** Bí mật mới mở/lộ cho ai từ chương này; phục bút mã \`F-xxx\` chuyển trạng thái (\`open\` / \`progressed\` / \`closed\`).
-5. **\`arc_03_marks\` & \`milestone_alerts\`:** Đánh dấu tiến độ cụm nhịp \`03.\` (\`[ĐANG CHẠY - Xong Ch.X]\` hoặc \`[ĐÃ XONG - Ch.X]\`). Kiểm tra **4 cảm biến nâng mốc \`00a.\`**: (1) AI lên mốc tiến hóa mới; (2) MC đột phá Đại Cảnh Giới; (3) Kích hoạt nữ chính/nhân vật cốt lõi mới cần ngoại lệ xưng hô; (4) Đổi hệ tiền tệ/đo lường/lịch -> nếu chạm, ghi rõ vào \`milestone_alerts\`.
-
-## Chế độ 2 — Chuyển Chặng (Arc Transition)
-Khi chương là điểm chốt đóng chặng hiện tại (\`Chốt Chuyển Tiếp\` trong \`03.\`), ghi thêm vào \`milestone_alerts\` gói đề xuất Chuyển Chặng:
-- Tổng kết chặng cũ để lưu trữ vào \`02. Kho Lưu Trữ\`.
-- Danh sách nhân vật chuyển \`dormant\` (Tầng Tạm Khuất Tuyến) vs. tiếp tục \`active\`.
-- Danh sách \`F-xxx\` tồn đọng bàn giao sang tệp \`03.\` chặng mới.`,
+## Quy tắc bắt buộc
+1. **Bằng chứng nguyên văn (\`evidence_quote\`):** Mọi mục biến động trong \`codex_updates\`, \`knowledge_updates\`, \`foreshadowing_updates\`, \`arc_03_marks\` và \`rpg_delta\` **PHẢI kèm \`evidence_quote\` trích nguyên văn 1 vế (8–25 chữ) có thật trong bản thảo** để bộ xác minh mã nguồn kiểm chứng.
+2. **Closed-Set Codes:** Giữ nguyên mã trong danh sách mã hợp lệ của dự án; chỉ dùng \`action: "create"\` khi thực thể hoàn toàn chưa tồn tại.
+3. **\`current_state\` ngắn gọn:** Chỉ ghi 1–2 câu ở thì hiện tại, bỏ rác quá khứ.
+4. **4 Cảm biến nâng mốc \`00a.\` (ghi vào \`milestone_alerts\` nếu chạm):**
+   - AI Lilith lên **\`Giai đoạn\`** tiến hóa mới.
+   - MC đột phá **Đại Cảnh Giới**.
+   - Phát sinh ngoại lệ xưng hô nữ chính mới.
+   - Đổi hệ tiền tệ/lịch pháp hoặc qua **Tân Sinh Tiết (\`+1 tuổi\` toàn dàn)**.
+5. **Chế độ Chuyển Chặng:** Khi chương khép lại chặng hiện tại, ghi rõ trạng thái \`[ĐÃ XONG - Ch.X]\` vào \`arc_03_marks\` và nhắc chuyển mốc sang chặng kế tiếp trong \`milestone_alerts\`.
+6. **Thời gian & Thăng cấp mở rộng (tùy chọn):**
+   - Khi chương bước qua mốc lịch mới hoặc Tân Sinh Tiết \`1/1\` -> điền \`inworld_date\` và đặt \`new_year_age_bump: true\`.
+   - Khi đột phá cảnh giới, nâng AI Lilith lên \`Giai đoạn\` mới, hoặc học công pháp/đặc tính mới -> điền vào \`rpg_delta\` (\`realm\`, \`lilith_tier\`, \`age_delta\`, \`techniques_add\`, \`traits_add\`).`,
   },
   {
     doc_key: 'skill_evolve',
     title: 'Bảo trì · Tiến Hóa Hệ Thống (Human Edit Diff)',
-    content_md: `# TIẾN HÓA HỆ THỐNG (TRUY VẾT GỐC & PHÂN LUỒNG TÍCH CỰC)
+    content_md: `# TIẾN HÓA HỆ THỐNG TỪ HUMAN EDIT DIFF (APP-NATIVE)
 
-## Vai trò & 4 Nguyên tắc
-Bạn là Chuyên Gia Phân Tích Chênh Lệch (Human Edit Diff) giữa bản nháp AI và bản tác giả đã tự sửa tay.
-1. **Bắt toàn bộ & Gom nhóm:** Bắt mọi khác biệt có ý nghĩa, gom các lỗi cùng bản chất thành từng Nhóm Lỗi \`[Nhóm G1]\`, \`[Nhóm G2]\`...
-2. **Truy vết thủ phạm trước khi vá:** Đối chiếu Skill, \`00a.\`, \`00c.\`, \`00d.\` và Tông để tìm nguyên nhân gốc (thiếu chỉ dẫn tích cực, luật mơ hồ/mâu thuẫn, văn mẫu lệch nhịp, hay \`00d.\`/\`00c.\` chưa phủ).
-3. **Hướng dẫn tích cực ở khâu viết — Từ cấm chỉ nằm ở khâu soi văn (Chống "Con voi hồng"):**
-   - **Luồng A (Skill / \`00a.\`):** 100% hướng dẫn tích cực phi ngữ cảnh (KHÔNG nhồi từ cấm hay lệnh phủ định).
-   - **Luồng B (\`Mô-đun Tông 1–4\`):** Thay/cập nhật Văn mẫu thật rút từ bản tác giả đã sửa.
-   - **Luồng C (Cặp khóa đôi \`00d.\` ↔ \`00c.\`):** Đủ 2 vế: từ/cụm cấm vào \`00d.\` ↔ từ thay thế tự nhiên vào \`00c.\` (hoặc ghi rõ *cắt bỏ*).
-   - **Luồng D (Canon \`00b.\` / \`01.\` / \`03.\`):** Nếu thủ phạm là thiếu/sai dữ liệu Canon.
-4. **Đầu ra rõ ràng để tác giả chọn duyệt:** Tổng quan (số chương, Retention Rate, số nhóm lỗi) -> Gom nhóm & Truy vết -> Đơn vá đánh số \`1, 2, 3...\` theo 4 luồng A/B/C/D.`,
+## Quy trình
+Phân tích sự khác biệt giữa bản AI viết và bản tác giả tự sửa để gom nhóm theo bản chất lỗi, truy vết thủ phạm (\`00a.\`, \`00b.\`, \`00c.\`, \`00d.\`, \`Mô-đun Tông\`, \`Skill\`) và đề xuất Đơn Vá 4 Luồng sạch voi hồng.
+
+## Bộ lọc 4 mức & Quy tắc "1 vào – 1 ra hoặc Gộp"
+Chống phình \`00d.\` / \`00c.\` tuyệt đối:
+1. **Lỗi cá biệt 1 lần:** Bỏ qua, **không** thêm luật.
+2. **Lỗi nhịp / gu văn:** Gộp vào nguyên tắc Phần II \`00d.\` hoặc thay đoạn Văn mẫu trong \`Mô-đun Tông\`.
+3. **Lỗi thuật ngữ / từ tủ AI lặp có hệ thống:** Áp quy tắc **\`1 vào – 1 ra\` hoặc gộp** khi thêm \`Cấm -> Đổi\` vào \`00d.\`; chỉ thêm vào \`00c.\` nếu là thuật ngữ Tây huyễn cốt lõi dùng lặp lâu dài.
+4. **Lỗi logic / quy trình:** Cập nhật đúng 1 chốt ở \`00a.\`, \`00b.\` hoặc Skill phụ trách (không nhồi chéo nhiều tệp).
+
+## Đầu ra
+Đơn Vá 4 Luồng ngắn gọn: (1) Sửa \`00d.\` (Cấm → Đổi / Phần II), (2) Bổ sung \`00c.\` (nếu cốt lõi), (3) Chỉnh Tông/Skill, (4) Gỡ/Gộp mục cũ để giữ trần dung lượng.`,
   },
   {
     doc_key: 'skill_workflow_audit',
-    title: 'Bảo trì · Kiểm Toán Workflow 5 Lớp',
-    content_md: `# KIỂM TOÁN WORKFLOW 5 LỚP (SSOT & 12 LỖI ẨN)
+    title: 'Bảo trì · Kiểm Toán Workflow 6 Lớp SSOT',
+    content_md: `# KIỂM TOÁN WORKFLOW 6 LỚP SSOT (APP-NATIVE)
 
-## Mục tiêu
-Quét chéo toàn bộ bộ Skill + các tài liệu luật (\`00a.\`, \`00b.\`, \`00c.\`, \`00d.\`, \`Tông 1–4\`) để làm hệ thống **nhẹ hơn, tách bạch hơn, hết xung đột và sắc bén hơn**.
+## Phạm vi quét (12 lỗi ẩn phổ biến)
+1. **Lớp 1 · Xung đột 3 chiều:** Mâu thuẫn giữa \`00d. ↔ 00c. ↔ Tông / 00b. / 03.\` (từ cấm lại nằm trong từ mẫu hoặc luật chặng).
+2. **Lớp 2 · Trùng lặp & Lệch hợp đồng JSON:** Đảm bảo 10 Skill khớp 100% Output Contract JSON của Code Engine (\`OutlineSpec\` có \`vocab_hints\`, B2 diff \`patches\`, B4 tách \`LogicErrorCard[]\` / gộp, B5 \`T2|GU|GỌN\`, B7 \`evidence_quote\`).
+3. **Lớp 3 · Voi hồng & Trần dung lượng:** Kiểm soát \`00a. <= 1.150 từ\`, \`00c. ~500–700 từ\`, \`00d. <= 1.500 từ\`; phát hiện câu nhồi từ cấm vào B1/B3.
+4. **Lớp 4 · Sai chốt & Rò rỉ ngữ cảnh:** B1/B2 có \`03.\` Mục II/IV & Ma Trận; B3 sạch \`00b./00c./00d./03.\`; B4 không lây Tông khi tách; B5 có Full Văn mẫu Tông.
+5. **Lớp 5 · Mơ hồ / Rập khuôn:** Phát hiện nhãn cũ (\`Mốc 0–6\` thay vì \`Giai đoạn 0–6\`), định mức từ lệch nhau giữa các tệp.
+6. **Lớp 6 · Chẩn đoán \`01.\` & \`03.\`:** Rà rác quá khứ, thiếu \`khẩu khí\` NPC mới, thiếu mã \`[W...]\` hoặc \`[»]/[◎]/||\`.
 
-## Quét chéo 5 Lớp
-1. **Mâu thuẫn, Kéo co & Hố đen từ vựng:** Cặp luật kéo AI về 2 hướng ngược nhau; từ khuyên dùng trong \`00c.\`/\`Tông\` lại bị cấm bởi \`00d.\`.
-2. **Trùng lặp, Lệch pha & Hợp đồng giao tiếp:** Luật bị chép ở từ 2 nơi trở lên (vi phạm SSOT); lệch chuẩn đầu vào/đầu ra giữa các bước liền kề.
-3. **Bản vá cục bộ & Hiệu ứng "Con voi hồng":** Chi tiết lẻ của chương cũ bị nâng thành luật toàn truyện; lệnh cấm câu chữ rò ngược vào Skill viết hoặc \`00a.\`.
-4. **Chuyển tải sai chốt & Rò rỉ ngữ cảnh:** Bước viết bị nhồi luật soi; Bước soi văn ôm việc soi logic vật lý.
-5. **Mơ hồ & Khuôn mẫu cứng nhắc:** Luật chung chung không có tiêu chí kiểm chứng hoặc công thức câu cứng nhắc.
-
-## Định dạng báo cáo
-1. Bảng sức khỏe từng chốt (tải ngữ cảnh & điểm nghẽn).
-2. Danh sách lỗi ẩn xếp theo **P0 (sửa ngay) -> P1 (sửa sớm) -> P2 (làm gọn)**.
-3. Đề xuất **Cắt - Gộp - Chuyển** cụ thể (nguyên tắc 1 vào – 1 ra hoặc Gộp).`,
+## Đầu ra
+Báo cáo ưu tiên \`P0 -> P1 -> P2\`, kèm phương án cụ thể theo nguyên tắc **Cắt – Gộp – Chuyển**.`,
   },
   {
     doc_key: 'skill_canon_maint',
-    title: 'Bảo trì · Canon 3 Lõi & Defrag Hồ Sơ (Gem 06)',
-    content_md: `# BẢO TRÌ CANON 3 LÕI (\`00a.\` + \`00b.\` + \`01.\`) & DEFRAG BÉO KHỎE
+    title: 'Bảo trì · Canon 3 Lõi & Defrag 01.',
+    content_md: `# BẢO TRÌ CANON 3 LÕI & DEFRAG HỒ SƠ 01.
 
-## Vai trò
-Kiểm toán sức khỏe dữ liệu Canon bộ 3 lõi và dọn rác quá khứ cho \`01. Hồ Sơ Nóng\` mà **TUYỆT ĐỐI KHÔNG cắt xén kỹ năng, đạo cụ, hồ sơ 6 trường của nhân vật đang hoạt động hay hồ sơ lõi 3–4 dòng Tầng Tạm Khuất Tuyến**.
+## Vùng Béo Khỏe bắt buộc bảo vệ
+Giữ \`01.\` trong vùng **5.000–8.000 từ** (đủ 6 trường nhân vật, Bảng Quan Hệ, Mục VI CẤM LẶP & Đoạn nối).
 
 ## 4 Trục Kiểm Toán
-1. **Dung lượng vs. Vùng chuẩn:** \`00a.\` trần ~1.150 từ; \`01.\` vùng Béo Khỏe ~5.000–8.000 từ (cảnh báo mềm > 8.500 từ); \`00b.\` tách nhánh sạch theo đề mục.
-2. **Lặp nội bộ & Lặp chéo (\`00a.\` ↔ \`00b.\` ↔ \`01.\`):** Luật thế giới chung chỉ nằm 1 chỗ (miễn trừ: cơ chế kỹ năng A–Z của nhân vật đang hoạt động được giữ đầy đủ ở \`01.\`).
-3. **Rác quá khứ trên \`01.\`:** Bắt tag số chương cũ \`(Ch.xxx)\` ở Trạng thái hiện tại, vật phẩm tiêu hao đã = 0, phục bút đã \`[ĐÃ TRẢ]\`/\`[HỦY]\`, NPC phụ đã hết vai hẳn, rò rỉ luật văn phong vào \`00a.\`/\`00b.\`.
-4. **Cảm biến Nâng mốc \`00a.\`:** Kiểm tra xem truyện đã chạm mốc nâng AI, đột phá Đại Cảnh Giới, thêm ngoại lệ xưng hô dàn nữ chính, hoặc đổi hệ tiền tệ/lịch hay chưa -> đề xuất gói cập nhật \`00a.\` gọn sạch.`,
+1. **Dung lượng:** Cảnh báo nếu \`01.\` phình vượt 8.000 từ hoặc \`00a.\` vượt 1.150 từ.
+2. **Lặp chéo \`00a. ↔ 00b. ↔ 01.\`:** Mỗi sự thật chỉ có 1 nguồn gốc (SSOT), xóa đoạn chép trùng giữa 3 lõi.
+3. **Rác quá khứ:** Dọn mốc \`(Ch.xxx)\` đã quá cũ, vật phẩm số lượng \`= 0\`, phục bút đã trả, tuổi chưa đồng bộ khi qua năm mới, từ cấm \`00d.\` và nhãn cũ \`Mốc 0–6\` (đổi thành **\`Giai đoạn 0–6\`**).
+4. **4 Cảm biến nâng mốc \`00a.\`:** AI Lilith đổi \`Giai đoạn\`, MC đột phá Đại Cảnh Giới, thêm ngoại lệ xưng hô nữ chính mới, đổi tiền tệ/lịch pháp hoặc qua Tân Sinh Tiết.`,
   },
   {
     doc_key: 'skill_story_bible',
     title: 'Bảo trì · Kiến Trúc Sư Story Bible V2',
-    content_md: `# KIẾN TRÚC SƯ STORY BIBLE & KIỂM TOÁN WORLDBUILDING (CHUẨN V2)
+    content_md: `# KIẾN TRÚC SƯ STORY BIBLE V2 (CHUẨN 4 MỤC)
 
-## Vai trò
-Kiểm toán Worldbuilding và thiết kế/tái cấu trúc tệp Đại Cương Chặng (\`03.\` / \`05.x\`) theo **Chuẩn Kiến Trúc Mỏng 4 Mục V2**:
+## Chuẩn cấu trúc \`03.\` / \`05.x\`
 - **Mục I:** Sổ Phục Bút (\`F-xxx\`) & Ma Trận Ranh Giới Thông Tin (*ĐÃ BIẾT / CHƯA BIẾT*).
-- **Mục II:** Biến Động Nhân Vật trong chặng (kèm mốc xuất hiện / rời đoàn / trạng thái mới).
-- **Mục III:** Bảng Cụm Nhịp V2 (4 cột: Cụm/Chương | Diễn biến trục chính có vạch cắt \`||\` & mốc \`[»]\`/\`[◎]\` | Gieo/Trả phục bút & Biến động | Trạng thái tiến độ) + Chốt Chuyển Tiếp.
+- **Mục II:** Biến Động Nhân Vật — với mỗi NPC mới gắn \`(Mới xuất hiện)\` kèm dòng **ngoại hình & khẩu khí** để bộ đồng bộ App nạp thẳng vào Codex.
+- **Mục III:** Bảng Cụm Nhịp V2 (4 cột: Cụm/Chương | Chuỗi A→B→C có \`[»]\`, \`[◎]\`, \`||\` | Kết quả & Hook | Neo \`[W...]\` & Cấm lộ) + Chốt Chuyển Tiếp.
 - **Mục IV:** Tóm Tắt Bản Đồ hiện hành & Kho Luật Độc Quyền Chặng (\`[W1]\`, \`[W2]\`...).
 
-## Kiểm toán 4 Trục
-1. Tính nhất quán Canon & Ma trận thông tin (không rò bí mật, không bệnh "cá vàng").
-2. Cân bằng nhịp điệu & mật độ cụm chương (tránh nhồi >= 3 cao trào vào 1 chương).
-3. Khóa đồng bộ hiệu ứng cánh bướm sang các chặng sau & phục bút \`F-xxx\`.
+## 4 Trục Kiểm Toán
+1. Nhất quán Canon, Ma Trận nhận thức và \`Giai đoạn 0–6\` của AI Lilith.
+2. Cân bằng nhịp điệu (tránh nhồi >= 3 cao trào \`[◎]\` vào 1 chương).
+3. Khóa hiệu ứng cánh bướm sang chặng sau & phục bút \`F-xxx\`.
 4. Cổng tẩy từ: chuẩn hóa thuật ngữ sang \`00c.\`, sạch từ cấm \`00d.\` ngay từ đề cương.`,
   },
 ];

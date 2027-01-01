@@ -347,7 +347,25 @@ function parseSection2CharDelta(block: string): V2CharDeltaItem[] {
     const match = line.match(/^\[?([A-Z0-9_]{3,})\]?\s*[:\-—]\s*(.+)$/);
     if (match) {
       items.push({ entity_code: match[1], delta: match[2].trim() });
-    } else if (line) {
+      continue;
+    }
+
+    // 3. Plain-text bullet name: `* Tên (Mới xuất hiện): ...` or `* Tên: ...`
+    const plainNameMatch = line.match(/^([^:.;!?]{2,50}):\s*(.+)$/);
+    if (plainNameMatch) {
+      const rawName = plainNameMatch[1].replace(/[*`]/g, '').trim();
+      const deltaRest = plainNameMatch[2].trim();
+      if (rawName && !/^(?:lưu ý|chú ý|ghi chú|nguyên tắc|ví dụ|vd)$/i.test(rawName)) {
+        const entityCode = /^(?:CHAR|NPC|FAC|LOC)_[A-Z0-9_]+$/i.test(rawName)
+          ? rawName.toUpperCase()
+          : resolveNaturalEntityCode(rawName);
+        const tagPrefix = /\([^)]+\)/.test(rawName) ? `${rawName.match(/\([^)]+\)/)?.[0] ?? ''} ` : '';
+        items.push({ entity_code: entityCode, delta: `${tagPrefix}${deltaRest}`.trim() });
+        continue;
+      }
+    }
+
+    if (line) {
       items.push({ entity_code: 'NOTE', delta: line });
     }
   }
@@ -907,6 +925,112 @@ function resolveCanonicalEntityCode(
         })),
         unknown_to: resolvedUnknown,
         hard_guardrail: kmRow.hard_guardrail,
+        updated_at: now,
+      });
+    }
+  }
+
+  // 3. New NPCs from Mục II (char_delta_list) -> codex_entries (NEVER overwrite existing 01. characters!)
+  const normalizeLookupName = (raw: string): string =>
+    raw
+      .replace(/\([^)]*\)/g, '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .replace(/[^a-zA-Z0-9]+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+  for (const deltaItem of arc.parsed_sections.char_delta_list ?? []) {
+    const codeUpper = deltaItem.entity_code.trim().toUpperCase();
+    if (!codeUpper || codeUpper === 'NOTE') continue;
+    const isNewOrHint = /\((?:mới\s*xuất\s*hiện|nhắc\s*nền)[^)]*\)/i.test(deltaItem.delta);
+    const derivedNameRaw = codeUpper
+      .replace(/^(?:CHAR|NPC|FAC|LOC)_/, '')
+      .split('_')
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+      .join(' ');
+    const lookupNorm = normalizeLookupName(derivedNameRaw);
+
+    const alreadyExists = [...existingCodex, ...codexToUpsert].some((c) => {
+      const cCode = c.code.trim().toUpperCase();
+      if (cCode === codeUpper) return true;
+      const names = [c.name, ...(c.aliases ?? [])].map(normalizeLookupName).filter(Boolean);
+      return names.includes(lookupNorm);
+    });
+
+    if (alreadyExists) continue;
+    if (!isNewOrHint && !codeUpper.startsWith('NPC_') && !codeUpper.startsWith('CHAR_')) continue;
+
+    // Extract voice_speech sentence containing "khẩu khí"
+    const cleanDelta = deltaItem.delta.trim();
+    const voiceMatch = cleanDelta.match(/([^.;]*khẩu\s*khí[^.;]*)/i);
+    const voiceSpeech = voiceMatch ? voiceMatch[1].trim() : '';
+    const publicLayer = cleanDelta
+      .replace(/^\((?:mới\s*xuất\s*hiện|nhắc\s*nền)[^)]*\)\s*/i, '')
+      .trim();
+
+    codexToUpsert.push({
+      id: createUuid(),
+      project_id: projectId,
+      code: codeUpper,
+      category: 'character',
+      name: derivedNameRaw || codeUpper,
+      aliases: derivedNameRaw ? [derivedNameRaw] : [],
+      status: 'active',
+      one_line_index: publicLayer.slice(0, 90),
+      public_layer: publicLayer,
+      secret_layer: '',
+      voice_speech: voiceSpeech,
+      current_state: publicLayer,
+      metadata: {
+        synced_from_arc: arc.arc_code,
+        source: '03_char_delta',
+      },
+      updated_at: now,
+    });
+  }
+
+  // 4. Exclusive laws [W1-W5] from Mục IV -> codex_entries (category: 'mechanic_law')
+  for (const law of arc.parsed_sections.exclusive_laws ?? []) {
+    const lawCode = law.code.trim().toUpperCase();
+    if (!lawCode) continue;
+    const existingLaw = existingCodex.find((c) => c.code.trim().toUpperCase() === lawCode);
+    if (existingLaw) {
+      codexToUpsert.push({
+        ...existingLaw,
+        name: law.title || existingLaw.name,
+        one_line_index: (law.rule || law.title).slice(0, 90),
+        public_layer: law.rule || existingLaw.public_layer,
+        current_state: law.rule || existingLaw.current_state,
+        status: 'active',
+        metadata: {
+          ...existingLaw.metadata,
+          synced_from_arc: arc.arc_code,
+          source: '03_exclusive_law',
+        },
+        updated_at: now,
+      });
+    } else {
+      codexToUpsert.push({
+        id: createUuid(),
+        project_id: projectId,
+        code: lawCode,
+        category: 'mechanic_law',
+        name: law.title || lawCode,
+        aliases: [lawCode],
+        status: 'active',
+        one_line_index: (law.rule || law.title).slice(0, 90),
+        public_layer: law.rule,
+        secret_layer: '',
+        voice_speech: '',
+        current_state: law.rule,
+        metadata: {
+          synced_from_arc: arc.arc_code,
+          source: '03_exclusive_law',
+        },
         updated_at: now,
       });
     }

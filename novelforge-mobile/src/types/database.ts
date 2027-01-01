@@ -104,6 +104,7 @@ export interface StudioSettings {
   executionMode: ExecutionMode;
   pipelineMode: 'scene_by_scene' | 'full_chapter';
   fastOutlineMode?: boolean;
+  mergedAuditMode?: boolean;
   checkpoint1PauseEnabled: boolean;
   fogOfWarEnabled: boolean;
   explicitGeminiCacheEnabled: boolean;

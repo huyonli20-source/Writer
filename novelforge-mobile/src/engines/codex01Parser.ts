@@ -350,7 +350,29 @@ function extractBulletCharacterBlocks(body: string): Array<{
       ? trimmed.match(/^(●)\s*([^:\n]{2,50}):\s*(.*)$/)
       : null;
 
-    const m = mdBold || plainBullet;
+    // Also support plain-text `* Tên:` or `- Tên:` (no `**`) when next non-empty line is indented deeper and contains a FIELD_LABEL_RX
+    let plainAsciiHeader: RegExpMatchArray | null = null;
+    if (!mdBold && !plainBullet) {
+      const mAscii = trimmed.match(/^([-*•])\s*([^:\n*"“”]{2,55}):\s*(.*)$/);
+      if (mAscii) {
+        const curIndent = getIndentWidth(raw);
+        for (let k = i + 1; k < lines.length; k += 1) {
+          const nextRaw = lines[k];
+          const nextTrimmed = nextRaw.trim();
+          if (!nextTrimmed) continue;
+          const nextIndent = getIndentWidth(nextRaw);
+          if (nextIndent > curIndent) {
+            const nextCleaned = cleanMd(nextTrimmed.replace(/^[-*•●○■▪▫◦\d.)\s]+/, '').trim());
+            if (FIELD_LABEL_RX.test(nextCleaned)) {
+              plainAsciiHeader = mAscii;
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    const m = mdBold || plainBullet || plainAsciiHeader;
     if (!m) continue;
 
     const symbol = m[1];
@@ -579,11 +601,24 @@ function parseRpgFromMcSections(
   }
   if (skills.length > 0) profile.skills = skills;
 
-  // Currency: "~5 kim 97 ngân" or "~15–20+ kim" + "9 Điểm Cống Hiến"
-  const goldSilverMatch = plain.match(
-    /~?(\d+)(?:\s*[–\-~]\s*(\d+))?\+?\s*kim(?:\s*tệ)?(?:\s*(\d+)\s*ngân(?:\s*tệ)?)?(?:\s*(\d+)\s*đồng(?:\s*tệ)?)?/i,
+  // Currency: prefer dedicated "Tài sản hiện hành:" / "Tài sản:" line so order totals (e.g. Solkar 1.050 kim) don't shadow cash
+  const assetLineMatch = plain.match(
+    /(?:^|\n)\s*(?:[-*•●]\s*)?Tài\s*sản(?:\s+hiện\s+hành)?\s*:\s*([^\n]+)/i,
   );
-  const contribMatch = plain.match(/(\d+)\s*Điểm\s*Cống\s*Hiến/i);
+  const assetLine = assetLineMatch ? assetLineMatch[1] : '';
+  const goldSilverMatch = assetLine
+    ? assetLine.match(
+        /~?(\d+)(?:\s*[–\-~]\s*(\d+))?\+?\s*kim(?:\s*tệ)?\s*tiền\s*mặt/i,
+      ) ||
+      assetLine.match(
+        /~?(\d+)(?:\s*[–\-~]\s*(\d+))?\+?\s*kim(?:\s*tệ)?(?:\s*(\d+)\s*ngân(?:\s*tệ)?)?(?:\s*(\d+)\s*đồng(?:\s*tệ)?)?/i,
+      )
+    : plain.match(
+        /~?(\d+)(?:\s*[–\-~]\s*(\d+))?\+?\s*kim(?:\s*tệ)?(?:\s*(\d+)\s*ngân(?:\s*tệ)?)?(?:\s*(\d+)\s*đồng(?:\s*tệ)?)?/i,
+      );
+  const contribMatch =
+    (assetLine ? assetLine.match(/(\d+)\s*Điểm\s*Cống\s*Hiến/i) : null) ||
+    plain.match(/(\d+)\s*Điểm\s*Cống\s*Hiến/i);
   if (goldSilverMatch || contribMatch) {
     profile.currency = {
       gold: goldSilverMatch ? Number(goldSilverMatch[1]) : 0,
@@ -627,6 +662,22 @@ function parseRelationshipsFromSection(body: string): ParsedRelationshipRow[] {
         .replace(/\|$/, '')
         .split('|')
         .map((c) => cleanMd(c));
+      if (cells.length >= 2) {
+        if (/^(?:cặp|nhân vật|đối tượng|stt)$/i.test(cells[0])) continue;
+        const pair = cells[0];
+        const level = cells[1] || '';
+        const boundary = cells.slice(2).join(' · ').trim();
+        if (pair && !seen.has(pair.toLowerCase())) {
+          seen.add(pair.toLowerCase());
+          rows.push({ pair, level, boundary });
+        }
+      }
+      continue;
+    }
+
+    // 1b. TSV row fallback (copy-paste from Google Docs tables): Pair\tLevel\tBoundary
+    if (line.includes('\t') && /(?:↔|<->)/.test(line)) {
+      const cells = line.split('\t').map((c) => cleanMd(c));
       if (cells.length >= 2) {
         if (/^(?:cặp|nhân vật|đối tượng|stt)$/i.test(cells[0])) continue;
         const pair = cells[0];

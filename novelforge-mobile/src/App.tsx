@@ -157,6 +157,8 @@ function getDefaultSettings(): StudioSettings {
     thinkingLevel: 'medium',
     executionMode: 'client',
     pipelineMode: 'scene_by_scene',
+    fastOutlineMode: true,
+    mergedAuditMode: false,
     checkpoint1PauseEnabled: true,
     fogOfWarEnabled: true,
     explicitGeminiCacheEnabled: true,
@@ -272,6 +274,8 @@ function loadSettings(): StudioSettings {
           : defaults.anthropicModel,
       thinkingLevel: migratedGlobalThinking,
       theme: migratedTheme,
+      fastOutlineMode: parsed.fastOutlineMode ?? defaults.fastOutlineMode,
+      mergedAuditMode: Boolean(parsed.mergedAuditMode),
       readerFont: parsed.readerFont === 'sans' ? 'sans' : 'serif',
       readerFontSize: migratedSize,
       stepModelMatrix: migratedMatrix,
@@ -1284,13 +1288,19 @@ export default function App() {
         upsertRun(doneRun);
       }
 
-      if (activeChapter.chapter_num >= project.current_chapter) {
+      const baseProject = result.updatedProject ?? project;
+      if (activeChapter.chapter_num >= baseProject.current_chapter) {
         const nextProject: ProjectRecord = {
-          ...project,
+          ...baseProject,
           current_chapter: activeChapter.chapter_num + 1,
         };
         await adapterRef.current.saveProject(nextProject);
         setProject(nextProject);
+        setProjects((prev) => prev.map((p) => (p.id === nextProject.id ? nextProject : p)));
+      } else if (result.updatedProject) {
+        const uProj = result.updatedProject;
+        setProject(uProj);
+        setProjects((prev) => prev.map((p) => (p.id === uProj.id ? uProj : p)));
       }
 
       showToast(
@@ -1916,6 +1926,12 @@ export default function App() {
                 fastOutlineMode: !settings.fastOutlineMode,
               })
             }
+            onToggleMergedAudit={() =>
+              handleSaveSettings({
+                ...settings,
+                mergedAuditMode: !settings.mergedAuditMode,
+              })
+            }
             onSelectCluster={handleSelectCluster}
             onUpdatePinnedCodex={handleUpdatePinnedCodex}
             onUpdateSettings={handleSaveSettings}
@@ -2156,6 +2172,7 @@ export default function App() {
             ruleDocs={ruleDocs}
             codexEntries={codexEntries}
             knowledgeMatrix={knowledgeMatrix}
+            rpgState={activeRpgState}
             activeArc={activeArc}
             chapters={chapters}
             humanEditDiffs={humanEditDiffs}

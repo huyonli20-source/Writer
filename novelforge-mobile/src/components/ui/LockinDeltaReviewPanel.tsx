@@ -13,6 +13,7 @@ import {
   createDefaultLockinSelection,
   filterLockinDeltaBySelection,
   hasRpgDeltaChanges,
+  hasWorldTimeChanges,
   type LockinSelectionState,
 } from '../../engines/extractionVerifier';
 
@@ -123,6 +124,7 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
   }, [codexEntries]);
 
   const hasMeta = Boolean(delta.summary_short?.trim() || delta.no_repeat_checklist?.trim());
+  const hasWorldTime = hasWorldTimeChanges(delta);
   const hasRpg = hasRpgDeltaChanges(delta.rpg_delta);
   const codexUpdates = delta.codex_updates ?? [];
   const knowledgeUpdates = delta.knowledge_updates ?? [];
@@ -132,6 +134,7 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
 
   const totalCount =
     (hasMeta ? 1 : 0) +
+    (hasWorldTime ? 1 : 0) +
     (hasRpg ? 1 : 0) +
     codexUpdates.length +
     knowledgeUpdates.length +
@@ -140,6 +143,7 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
 
   const selectedCount =
     (hasMeta && selection.includeMeta ? 1 : 0) +
+    (hasWorldTime && selection.includeWorldTime !== false ? 1 : 0) +
     (hasRpg && selection.includeRpg ? 1 : 0) +
     selection.codexIndices.length +
     selection.knowledgeIndices.length +
@@ -161,6 +165,7 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
     setSelection({
       includeMeta: hasMeta,
       includeRpg: hasRpg,
+      includeWorldTime: hasWorldTime,
       codexIndices: codexUpdates.map((_, i) => i),
       knowledgeIndices: knowledgeUpdates.map((_, i) => i),
       foreshadowingIndices: foreshadowingUpdates.map((_, i) => i),
@@ -176,6 +181,17 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
     const badges: string[] = [];
     const rpg = delta.rpg_delta;
     if (!rpg) return badges;
+    if (rpg.realm?.trim()) {
+      badges.push(`Cảnh giới: ${rpg.realm.trim()}`);
+    }
+    if (typeof rpg.lilith_tier === 'number') {
+      badges.push(`AI Giai đoạn ${rpg.lilith_tier}`);
+    }
+    if (typeof rpg.age === 'number') {
+      badges.push(`Tuổi: ${rpg.age}`);
+    } else if (typeof rpg.age_delta === 'number' && rpg.age_delta !== 0) {
+      badges.push(`Tuổi: ${rpg.age_delta > 0 ? `+${rpg.age_delta}` : rpg.age_delta}`);
+    }
     for (const [k, v] of Object.entries(rpg.stat_changes ?? {})) {
       if (typeof v === 'number' && v !== 0) {
         const label = STAT_LABELS[k.toLowerCase()] ?? k.toUpperCase();
@@ -194,6 +210,12 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
       if (sk.max) parts.push('MAX');
       else if (typeof sk.progress === 'number') parts.push(`${sk.progress}%`);
       badges.push(`Kỹ năng: ${parts.join(' ')}`);
+    }
+    for (const tech of rpg.techniques_add ?? []) {
+      if (tech?.trim()) badges.push(`+ Công pháp: ${tech.trim()}`);
+    }
+    for (const tr of rpg.traits_add ?? []) {
+      if (tr?.trim()) badges.push(`+ Đặc tính: ${tr.trim()}`);
     }
     for (const item of rpg.inventory_add ?? []) {
       badges.push(`+ ${item.name}${item.qty && item.qty !== '1' ? ` (${item.qty})` : ''}`);
@@ -278,6 +300,36 @@ export const LockinDeltaReviewPanel: React.FC<LockinDeltaReviewPanelProps> = ({
               <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] leading-snug">
                 <span className="font-medium">Cấm lặp: </span>
                 {delta.no_repeat_checklist}
+              </p>
+            )}
+          </div>
+        </button>
+      )}
+
+      {/* Mốc thời gian & Đồng bộ tuổi */}
+      {hasWorldTime && (
+        <button
+          type="button"
+          onClick={() =>
+            setSelection((p) => ({ ...p, includeWorldTime: p.includeWorldTime === false }))
+          }
+          className="w-full min-h-[44px] text-left rounded-xl border sepia:border-[#E2D6BC] sepia:bg-[#F4ECD8]/70 dark:border-[#2A2A2A] dark:bg-[#1E1E1E] oled:border-[#262626] oled:bg-[#151515] p-2.5 flex items-start gap-2.5 nf-tap cursor-pointer"
+          aria-pressed={selection.includeWorldTime !== false}
+        >
+          <CheckboxBox checked={selection.includeWorldTime !== false} />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="text-[11.5px] font-semibold text-[#231B12] dark:text-[#F3F3F3]">
+              Mốc thời gian &amp; Đồng bộ tuổi
+            </div>
+            {delta.inworld_date?.trim() && (
+              <p className="text-[11px] text-[#5D4E3B] dark:text-[#D4D4D8] leading-snug">
+                <span className="font-medium text-[#8C5E1A] dark:text-[#60A5FA]">Mốc lịch mới: </span>
+                {delta.inworld_date.trim()}
+              </p>
+            )}
+            {delta.new_year_age_bump === true && (
+              <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] leading-snug">
+                Đồng bộ +1 tuổi cho MC &amp; toàn bộ nhân vật active/dormant
               </p>
             )}
           </div>

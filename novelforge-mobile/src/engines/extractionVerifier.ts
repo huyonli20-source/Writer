@@ -220,10 +220,16 @@ export function verifyAndNormalizeLockinDelta(
 export interface LockinSelectionState {
   includeMeta: boolean;
   includeRpg: boolean;
+  includeWorldTime?: boolean;
   codexIndices: number[];
   knowledgeIndices: number[];
   foreshadowingIndices: number[];
   arcMarkIndices: number[];
+}
+
+export function hasWorldTimeChanges(delta?: LockinDelta | null): boolean {
+  if (!delta) return false;
+  return Boolean(delta.inworld_date?.trim() || delta.new_year_age_bump === true);
 }
 
 export function hasRpgDeltaChanges(rpg?: LockinDelta['rpg_delta'] | null): boolean {
@@ -235,7 +241,14 @@ export function hasRpgDeltaChanges(rpg?: LockinDelta['rpg_delta'] | null): boole
   ).length;
   const addCount = (rpg.inventory_add ?? []).length;
   const removeCount = (rpg.inventory_remove ?? []).length;
-  return statCount + skillCount + currencyCount + addCount + removeCount > 0;
+  const hasExtended =
+    typeof rpg.age === 'number' ||
+    (typeof rpg.age_delta === 'number' && rpg.age_delta !== 0) ||
+    Boolean(rpg.realm?.trim()) ||
+    typeof rpg.lilith_tier === 'number' ||
+    (rpg.techniques_add?.length ?? 0) > 0 ||
+    (rpg.traits_add?.length ?? 0) > 0;
+  return hasExtended || statCount + skillCount + currencyCount + addCount + removeCount > 0;
 }
 
 /**
@@ -262,6 +275,7 @@ export function createDefaultLockinSelection(delta: LockinDelta): LockinSelectio
     includeRpg:
       hasRpgDeltaChanges(delta.rpg_delta) &&
       (hasRpgEvidence ? delta.rpg_delta?.verified_in_draft !== false : true),
+    includeWorldTime: hasWorldTimeChanges(delta),
     codexIndices: (delta.codex_updates ?? [])
       .map((item, idx) => (shouldSelect(item.verified_in_draft) ? idx : -1))
       .filter((idx) => idx >= 0),
@@ -289,11 +303,18 @@ export function filterLockinDeltaBySelection(
   const knowledgeSet = new Set(selection.knowledgeIndices);
   const foreshadowSet = new Set(selection.foreshadowingIndices);
   const arcSet = new Set(selection.arcMarkIndices);
+  const keepWorldTime = selection.includeWorldTime !== false;
 
   return {
     summary_short: selection.includeMeta ? delta.summary_short : '',
     no_repeat_checklist: selection.includeMeta ? delta.no_repeat_checklist : '',
     bridge_excerpt: delta.bridge_excerpt,
+    ...(keepWorldTime && delta.inworld_date?.trim()
+      ? { inworld_date: delta.inworld_date.trim() }
+      : {}),
+    ...(keepWorldTime && delta.new_year_age_bump === true
+      ? { new_year_age_bump: true }
+      : {}),
     rpg_delta: selection.includeRpg ? delta.rpg_delta : {},
     codex_updates: (delta.codex_updates ?? []).filter((_, idx) => codexSet.has(idx)),
     knowledge_updates: (delta.knowledge_updates ?? []).filter((_, idx) => knowledgeSet.has(idx)),
