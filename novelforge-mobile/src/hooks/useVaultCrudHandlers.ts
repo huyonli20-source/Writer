@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { AppViewId } from '../components/navigation/AppSidebar';
-import type { StorageAdapter } from '../storage/StorageAdapter';
+import { toDeferredBackupSnapshot, type StorageAdapter } from '../storage/StorageAdapter';
 import type {
   ArcEra,
   ArcMapMode,
@@ -112,9 +112,15 @@ export function useVaultCrudHandlers({
       if (!target || !adapterRef.current) return;
       const cleaned = newTitle.trim().replace(/^chương\s*\d+\s*[:.\-—]?\s*/i, '').trim() || 'Chưa đặt tên';
       if (cleaned === target.title) return;
-      const updated: ChapterRecord = { ...target, title: cleaned };
+      const base =
+        target.body_deferred && adapterRef.current.getChapterById
+          ? ((await adapterRef.current.getChapterById(chapterId)) ?? target)
+          : target;
+      const updated: ChapterRecord = { ...base, title: cleaned };
       await adapterRef.current.saveChapter(updated);
-      setChapters((prev) => prev.map((c) => (c.id === chapterId ? updated : c)));
+      setChapters((prev) =>
+        prev.map((c) => (c.id === chapterId ? (target.body_deferred ? { ...c, title: cleaned } : updated) : c)),
+      );
       showToast(`Đã đổi tên Chương ${target.chapter_num}: ${cleaned}`);
     },
     [adapterRef, chapters, setChapters, showToast],
@@ -146,9 +152,15 @@ export function useVaultCrudHandlers({
     async (chapterId: string, arcCode: string) => {
       const target = chapters.find((c) => c.id === chapterId);
       if (!target || !adapterRef.current) return;
-      const updated: ChapterRecord = { ...target, arc_code: arcCode };
+      const base =
+        target.body_deferred && adapterRef.current.getChapterById
+          ? ((await adapterRef.current.getChapterById(chapterId)) ?? target)
+          : target;
+      const updated: ChapterRecord = { ...base, arc_code: arcCode };
       await adapterRef.current.saveChapter(updated);
-      setChapters((prev) => prev.map((c) => (c.id === chapterId ? updated : c)));
+      setChapters((prev) =>
+        prev.map((c) => (c.id === chapterId ? (target.body_deferred ? { ...c, arc_code: arcCode } : updated) : c)),
+      );
       showToast(`Đã gắn Chương ${target.chapter_num} vào chặng ${arcCode}.`);
     },
     [adapterRef, chapters, setChapters, showToast],
@@ -169,7 +181,7 @@ export function useVaultCrudHandlers({
         activeArcOutline: prevArc,
         chapter: activeChapter,
       });
-      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+      setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
       await adapterRef.current.saveArcOutline(updatedArc);
       setArcs((prev) => prev.map((a) => (a.id === updatedArc.id ? updatedArc : a)));
       showToast(`Đã sao lưu pre_upload_${updatedArc.arc_code} & cập nhật raw_md.`);
@@ -385,7 +397,7 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       chapter: activeChapter,
       ruleDocs,
     });
-    setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+    setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
     showToast('Đã chụp Backup Vault thành công.');
   }, [
     adapterRef,
@@ -403,8 +415,20 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
   const handleRestoreBackup = useCallback(
     async (snapshot: BackupSnapshotRecord) => {
       if (!adapterRef.current) return;
+      const needsHydrate =
+        snapshot.payload_deferred === true ||
+        (snapshot.payload.codex_entries.length === 0 && (snapshot.payload_counts?.codex ?? 0) > 0);
+      let fullSnapshot = snapshot;
+      if (needsHydrate && adapterRef.current.getBackupSnapshotById) {
+        const fetched = await adapterRef.current.getBackupSnapshotById(snapshot.id);
+        if (!fetched) {
+          showToast('Không tìm thấy dữ liệu gốc của bản sao lưu.');
+          return;
+        }
+        fullSnapshot = fetched;
+      }
       const { restoreBackupSnapshot } = await import('../engines/backupVault');
-      const restored = await restoreBackupSnapshot(adapterRef.current, snapshot);
+      const restored = await restoreBackupSnapshot(adapterRef.current, fullSnapshot);
       setCodexEntries(restored.codexEntries);
       setKnowledgeMatrix(restored.knowledgeMatrix);
       setRpgStates(restored.rpgStates);

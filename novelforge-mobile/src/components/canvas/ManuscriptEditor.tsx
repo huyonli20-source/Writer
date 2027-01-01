@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -8,17 +8,17 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  Redo2,
   Search,
   Sparkles,
   Square,
-  Undo2,
   Volume2,
   Wand2,
   X,
 } from 'lucide-react';
 import { ChapterFindReplaceBar } from './ChapterFindReplaceBar';
 import { ChapterReferencePanel } from './ChapterReferencePanel';
+import { WritingAccessoryBar, type QuickCharacterChip } from './WritingAccessoryBar';
+import { useVietnameseSpeech } from '../../hooks/useVietnameseSpeech';
 import { useVirtualKeyboardOpen } from '../../hooks/useVirtualKeyboardOpen';
 import { formatForPublish } from '../../utils/publishFormat';
 import {
@@ -83,6 +83,7 @@ interface ManuscriptEditorProps {
   focusMode?: boolean;
   onFocusModeChange?: (active: boolean) => void;
   hasBottomNav?: boolean;
+  quickCharacters?: QuickCharacterChip[];
 }
 
 const TONE_LABELS: Record<string, string> = {
@@ -117,8 +118,6 @@ const FONT_SIZE_CLASS: Record<ReaderFontSize, string> = {
   19: 'text-[19px]',
 };
 
-const TTS_RATES = [1.2, 1.35, 1.5] as const;
-
 export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   project,
   chapter,
@@ -152,6 +151,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   focusMode: controlledFocusMode,
   onFocusModeChange,
   hasBottomNav = false,
+  quickCharacters = [],
 }) => {
   const [canvasMode, setCanvasMode] = useState<'lint' | 'write'>(readSavedEditorMode);
   const [internalFocusMode, setInternalFocusMode] = useState(false);
@@ -164,13 +164,12 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const [isTextareaFocused, setIsTextareaFocused] = useState(false);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [copiedPublish, setCopiedPublish] = useState(false);
-  const [ttsSpeaking, setTtsSpeaking] = useState(false);
-  const [ttsRate, setTtsRate] = useState<number>(1.2);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findReplacement, setFindReplacement] = useState('');
   const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [findAccentInsensitive, setFindAccentInsensitive] = useState(true);
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pendingScrollRestoreRef = useRef<number | null>(null);
@@ -358,9 +357,6 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
       }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
     };
   }, []);
 
@@ -396,10 +392,6 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     setActiveMatchIndex(0);
     setFindOpen(false);
     lastUndoAtRef.current = 0;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setTtsSpeaking(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapter.id]);
 
@@ -431,8 +423,12 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const manuscriptText = localDraft;
 
   const findMatches = useMemo(
-    () => findTextOccurrences(manuscriptText, findQuery, { caseSensitive: findCaseSensitive }),
-    [manuscriptText, findQuery, findCaseSensitive],
+    () =>
+      findTextOccurrences(manuscriptText, findQuery, {
+        caseSensitive: findCaseSensitive,
+        accentInsensitive: findAccentInsensitive,
+      }),
+    [manuscriptText, findQuery, findCaseSensitive, findAccentInsensitive],
   );
 
   useEffect(() => {
@@ -510,6 +506,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     if (findMatches.length === 0 || !findQuery) return;
     const res = replaceAllOccurrences(manuscriptText, findQuery, findReplacement, {
       caseSensitive: findCaseSensitive,
+      accentInsensitive: findAccentInsensitive,
     });
     if (res.count > 0 && res.text !== manuscriptText) {
       handleEditorChange(res.text, true);
@@ -517,19 +514,23 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     }
   };
 
+  const deferredLintReport = useDeferredValue(lintReport);
+
   const renderedSegments = useMemo(() => {
     const lintBaseText = chapter.human_final_draft || '';
-    if (lintReport.matches.length === 0) {
-      return [{ type: 'text' as const, value: lintBaseText, key: 'plain-0' }];
+    if (deferredLintReport.matches.length === 0) {
+      return [
+        { type: 'text' as const, value: lintBaseText, start: 0, end: lintBaseText.length, key: 'plain-0' },
+      ];
     }
 
     const parts: Array<
-      | { type: 'text'; value: string; key: string }
+      | { type: 'text'; value: string; start: number; end: number; key: string }
       | { type: 'match'; match: LintMatch; key: string }
     > = [];
     let cursor = 0;
 
-    for (const match of lintReport.matches) {
+    for (const match of deferredLintReport.matches) {
       if (
         match.start < cursor ||
         match.end > lintBaseText.length ||
@@ -541,6 +542,8 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
         parts.push({
           type: 'text',
           value: lintBaseText.slice(cursor, match.start),
+          start: cursor,
+          end: match.start,
           key: `t-${cursor}`,
         });
       }
@@ -549,10 +552,16 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     }
 
     if (cursor < lintBaseText.length) {
-      parts.push({ type: 'text', value: lintBaseText.slice(cursor), key: `t-${cursor}` });
+      parts.push({
+        type: 'text',
+        value: lintBaseText.slice(cursor),
+        start: cursor,
+        end: lintBaseText.length,
+        key: `t-${cursor}`,
+      });
     }
     return parts;
-  }, [chapter.human_final_draft, lintReport.matches]);
+  }, [chapter.human_final_draft, deferredLintReport.matches]);
 
   const handleTapReplacement = async (match: LintMatch, replacement: string) => {
     await onApplySingleFix(match, replacement);
@@ -636,70 +645,59 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     });
   };
 
-  const ttsCancelledRef = useRef(false);
+  const handleInsertSmartText = (rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean) return;
+    const el = textareaRef.current;
+    const baseText = pendingDraftRef.current ?? manuscriptText;
+    if (!el) {
+      const needsSpace = baseText.length > 0 && !/[\s"“(\[]$/.test(baseText);
+      handleEditorChange(`${baseText}${needsSpace ? ' ' : ''}${clean}`, true);
+      return;
+    }
+    const start = el.selectionStart ?? baseText.length;
+    const end = el.selectionEnd ?? baseText.length;
+    const charBefore = start > 0 ? baseText[start - 1] : '';
+    const needsLeadingSpace = start > 0 && !/[\s"“(\[]/.test(charBefore);
+    const inserted = `${needsLeadingSpace ? ' ' : ''}${clean}`;
+    const nextText = `${baseText.slice(0, start)}${inserted}${baseText.slice(end)}`;
+    handleEditorChange(nextText, true);
+    const cursorPos = start + inserted.length;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(cursorPos, cursorPos);
+    });
+  };
+
+  const {
+    sttSupported,
+    isListening,
+    interimTranscript,
+    sttError,
+    toggleListening,
+    ttsSpeaking,
+    ttsRate,
+    cycleTtsRate,
+    activeTtsChunk,
+    toggleTts,
+    stopTts,
+  } = useVietnameseSpeech({
+    chapterId: chapter.id,
+    onFinalTranscript: handleInsertSmartText,
+  });
 
   const handleToggleTts = () => {
     flushPendingDraft();
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    if (ttsSpeaking) {
-      ttsCancelledRef.current = true;
-      window.speechSynthesis.cancel();
-      setTtsSpeaking(false);
-      return;
-    }
-    const cleanText = manuscriptText.trim();
-    if (!cleanText) return;
-    window.speechSynthesis.cancel();
-    ttsCancelledRef.current = false;
+    toggleTts(manuscriptText);
+  };
 
-    // Split into <= 220-char chunks at paragraph/sentence boundaries so Chrome/Android never truncates at ~15s
-    const chunks: string[] = [];
-    for (const para of cleanText.split(/\n+/)) {
-      const p = para.trim();
-      if (!p) continue;
-      if (p.length <= 220) {
-        chunks.push(p);
-      } else {
-        const sentences = p.split(/(?<=[.!?…])\s+/);
-        let buf = '';
-        for (const s of sentences) {
-          if (!buf) {
-            buf = s;
-          } else if (buf.length + 1 + s.length <= 220) {
-            buf = `${buf} ${s}`;
-          } else {
-            chunks.push(buf);
-            buf = s;
-          }
-        }
-        if (buf) chunks.push(buf);
-      }
-    }
-    if (chunks.length === 0) return;
-
-    const voices = window.speechSynthesis.getVoices();
-    const viVoice = voices.find((v) => v.lang.toLowerCase().startsWith('vi'));
-    let idx = 0;
-
-    const speakNext = () => {
-      if (ttsCancelledRef.current || idx >= chunks.length) {
-        setTtsSpeaking(false);
-        return;
-      }
-      const utter = new SpeechSynthesisUtterance(chunks[idx]);
-      idx += 1;
-      utter.lang = 'vi-VN';
-      utter.rate = ttsRate;
-      if (viVoice) utter.voice = viVoice;
-      utter.onend = () => {
-        if (!ttsCancelledRef.current) speakNext();
-      };
-      utter.onerror = () => setTtsSpeaking(false);
-      window.speechSynthesis.speak(utter);
-    };
-
-    setTtsSpeaking(true);
-    speakNext();
+  const handleEditActiveTtsChunk = () => {
+    if (!activeTtsChunk) return;
+    const target = { start: activeTtsChunk.start, end: activeTtsChunk.end };
+    stopTts();
+    selectCanvasMode('write');
+    setSelectedMatchId(null);
+    focusMatchInTextarea(target);
   };
 
   const lastTextLengthRef = useRef(0);
@@ -1067,11 +1065,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                       <button
                         type="button"
                         role="menuitem"
-                        onClick={() => {
-                          const idx = TTS_RATES.indexOf(ttsRate as (typeof TTS_RATES)[number]);
-                          const nextRate = TTS_RATES[(idx + 1) % TTS_RATES.length];
-                          setTtsRate(nextRate);
-                        }}
+                        onClick={cycleTtsRate}
                         className="w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-2.5 text-xs font-medium text-[#2A2117] dark:text-[#F3F3F3] hover:bg-black/5 dark:hover:bg-white/5 nf-tap cursor-pointer"
                       >
                         <span>Tốc độ đọc</span>
@@ -1134,6 +1128,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   query={findQuery}
                   replacement={findReplacement}
                   caseSensitive={findCaseSensitive}
+                  accentInsensitive={findAccentInsensitive}
                   matchesCount={findMatches.length}
                   activeIndex={activeMatchIndex}
                   onQueryChange={(next) => {
@@ -1145,6 +1140,10 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                     setFindCaseSensitive((v) => !v);
                     setActiveMatchIndex(0);
                   }}
+                  onToggleAccentInsensitive={() => {
+                    setFindAccentInsensitive((v) => !v);
+                    setActiveMatchIndex(0);
+                  }}
                   onNext={handleFindNext}
                   onPrev={handleFindPrev}
                   onReplaceCurrent={handleReplaceCurrent}
@@ -1153,70 +1152,22 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 />
               )}
 
-              {/* Floating Quick-Insert Bar shown only when virtual keyboard is open */}
-              {isKeyboardOpen && (
-                <div
-                  aria-label="Thanh chèn nhanh ký tự đặc thù"
-                  className="fixed bottom-2 left-2 right-2 z-40 mx-auto max-w-md rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#2A3142] dark:bg-[#212121]/98 oled:border-[#1F232D] oled:bg-[#0A0C12]/98 shadow-2xl p-1 grid grid-cols-6 gap-1"
-                >
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleQuickInsert('[', ']')}
-                    className="min-h-[42px] rounded-xl font-mono text-xs font-medium text-[#5D4E3B] dark:text-[#C5C8CE] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 nf-tap cursor-pointer"
-                    title="Chèn cặp ngoặc vuông [...]"
-                  >
-                    [...]
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleQuickInsert('"', '"')}
-                    className="min-h-[42px] rounded-xl font-mono text-xs font-medium text-[#5D4E3B] dark:text-[#C5C8CE] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 nf-tap cursor-pointer"
-                    title='Chèn cặp ngoặc thoại "..."'
-                  >
-                    &quot;...&quot;
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleQuickInsert('\n\n***\n\n')}
-                    className="min-h-[42px] rounded-xl font-mono text-xs font-semibold text-[#9A6B26] dark:text-[#60A5FA] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 nf-tap cursor-pointer"
-                    title="Chèn dấu ngắt cảnh ***"
-                  >
-                    ***
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleQuickInsert('— ')}
-                    className="min-h-[42px] rounded-xl font-mono text-sm font-medium text-[#5D4E3B] dark:text-[#C5C8CE] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 nf-tap cursor-pointer"
-                    title="Chèn gạch ngang thoại —"
-                  >
-                    —
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    disabled={undoStack.length === 0}
-                    onClick={handleUndo}
-                    aria-label="Hoàn tác"
-                    className="min-h-[42px] rounded-xl flex items-center justify-center text-[#5D4E3B] dark:text-[#C5C8CE] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 disabled:opacity-30 nf-tap cursor-pointer"
-                  >
-                    <Undo2 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    disabled={redoStack.length === 0}
-                    onClick={handleRedo}
-                    aria-label="Làm lại"
-                    className="min-h-[42px] rounded-xl flex items-center justify-center text-[#5D4E3B] dark:text-[#C5C8CE] sepia:hover:bg-[#C89B54]/12 dark:hover:bg-[#3B82F6]/16 disabled:opacity-30 nf-tap cursor-pointer"
-                  >
-                    <Redo2 className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
+              {/* Horizontally scrollable keyboard accessory bar (zero backdrop-blur) */}
+              <WritingAccessoryBar
+                visible={isKeyboardOpen}
+                canUndo={undoStack.length > 0}
+                canRedo={redoStack.length > 0}
+                sttSupported={sttSupported}
+                isListening={isListening}
+                interimTranscript={interimTranscript}
+                sttError={sttError}
+                quickCharacters={quickCharacters}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                onToggleMic={toggleListening}
+                onQuickInsert={handleQuickInsert}
+                onInsertCharacter={handleInsertSmartText}
+              />
 
               <textarea
                 ref={textareaRef}
@@ -1312,6 +1263,24 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
               >
                 {renderedSegments.map((seg) => {
                   if (seg.type === 'text') {
+                    if (
+                      ttsSpeaking &&
+                      activeTtsChunk &&
+                      seg.end > activeTtsChunk.start &&
+                      seg.start < activeTtsChunk.end
+                    ) {
+                      const localStart = Math.max(0, activeTtsChunk.start - seg.start);
+                      const localEnd = Math.min(seg.value.length, activeTtsChunk.end - seg.start);
+                      return (
+                        <React.Fragment key={seg.key}>
+                          {seg.value.slice(0, localStart)}
+                          <mark className="rounded px-0.5 sepia:bg-[#C89B54]/24 sepia:text-[#231B12] dark:bg-[#3B82F6]/24 dark:text-[#F3F3F3] oled:bg-[#3B82F6]/28 oled:text-[#F0EEE9]">
+                            {seg.value.slice(localStart, localEnd)}
+                          </mark>
+                          {seg.value.slice(localEnd)}
+                        </React.Fragment>
+                      );
+                    }
                     return <React.Fragment key={seg.key}>{seg.value}</React.Fragment>;
                   }
                   const isActive = seg.match.id === selectedMatchId;
@@ -1462,6 +1431,54 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 }}
               />
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compact TTS Proofread Mini Bar (zero backdrop-blur, clears BottomNavBar) */}
+      {ttsSpeaking && activeTtsChunk && !isKeyboardOpen && (
+        <div
+          role="region"
+          aria-label="Thanh điều khiển nghe duyệt"
+          className={`fixed left-3 right-3 z-40 mx-auto max-w-lg rounded-2xl border sepia:border-[#D5C6A5] sepia:bg-[#FAF5E8]/98 dark:border-[#303030] dark:bg-[#1E1E1E]/98 oled:border-[#2A2A2A] oled:bg-[#121212]/98 shadow-2xl px-3 py-2 space-y-1.5 animate-nf-fade-in ${
+            hasBottomNav && !focusMode
+              ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+4.65rem)] lg:bottom-4'
+              : 'bottom-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums sepia:text-[#8C5E1A] dark:text-[#60A5FA] shrink-0 whitespace-nowrap">
+              <Volume2 className="w-3.5 h-3.5 animate-pulse shrink-0" />
+              Đoạn {activeTtsChunk.index + 1}/{activeTtsChunk.total}
+            </span>
+            <p className="flex-1 min-w-0 text-[11.5px] text-[#2A2117] dark:text-[#E5E7EB] oled:text-[#F0EEE9] line-clamp-1">
+              {activeTtsChunk.text}
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={cycleTtsRate}
+              aria-label={`Đổi tốc độ đọc, hiện tại ${ttsRate}x`}
+              className="min-h-[36px] px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] sepia:text-[#8C5E1A] dark:border-[#333333] dark:bg-[#262626] dark:text-[#60A5FA] oled:border-[#2F2F2F] oled:bg-[#1A1A1A] oled:text-[#60A5FA] font-mono text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer shrink-0"
+            >
+              {ttsRate}x
+            </button>
+            <button
+              type="button"
+              onClick={handleEditActiveTtsChunk}
+              className="min-h-[36px] px-3 rounded-xl border sepia:border-[#C89B54]/55 sepia:bg-[#C89B54]/14 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:bg-[#3B82F6]/16 dark:text-[#93C5FD] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer shrink-0"
+            >
+              Sửa câu này
+            </button>
+            <button
+              type="button"
+              onClick={stopTts}
+              className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-xl sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer shrink-0"
+            >
+              <Square className="w-3 h-3 shrink-0" />
+              <span>Dừng</span>
+            </button>
           </div>
         </div>
       )}

@@ -43,6 +43,8 @@ export interface StorageAdapter {
 
   // 6. Chapters, Codex History & Human Edit Diffs
   getChapters(projectId: string): Promise<ChapterRecord[]>;
+  getChapterMetas?(projectId: string): Promise<ChapterRecord[]>;
+  getChapterById?(chapterId: string): Promise<ChapterRecord | null>;
   saveChapter(chapter: ChapterRecord): Promise<void>;
   deleteChapter(chapterId: string): Promise<void>;
   getCodexHistory(projectId: string): Promise<CodexHistoryRecord[]>;
@@ -52,6 +54,8 @@ export interface StorageAdapter {
 
   // 7. Backup Vault & 8. Pipeline Runs
   getBackupSnapshots(projectId: string): Promise<BackupSnapshotRecord[]>;
+  getBackupSnapshotMetas?(projectId: string): Promise<BackupSnapshotRecord[]>;
+  getBackupSnapshotById?(snapshotId: string): Promise<BackupSnapshotRecord | null>;
   saveBackupSnapshot(snapshot: BackupSnapshotRecord): Promise<void>;
   deleteBackupSnapshot(snapshotId: string): Promise<void>;
   getPipelineRuns(projectId: string, chapterNum?: number): Promise<PipelineRunRecord[]>;
@@ -61,4 +65,31 @@ export interface StorageAdapter {
   // Full export / import for Local -> Cloud sync & backups
   exportAll(): Promise<StudioDatabaseDump>;
   importAll(dump: StudioDatabaseDump): Promise<void>;
+}
+
+/**
+ * Strips heavy snapshot payload down to compact metadata + counts for React state.
+ * Call only AFTER the full snapshot has already been persisted to storage.
+ */
+export function toDeferredBackupSnapshot(snapshot: BackupSnapshotRecord): BackupSnapshotRecord {
+  if (snapshot.payload_deferred) return snapshot;
+  return {
+    id: snapshot.id,
+    project_id: snapshot.project_id,
+    trigger_reason: snapshot.trigger_reason,
+    chapter_num: snapshot.chapter_num,
+    created_at: snapshot.created_at,
+    payload: {
+      codex_entries: [],
+      knowledge_matrix: [],
+      rpg_state: [],
+      active_arc_outline: null,
+    },
+    payload_deferred: true,
+    payload_counts: {
+      codex: snapshot.payload?.codex_entries?.length ?? 0,
+      knowledge: snapshot.payload?.knowledge_matrix?.length ?? 0,
+      rpg: snapshot.payload?.rpg_state?.length ?? 0,
+    },
+  };
 }

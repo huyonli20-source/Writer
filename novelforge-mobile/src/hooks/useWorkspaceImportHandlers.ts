@@ -10,7 +10,7 @@ import {
   extractRawLiteralFromPattern,
 } from '../engines/ruleDocParser';
 import { computeBridgeExcerpt, countWords } from '../engines/tier1Linter';
-import type { StorageAdapter } from '../storage/StorageAdapter';
+import { toDeferredBackupSnapshot, type StorageAdapter } from '../storage/StorageAdapter';
 import type {
   ArcEra,
   ArcMapMode,
@@ -364,7 +364,7 @@ export function useWorkspaceImportHandlers({
         chapter: activeChapter,
         ruleDocs,
       });
-      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+      setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
       const compiled = compileStructuredRulesForDoc(doc.doc_key, doc.content_md);
       const normalizedDoc: RuleDocRecord = {
         ...doc,
@@ -446,7 +446,7 @@ export function useWorkspaceImportHandlers({
         chapter: activeChapter,
         ruleDocs,
       });
-      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+      setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
 
       const normalizeArcCode = (code: string) =>
         code.trim().toLowerCase().replace(/\.+$/, '');
@@ -610,7 +610,7 @@ export function useWorkspaceImportHandlers({
           chapter: activeChapter,
           ruleDocs,
         });
-        setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+        setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
       }
 
       const nextCodex = [...codexEntries];
@@ -870,7 +870,7 @@ export function useWorkspaceImportHandlers({
         chapter: activeChapter,
         ruleDocs,
       });
-      setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+      setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
 
       const nextCodex = [...codexEntries];
       const now = new Date().toISOString();
@@ -996,7 +996,7 @@ export function useWorkspaceImportHandlers({
           chapter: activeChapter,
           ruleDocs,
         });
-        setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+        setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
       }
 
       const fallbackArcCode = options.defaultArcCode || activeArc?.arc_code || '01.';

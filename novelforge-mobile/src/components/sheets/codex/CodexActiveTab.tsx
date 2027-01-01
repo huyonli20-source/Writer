@@ -8,6 +8,7 @@ import type {
   CodexEntry,
   KnowledgeMatrixEntry,
 } from '../../../types/database';
+import { includesVietnamese } from '../../../utils/vietnameseSearch';
 import { createUuid } from '../../../utils/uuid';
 import { HorizontalChipBar } from '../../ui/MobilePrimitives';
 import { ExpandedCodexExtras } from './ExpandedCodexExtras';
@@ -165,27 +166,27 @@ export const CodexActiveTab: React.FC<CodexActiveTabProps> = ({
 
   const activeEntries = useMemo(() => {
     if (categoryFilter === '__relationships' || categoryFilter === '__knowledge') return [];
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     return storyEntityEntries.filter((e) => {
       if (categoryFilter !== 'all' && e.category !== categoryFilter) return false;
       if (!q) return true;
       return (
-        e.name.toLowerCase().includes(q) ||
-        e.code.toLowerCase().includes(q) ||
-        e.one_line_index.toLowerCase().includes(q) ||
-        e.aliases.some((a) => a.toLowerCase().includes(q))
+        includesVietnamese(e.name, q) ||
+        includesVietnamese(e.code, q) ||
+        includesVietnamese(e.one_line_index, q) ||
+        e.aliases.some((a) => includesVietnamese(a, q))
       );
     });
   }, [storyEntityEntries, categoryFilter, searchQuery]);
 
   const filteredKnowledgeMatrix = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     if (!q) return knowledgeMatrix;
     return knowledgeMatrix.filter(
       (km) =>
-        km.secret_code.toLowerCase().includes(q) ||
-        km.fact_summary.toLowerCase().includes(q) ||
-        km.unknown_to.some((u) => u.toLowerCase().includes(q)),
+        includesVietnamese(km.secret_code, q) ||
+        includesVietnamese(km.fact_summary, q) ||
+        km.unknown_to.some((u) => includesVietnamese(u, q)),
     );
   }, [knowledgeMatrix, searchQuery]);
 
@@ -331,7 +332,7 @@ export const CodexActiveTab: React.FC<CodexActiveTabProps> = ({
             {activeEntries.map((entry) => {
               const isExpanded = expandedCodexIds.has(entry.id);
               return (
-                <div key={entry.id} data-codex-id={entry.id}>
+                <div key={entry.id} data-codex-id={entry.id} className="nf-cv-row">
                   <button
                     type="button"
                     onClick={() => onToggleExpand(entry.id)}

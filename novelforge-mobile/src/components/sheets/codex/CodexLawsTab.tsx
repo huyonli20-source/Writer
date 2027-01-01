@@ -6,6 +6,7 @@ import {
   type LawCodexDiffPreview,
   type ParsedLawCodexItem,
 } from '../../../engines/ruleDocParser';
+import { includesVietnamese } from '../../../utils/vietnameseSearch';
 import type { ChapterRecord, CodexEntry } from '../../../types/database';
 import type { CodexJumpRequest } from './CodexActiveTab';
 import { ExpandedCodexExtras } from './ExpandedCodexExtras';
@@ -73,16 +74,16 @@ export const CodexLawsTab: React.FC<CodexLawsTabProps> = ({
   }, [jumpRequest, codexEntries]);
 
   const lawEntries = useMemo(() => {
-    const q = lawSearchQuery.trim().toLowerCase();
+    const q = lawSearchQuery.trim();
     return codexEntries.filter((e) => {
       if (e.status === 'archived' || e.category !== 'mechanic_law') return false;
       if (!q) return true;
       return (
-        e.name.toLowerCase().includes(q) ||
-        e.code.toLowerCase().includes(q) ||
-        e.one_line_index.toLowerCase().includes(q) ||
-        e.public_layer.toLowerCase().includes(q) ||
-        (e.aliases ?? []).some((a) => a.toLowerCase().includes(q))
+        includesVietnamese(e.name, q) ||
+        includesVietnamese(e.code, q) ||
+        includesVietnamese(e.one_line_index, q) ||
+        includesVietnamese(e.public_layer, q) ||
+        (e.aliases ?? []).some((a) => includesVietnamese(a, q))
       );
     });
   }, [codexEntries, lawSearchQuery]);
@@ -255,7 +256,7 @@ export const CodexLawsTab: React.FC<CodexLawsTabProps> = ({
           {lawEntries.map((entry) => {
             const isExpanded = expandedCodexIds.has(entry.id);
             return (
-              <div key={entry.id} data-codex-id={entry.id}>
+              <div key={entry.id} data-codex-id={entry.id} className="nf-cv-row">
                 <button
                   type="button"
                   onClick={() => onToggleExpand(entry.id)}

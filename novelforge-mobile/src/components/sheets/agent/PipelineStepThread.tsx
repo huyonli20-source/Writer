@@ -178,7 +178,7 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
             ref={(el) => {
               onRegisterBubbleRef(step.key, el);
             }}
-            className="space-y-2 scroll-mt-4"
+            className="nf-cv-bubble space-y-2 scroll-mt-4"
           >
             {/* Bong bóng tin nhắn Assistant */}
             <div

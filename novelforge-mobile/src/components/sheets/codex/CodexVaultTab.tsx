@@ -125,9 +125,9 @@ export const CodexVaultTab: React.FC<CodexVaultTabProps> = ({
               </div>
               <div className="text-xs text-[#6F5F4B] dark:text-[#A1A1AA] tabular-nums">
                 {snap.chapter_num ? `Ch.${snap.chapter_num} · ` : ''}
-                {snap.payload.codex_entries.length} hồ sơ ·{' '}
-                {snap.payload.knowledge_matrix.length} bí mật ·{' '}
-                {snap.payload.rpg_state.length} bảng chỉ số
+                {snap.payload_counts?.codex ?? snap.payload.codex_entries.length} hồ sơ ·{' '}
+                {snap.payload_counts?.knowledge ?? snap.payload.knowledge_matrix.length} bí mật ·{' '}
+                {snap.payload_counts?.rpg ?? snap.payload.rpg_state.length} bảng chỉ số
               </div>
               <div className="text-[11px] text-[#6F5F4B] dark:text-[#9E9E9E]">
                 {new Date(snap.created_at).toLocaleString('vi-VN')}

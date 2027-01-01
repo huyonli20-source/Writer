@@ -30,6 +30,7 @@ import type {
   ChapterRecord,
   DriveBridgeConfig,
 } from '../../../types/database';
+import { includesVietnamese } from '../../../utils/vietnameseSearch';
 import { CleanMarkdownViewer } from '../../ui/CleanMarkdownViewer';
 import { HorizontalChipBar } from '../../ui/MobilePrimitives';
 import { DriveFilePickerPanel } from '../DriveFilePickerPanel';
@@ -177,14 +178,14 @@ export const ArcsLibraryTab: React.FC<ArcsLibraryTabProps> = ({
   }, [arcs]);
 
   const filteredArcs = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     return arcs.filter((a) => {
       if (statusFilter !== 'all' && a.status !== statusFilter) return false;
       if (!q) return true;
       return (
-        a.arc_code.toLowerCase().includes(q) ||
-        a.title.toLowerCase().includes(q) ||
-        a.era.toLowerCase().includes(q)
+        includesVietnamese(a.arc_code, q) ||
+        includesVietnamese(a.title, q) ||
+        includesVietnamese(a.era, q)
       );
     });
   }, [arcs, statusFilter, searchQuery]);

@@ -26,6 +26,7 @@ interface CodexSheetProps {
   rpgState: RpgStateRecord | null;
   codexHistory: CodexHistoryRecord[];
   chapters?: ChapterRecord[];
+  onExpandCodexEntry?: () => void;
   onJumpToChapter?: (chapterId: string) => void;
   backupSnapshots: BackupSnapshotRecord[];
   initialSubTab?: CodexSubTab;
@@ -66,6 +67,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   rpgState,
   codexHistory,
   chapters = [],
+  onExpandCodexEntry,
   onJumpToChapter,
   backupSnapshots,
   initialSubTab = 'active',
@@ -109,8 +111,12 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   const toggleCodexExpand = (id: string) => {
     setExpandedCodexIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+        onExpandCodexEntry?.();
+      }
       return next;
     });
   };
@@ -123,6 +129,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     } else {
       changeSubTab('active');
     }
+    onExpandCodexEntry?.();
     setExpandedCodexIds((prev) => {
       const next = new Set(prev);
       next.add(target.id);

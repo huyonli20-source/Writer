@@ -184,9 +184,63 @@ export class IndexedDBAdapter implements StorageAdapter {
     return rows.sort((a, b) => b.chapter_num - a.chapter_num);
   }
 
+  async getChapterMetas(projectId: string): Promise<ChapterRecord[]> {
+    const db = await this.getDb();
+    const tx = db.transaction('chapters', 'readonly');
+    const index = tx.objectStore('chapters').index('by-project');
+    const metas: ChapterRecord[] = [];
+    let cursor = await index.openCursor(projectId);
+    while (cursor) {
+      const val = cursor.value;
+      metas.push({
+        id: val.id,
+        project_id: val.project_id,
+        arc_code: val.arc_code,
+        chapter_num: val.chapter_num,
+        title: val.title,
+        status: val.status,
+        outline_json: val.outline_json,
+        scenes_json: [],
+        ai_clean_draft: '',
+        human_final_draft: '',
+        summary_short: val.summary_short,
+        no_repeat_checklist: val.no_repeat_checklist,
+        bridge_excerpt: val.bridge_excerpt,
+        delta_log: val.delta_log,
+        word_count: val.word_count,
+        locked_at: val.locked_at,
+        body_deferred: true,
+      });
+      cursor = await cursor.continue();
+    }
+    await tx.done;
+    return metas.sort((a, b) => b.chapter_num - a.chapter_num);
+  }
+
+  async getChapterById(chapterId: string): Promise<ChapterRecord | null> {
+    const db = await this.getDb();
+    const row = await db.get('chapters', chapterId);
+    return row ?? null;
+  }
+
   async saveChapter(chapter: ChapterRecord): Promise<void> {
     const db = await this.getDb();
-    await db.put('chapters', chapter);
+    const { body_deferred, ...cleanChapter } = chapter;
+    if (body_deferred) {
+      // Anti-data-loss guard: never overwrite chapter body fields with deferred empty placeholders
+      const existing = await db.get('chapters', cleanChapter.id);
+      if (!existing) {
+        return;
+      }
+      await db.put('chapters', {
+        ...cleanChapter,
+        human_final_draft: existing.human_final_draft,
+        ai_clean_draft: existing.ai_clean_draft,
+        scenes_json: existing.scenes_json,
+      });
+      return;
+    }
+    await db.put('chapters', cleanChapter);
   }
 
   async deleteChapter(chapterId: string): Promise<void> {
@@ -222,9 +276,53 @@ export class IndexedDBAdapter implements StorageAdapter {
     return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
   }
 
-  async saveBackupSnapshot(snapshot: BackupSnapshotRecord): Promise<void> {
+  async getBackupSnapshotMetas(projectId: string): Promise<BackupSnapshotRecord[]> {
     const db = await this.getDb();
-    await db.put('backup_snapshots', snapshot);
+    const tx = db.transaction('backup_snapshots', 'readonly');
+    const index = tx.objectStore('backup_snapshots').index('by-project');
+    const metas: BackupSnapshotRecord[] = [];
+    let cursor = await index.openCursor(projectId);
+    while (cursor) {
+      const val = cursor.value;
+      metas.push({
+        id: val.id,
+        project_id: val.project_id,
+        trigger_reason: val.trigger_reason,
+        chapter_num: val.chapter_num,
+        created_at: val.created_at,
+        payload: {
+          codex_entries: [],
+          knowledge_matrix: [],
+          rpg_state: [],
+          active_arc_outline: null,
+        },
+        payload_deferred: true,
+        payload_counts: {
+          codex: val.payload?.codex_entries?.length ?? 0,
+          knowledge: val.payload?.knowledge_matrix?.length ?? 0,
+          rpg: val.payload?.rpg_state?.length ?? 0,
+        },
+      });
+      cursor = await cursor.continue();
+    }
+    await tx.done;
+    return metas.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  async getBackupSnapshotById(snapshotId: string): Promise<BackupSnapshotRecord | null> {
+    const db = await this.getDb();
+    const row = await db.get('backup_snapshots', snapshotId);
+    return row ?? null;
+  }
+
+  async saveBackupSnapshot(snapshot: BackupSnapshotRecord): Promise<void> {
+    const { payload_deferred, payload_counts: _counts, ...cleanSnapshot } = snapshot;
+    if (payload_deferred) {
+      // Anti-data-loss guard: refuse to persist a deferred empty backup placeholder
+      return;
+    }
+    const db = await this.getDb();
+    await db.put('backup_snapshots', cleanSnapshot);
   }
 
   async deleteBackupSnapshot(snapshotId: string): Promise<void> {

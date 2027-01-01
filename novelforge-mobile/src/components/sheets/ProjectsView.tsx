@@ -20,6 +20,7 @@ import type {
   ProjectEditorialSettings,
   ProjectRecord,
 } from '../../types/database';
+import { includesVietnamese } from '../../utils/vietnameseSearch';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { PWAInstallButton } from '../PWAInstallButton';
 
@@ -343,13 +344,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [deleting, setDeleting] = useState(false);
 
   const filteredProjects = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     return projects.filter((p) => {
       if (filter === 'active' && p.id !== activeProjectId) return false;
       if (!q) return true;
       return (
-        p.title.toLowerCase().includes(q) ||
-        (p.current_inworld_date || '').toLowerCase().includes(q)
+        includesVietnamese(p.title, q) ||
+        includesVietnamese(p.current_inworld_date || '', q)
       );
     });
   }, [projects, activeProjectId, filter, searchQuery]);

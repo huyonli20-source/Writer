@@ -138,7 +138,7 @@ export function useProjectManager({
       for (const p of others) {
         try {
           const [pChapters, pCodex, pRules, pArcs] = await Promise.all([
-            adapter.getChapters(p.id),
+            adapter.getChapterMetas ? adapter.getChapterMetas(p.id) : adapter.getChapters(p.id),
             adapter.getCodexEntries(p.id),
             adapter.getRuleDocs(p.id),
             adapter.getArcOutlines(p.id),
@@ -336,7 +336,11 @@ export function useProjectManager({
       if (!target) return;
 
       const chaptersToClean =
-        project && project.id === projectId ? chapters : await adapter.getChapters(projectId);
+        project && project.id === projectId
+          ? chapters
+          : await (adapter.getChapterMetas
+              ? adapter.getChapterMetas(projectId)
+              : adapter.getChapters(projectId));
 
       const remaining = projects.filter((p) => p.id !== projectId);
       if (project && project.id === projectId) {

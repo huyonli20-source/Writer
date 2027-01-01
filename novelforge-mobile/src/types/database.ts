@@ -361,6 +361,8 @@ export interface ChapterRecord {
   delta_log: ChapterDeltaItem[];
   word_count: number;
   locked_at: string | null;
+  /** Runtime-only flag: true when heavy body fields are deferred to save RAM. Never persisted. */
+  body_deferred?: boolean;
 }
 
 export interface CodexHistoryRecord {
@@ -395,6 +397,12 @@ export interface BackupSnapshotPayload {
   rule_docs?: RuleDocRecord[];
 }
 
+export interface BackupSnapshotCounts {
+  codex: number;
+  knowledge: number;
+  rpg: number;
+}
+
 export interface BackupSnapshotRecord {
   id: string;
   project_id: string;
@@ -402,6 +410,10 @@ export interface BackupSnapshotRecord {
   chapter_num: number | null;
   payload: BackupSnapshotPayload;
   created_at: string;
+  /** Runtime-only flag: true when snapshot payload is deferred to save RAM. Never persisted. */
+  payload_deferred?: boolean;
+  /** Runtime-only counts extracted while scanning metadata via cursor. Never persisted. */
+  payload_counts?: BackupSnapshotCounts;
 }
 
 export interface SyncProgress {

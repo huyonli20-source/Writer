@@ -92,6 +92,8 @@ export function mergeChapterPremise(
   return `${cleanCurrent}\n\n${cleanIncoming}`;
 }
 
+import { findVietnameseOccurrences } from './vietnameseSearch';
+
 export interface TextMatchRange {
   start: number;
   end: number;
@@ -100,13 +102,17 @@ export interface TextMatchRange {
 /**
  * Finds all non-overlapping literal occurrences of `query` inside `text`.
  * Avoids RegExp so special characters like `[`, `(`, `*` are matched safely verbatim.
+ * Set `accentInsensitive: true` to enable Vietnamese Smart Diacritics matching.
  */
 export function findTextOccurrences(
   text: string,
   query: string,
-  options?: { caseSensitive?: boolean },
+  options?: { caseSensitive?: boolean; accentInsensitive?: boolean },
 ): TextMatchRange[] {
   if (!text || query.length === 0) return [];
+  if (options?.accentInsensitive) {
+    return findVietnameseOccurrences(text, query, options);
+  }
   const caseSensitive = Boolean(options?.caseSensitive);
   const haystack = caseSensitive ? text : text.toLowerCase();
   const needle = caseSensitive ? query : query.toLowerCase();
@@ -142,7 +148,7 @@ export function replaceAllOccurrences(
   text: string,
   query: string,
   replacement: string,
-  options?: { caseSensitive?: boolean },
+  options?: { caseSensitive?: boolean; accentInsensitive?: boolean },
 ): { text: string; count: number } {
   const matches = findTextOccurrences(text, query, options);
   if (matches.length === 0) {

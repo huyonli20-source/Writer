@@ -5,11 +5,13 @@ export interface ChapterFindReplaceBarProps {
   query: string;
   replacement: string;
   caseSensitive: boolean;
+  accentInsensitive: boolean;
   matchesCount: number;
   activeIndex: number;
   onQueryChange: (next: string) => void;
   onReplacementChange: (next: string) => void;
   onToggleCaseSensitive: () => void;
+  onToggleAccentInsensitive: () => void;
   onNext: () => void;
   onPrev: () => void;
   onReplaceCurrent: () => void;
@@ -21,11 +23,13 @@ export const ChapterFindReplaceBar: React.FC<ChapterFindReplaceBarProps> = ({
   query,
   replacement,
   caseSensitive,
+  accentInsensitive,
   matchesCount,
   activeIndex,
   onQueryChange,
   onReplacementChange,
   onToggleCaseSensitive,
+  onToggleAccentInsensitive,
   onNext,
   onPrev,
   onReplaceCurrent,
@@ -52,8 +56,8 @@ export const ChapterFindReplaceBar: React.FC<ChapterFindReplaceBarProps> = ({
       aria-label="Tìm và thay thế trong chương"
       className="rounded-2xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] oled:border-[#2F2F2F] oled:bg-[#171717] p-2.5 space-y-2 animate-nf-fade-in"
     >
-      {/* Row 1: Find input, counter, Aa toggle, Prev/Next, Close */}
-      <div className="flex items-center gap-1.5 min-w-0">
+      {/* Row 1: Find input, counter, Aa & Đ/D toggles, Prev/Next, Close */}
+      <div className="flex items-center gap-1 min-w-0">
         <div className="flex-1 min-w-0 flex items-center gap-1.5 min-h-[40px] px-2.5 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#F4ECD8] dark:border-[#303030] dark:bg-[#141414] oled:border-[#2F2F2F] oled:bg-black focus-within:sepia:border-[#C89B54] focus-within:dark:border-[#3B82F6]">
           <Search className="w-3.5 h-3.5 shrink-0 text-[#6F5F4B] dark:text-[#9E9E9E]" />
           <input
@@ -91,13 +95,28 @@ export const ChapterFindReplaceBar: React.FC<ChapterFindReplaceBarProps> = ({
           aria-pressed={caseSensitive}
           aria-label="Phân biệt chữ hoa, chữ thường"
           title="Phân biệt chữ hoa, chữ thường"
-          className={`min-h-[38px] min-w-[38px] shrink-0 rounded-xl border text-xs font-mono font-semibold flex items-center justify-center nf-tap cursor-pointer transition-colors ${
+          className={`min-h-[38px] min-w-[34px] px-1.5 shrink-0 rounded-xl border text-[11px] font-mono font-semibold flex items-center justify-center nf-tap cursor-pointer transition-colors ${
             caseSensitive
               ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/18 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#60A5FA] oled:border-[#3B82F6] oled:bg-[#3B82F6]/22 oled:text-[#60A5FA]'
               : 'sepia:border-[#DDD0B3] sepia:bg-[#F4ECD8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#212121] dark:text-[#A1A1AA] oled:border-[#2F2F2F] oled:bg-[#212121] oled:text-[#A1A1AA]'
           }`}
         >
           Aa
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleAccentInsensitive}
+          aria-pressed={accentInsensitive}
+          aria-label="Tìm không dấu (Smart Diacritics)"
+          title="Bỏ dấu thông minh (Đ/D): gõ không dấu khớp cả có dấu"
+          className={`min-h-[38px] min-w-[34px] px-1.5 shrink-0 rounded-xl border text-[11px] font-mono font-semibold flex items-center justify-center nf-tap cursor-pointer transition-colors whitespace-nowrap ${
+            accentInsensitive
+              ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/18 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#60A5FA] oled:border-[#3B82F6] oled:bg-[#3B82F6]/22 oled:text-[#60A5FA]'
+              : 'sepia:border-[#DDD0B3] sepia:bg-[#F4ECD8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#212121] dark:text-[#A1A1AA] oled:border-[#2F2F2F] oled:bg-[#212121] oled:text-[#A1A1AA]'
+          }`}
+        >
+          Đ/D
         </button>
 
         <button

@@ -41,6 +41,7 @@ export interface ProjectSearchParams {
   projectTitle: string;
   query: string;
   caseSensitive?: boolean;
+  accentInsensitive?: boolean;
   targets: GlobalSearchTarget[];
   chapters: ChapterRecord[];
   arcs: ArcOutlineRecord[];
@@ -58,6 +59,7 @@ export interface CrossProjectSearchParams {
   };
   query: string;
   caseSensitive?: boolean;
+  accentInsensitive?: boolean;
   targets: GlobalSearchTarget[];
 }
 
@@ -74,6 +76,7 @@ export interface ApplyReplaceParams {
   query: string;
   replacement: string;
   caseSensitive?: boolean;
+  accentInsensitive?: boolean;
   selectedKeys: Set<string>;
   chapters: ChapterRecord[];
   arcs: ArcOutlineRecord[];
@@ -126,13 +129,14 @@ function collectFieldHits(
   fields: Array<{ label: string; value: string }>,
   query: string,
   caseSensitive: boolean,
+  accentInsensitive: boolean,
 ): { matchCount: number; snippets: GlobalSearchSnippet[] } {
   let matchCount = 0;
   const snippets: GlobalSearchSnippet[] = [];
 
   for (const field of fields) {
     if (!field.value) continue;
-    const ranges = findTextOccurrences(field.value, query, { caseSensitive });
+    const ranges = findTextOccurrences(field.value, query, { caseSensitive, accentInsensitive });
     if (ranges.length === 0) continue;
     matchCount += ranges.length;
     for (const r of ranges) {
@@ -152,6 +156,7 @@ export function searchInProjectData(params: ProjectSearchParams): GlobalSearchHi
   const query = params.query;
   if (!query || query.length === 0) return [];
   const caseSensitive = Boolean(params.caseSensitive);
+  const accentInsensitive = Boolean(params.accentInsensitive);
   const targetSet = new Set(params.targets);
   const results: GlobalSearchHitGroup[] = [];
 
@@ -165,6 +170,7 @@ export function searchInProjectData(params: ProjectSearchParams): GlobalSearchHi
         ],
         query,
         caseSensitive,
+        accentInsensitive,
       );
       if (matchCount === 0) continue;
       results.push({
@@ -192,6 +198,7 @@ export function searchInProjectData(params: ProjectSearchParams): GlobalSearchHi
         ],
         query,
         caseSensitive,
+        accentInsensitive,
       );
       if (matchCount === 0) continue;
       results.push({
@@ -224,6 +231,7 @@ export function searchInProjectData(params: ProjectSearchParams): GlobalSearchHi
         ],
         query,
         caseSensitive,
+        accentInsensitive,
       );
       if (matchCount === 0) continue;
       results.push({
@@ -279,6 +287,7 @@ export async function searchAcrossProjects(
       projectTitle: proj.title,
       query: params.query,
       caseSensitive: params.caseSensitive,
+      accentInsensitive: params.accentInsensitive,
       targets: params.targets,
       chapters,
       arcs,
@@ -313,6 +322,7 @@ export async function applyReplaceOnProjectData(
     query,
     replacement,
     caseSensitive = false,
+    accentInsensitive = false,
     selectedKeys,
     chapters,
     arcs,
@@ -340,9 +350,13 @@ export async function applyReplaceOnProjectData(
     const key = makeHitKey(project.id, 'chapter', ch.id);
     if (!selectedKeys.has(key)) return ch;
 
-    const titleRes = replaceAllOccurrences(ch.title ?? '', query, replacement, { caseSensitive });
+    const titleRes = replaceAllOccurrences(ch.title ?? '', query, replacement, {
+      caseSensitive,
+      accentInsensitive,
+    });
     const draftRes = replaceAllOccurrences(ch.human_final_draft ?? '', query, replacement, {
       caseSensitive,
+      accentInsensitive,
     });
     const count = titleRes.count + draftRes.count;
     if (count === 0) return ch;
@@ -364,8 +378,14 @@ export async function applyReplaceOnProjectData(
     const key = makeHitKey(project.id, 'arc', arc.id);
     if (!selectedKeys.has(key)) return arc;
 
-    const titleRes = replaceAllOccurrences(arc.title ?? '', query, replacement, { caseSensitive });
-    const rawRes = replaceAllOccurrences(arc.raw_md ?? '', query, replacement, { caseSensitive });
+    const titleRes = replaceAllOccurrences(arc.title ?? '', query, replacement, {
+      caseSensitive,
+      accentInsensitive,
+    });
+    const rawRes = replaceAllOccurrences(arc.raw_md ?? '', query, replacement, {
+      caseSensitive,
+      accentInsensitive,
+    });
     const count = titleRes.count + rawRes.count;
     if (count === 0) return arc;
 
@@ -395,21 +415,29 @@ export async function applyReplaceOnProjectData(
     const key = makeHitKey(project.id, 'codex', entry.id);
     if (!selectedKeys.has(key)) return entry;
 
-    const rName = replaceAllOccurrences(entry.name ?? '', query, replacement, { caseSensitive });
+    const rName = replaceAllOccurrences(entry.name ?? '', query, replacement, {
+      caseSensitive,
+      accentInsensitive,
+    });
     const rOneLine = replaceAllOccurrences(entry.one_line_index ?? '', query, replacement, {
       caseSensitive,
+      accentInsensitive,
     });
     const rPublic = replaceAllOccurrences(entry.public_layer ?? '', query, replacement, {
       caseSensitive,
+      accentInsensitive,
     });
     const rSecret = replaceAllOccurrences(entry.secret_layer ?? '', query, replacement, {
       caseSensitive,
+      accentInsensitive,
     });
     const rVoice = replaceAllOccurrences(entry.voice_speech ?? '', query, replacement, {
       caseSensitive,
+      accentInsensitive,
     });
     const rState = replaceAllOccurrences(entry.current_state ?? '', query, replacement, {
       caseSensitive,
+      accentInsensitive,
     });
     const count =
       rName.count + rOneLine.count + rPublic.count + rSecret.count + rVoice.count + rState.count;

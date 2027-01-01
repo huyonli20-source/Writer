@@ -12,7 +12,19 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'fonts/lora-vietnamese-400.woff2',
+          'fonts/lora-latin-400.woff2',
+          'fonts/lora-vietnamese-400-italic.woff2',
+          'fonts/lora-latin-400-italic.woff2',
+          'fonts/lora-vietnamese-600.woff2',
+          'fonts/lora-latin-600.woff2',
+        ],
         manifest: {
           id: '/',
           name: 'NovelForge — Phòng Viết Truyện AI',
@@ -103,6 +115,9 @@ export default defineConfig(() => {
         },
       },
     ],
+    worker: {
+      format: 'es' as const,
+    },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'idb'],
     },

@@ -38,6 +38,7 @@ import type {
   RuleDocRecord,
   StudioSettings,
 } from '../../types/database';
+import { includesVietnamese } from '../../utils/vietnameseSearch';
 import { createUuid } from '../../utils/uuid';
 import { CleanMarkdownViewer } from '../ui/CleanMarkdownViewer';
 import { DriveFilePickerPanel } from './DriveFilePickerPanel';
@@ -171,16 +172,16 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
   );
 
   const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     return skillItems.filter((item) => {
       if (filter === 'pipeline' && item.isMaintenance) return false;
       if (filter === 'maintenance' && !item.isMaintenance) return false;
       if (!q) return true;
       return (
-        item.key.toLowerCase().includes(q) ||
-        item.label.toLowerCase().includes(q) ||
-        item.title.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q)
+        includesVietnamese(item.key, q) ||
+        includesVietnamese(item.label, q) ||
+        includesVietnamese(item.title, q) ||
+        includesVietnamese(item.description, q)
       );
     });
   }, [skillItems, filter, searchQuery]);

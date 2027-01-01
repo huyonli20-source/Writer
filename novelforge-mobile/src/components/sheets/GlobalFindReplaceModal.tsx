@@ -44,6 +44,7 @@ export interface GlobalFindReplaceModalProps {
     query: string;
     replacement: string;
     caseSensitive: boolean;
+    accentInsensitive?: boolean;
     selectedHits: GlobalSearchHitGroup[];
   }) => Promise<void>;
 }
@@ -76,6 +77,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
   const [query, setQuery] = useState('');
   const [replacement, setReplacement] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
+  const [accentInsensitive, setAccentInsensitive] = useState(true);
   const [targets, setTargets] = useState<GlobalSearchTarget[]>(['chapters']);
   const [crossReplaceUnlocked, setCrossReplaceUnlocked] = useState(false);
 
@@ -106,7 +108,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
     }
     setVisibleLimit(RESULT_PAGE_SIZE);
     setConfirmStep(0);
-  }, [open, scope, query, caseSensitive, targets]);
+  }, [open, scope, query, caseSensitive, accentInsensitive, targets]);
 
   useEffect(() => {
     if (scope !== 'all') {
@@ -123,12 +125,24 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
       projectTitle: activeProject.title,
       query,
       caseSensitive,
+      accentInsensitive,
       targets,
       chapters,
       arcs,
       codexEntries,
     });
-  }, [open, scope, query, caseSensitive, targets, activeProject, chapters, arcs, codexEntries]);
+  }, [
+    open,
+    scope,
+    query,
+    caseSensitive,
+    accentInsensitive,
+    targets,
+    activeProject,
+    chapters,
+    arcs,
+    codexEntries,
+  ]);
 
   // Cross-project debounced search
   useEffect(() => {
@@ -148,6 +162,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
           activeData: { chapters, arcs, codexEntries },
           query,
           caseSensitive,
+          accentInsensitive,
           targets,
         });
         if (!cancelled) {
@@ -173,6 +188,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
     codexEntries,
     query,
     caseSensitive,
+    accentInsensitive,
     targets,
   ]);
 
@@ -246,6 +262,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
         query,
         replacement,
         caseSensitive,
+        accentInsensitive,
         selectedHits,
       });
       setConfirmStep(0);
@@ -439,6 +456,20 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
             >
               Aa
             </button>
+            <button
+              type="button"
+              onClick={() => setAccentInsensitive((v) => !v)}
+              title="Bỏ dấu thông minh (Đ/D): gõ không dấu khớp cả có dấu"
+              aria-label="Tìm không dấu (Smart Diacritics)"
+              aria-pressed={accentInsensitive}
+              className={`min-h-[30px] px-2 rounded-lg font-mono text-[11px] font-bold border nf-tap cursor-pointer shrink-0 whitespace-nowrap ${
+                accentInsensitive
+                  ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD]'
+                  : 'sepia:border-[#DDD0B3] sepia:text-[#6F5F4B] dark:border-[#333333] dark:text-[#A1A1AA]'
+              }`}
+            >
+              Đ/D
+            </button>
           </div>
 
           {/* Target Chips */}
@@ -619,7 +650,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
               <p className="font-medium text-[#231B12] dark:text-white">
                 Nhập từ khóa để bắt đầu quét toàn văn
               </p>
-              <p>Hỗ trợ tìm chính xác tiếng Việt có dấu, không tốn token AI.</p>
+              <p>Hỗ trợ tìm tiếng Việt không dấu thông minh (Đ/D), không tốn token AI.</p>
             </div>
           ) : crossLoading && scope === 'all' ? (
             <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#6F5F4B] dark:text-[#A1A1AA]">

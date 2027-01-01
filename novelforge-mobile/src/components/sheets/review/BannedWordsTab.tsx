@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { compileStructuredRulesForDoc, extractRawLiteralFromPattern } from '../../../engines/ruleDocParser';
+import { includesVietnamese } from '../../../utils/vietnameseSearch';
 import type { RuleDocRecord, StructuredRuleItem } from '../../../types/database';
 
 export type BannedWordsFilter =
@@ -161,7 +162,7 @@ export const BannedWordsTab: React.FC<BannedWordsTabProps> = ({
     };
   }, [activeRules, disabledTerms.length, ignoredTerms.length]);
 
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
 
   const filteredRules = useMemo(() => {
     if (filter === 'disabled' || filter === 'ignored') return [];
@@ -171,24 +172,25 @@ export const BannedWordsTab: React.FC<BannedWordsTabProps> = ({
       if (filter === 'no_rep' && mode !== 'warn_only') return false;
       if (filter === 'delete' && mode !== 'delete') return false;
       if (!q) return true;
-      const term = getRuleTerm(r).toLowerCase();
-      const reps = (r.replacements ?? []).join(' ').toLowerCase();
-      const label = (r.label || '').toLowerCase();
-      const code = (r.code || '').toLowerCase();
-      return term.includes(q) || reps.includes(q) || label.includes(q) || code.includes(q);
+      return (
+        includesVietnamese(getRuleTerm(r), q) ||
+        includesVietnamese((r.replacements ?? []).join(' '), q) ||
+        includesVietnamese(r.label || '', q) ||
+        includesVietnamese(r.code || '', q)
+      );
     });
   }, [activeRules, filter, q]);
 
   const filteredDisabledTerms = useMemo(() => {
     const clean = disabledTerms.map((t) => t.trim()).filter(Boolean);
     if (!q) return clean;
-    return clean.filter((t) => t.toLowerCase().includes(q));
+    return clean.filter((t) => includesVietnamese(t, q));
   }, [disabledTerms, q]);
 
   const filteredIgnoredTerms = useMemo(() => {
     const clean = ignoredTerms.map((t) => t.trim()).filter(Boolean);
     if (!q) return clean;
-    return clean.filter((t) => t.toLowerCase().includes(q));
+    return clean.filter((t) => includesVietnamese(t, q));
   }, [ignoredTerms, q]);
 
   const openAddForm = () => {

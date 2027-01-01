@@ -18,17 +18,17 @@ import {
   computeBridgeExcerpt,
   computeRetentionRate,
   countWords,
-  runTier1Lint,
 } from './engines/tier1Linter';
-import { useChapterAutoSave } from './hooks/useChapterAutoSave';
+import { readDraftRescueMap, useChapterAutoSave } from './hooks/useChapterAutoSave';
 import { useFreeChat } from './hooks/useFreeChat';
 import { usePipelineController } from './hooks/usePipelineController';
 import { useProjectManager } from './hooks/useProjectManager';
+import { useTier1LintWorker } from './hooks/useTier1LintWorker';
 import { useVaultCrudHandlers } from './hooks/useVaultCrudHandlers';
 import { useVirtualKeyboardOpen } from './hooks/useVirtualKeyboardOpen';
 import { useWorkspaceImportHandlers } from './hooks/useWorkspaceImportHandlers';
 import type { IndexedDBAdapter } from './storage/IndexedDBAdapter';
-import type { StorageAdapter } from './storage/StorageAdapter';
+import { toDeferredBackupSnapshot, type StorageAdapter } from './storage/StorageAdapter';
 import type {
   ArcOutlineRecord,
   BackupSnapshotRecord,
@@ -189,7 +189,10 @@ function loadSettings(): StudioSettings {
           ? 'sepia'
           : 'dark';
     const migratedSize: StudioSettings['readerFontSize'] =
-      parsed.readerFontSize === 17 || parsed.readerFontSize === 18 || parsed.readerFontSize === 19
+      parsed.readerFontSize === 16 ||
+      parsed.readerFontSize === 17 ||
+      parsed.readerFontSize === 18 ||
+      parsed.readerFontSize === 19
         ? parsed.readerFontSize
         : defaults.readerFontSize;
 
@@ -354,6 +357,10 @@ export default function App() {
   const adapterRef = useRef<StorageAdapter | null>(null);
   const localAdapterRef = useRef<IndexedDBAdapter | null>(null);
   const projectLoadSeqRef = useRef(0);
+  const chapterHydrateSeqRef = useRef(0);
+  const chaptersHydratePromiseRef = useRef<Promise<ChapterRecord[]> | null>(null);
+  const chaptersRef = useRef<ChapterRecord[]>(chapters);
+  chaptersRef.current = chapters;
 
   const activeChapter = useMemo(
     () => chapters.find((c) => c.id === activeChapterId) ?? chapters[0] ?? null,
@@ -402,23 +409,56 @@ export default function App() {
   const loadProjectData = useCallback(
     async (activeAdapter: StorageAdapter, activeProject: ProjectRecord) => {
       const seq = ++projectLoadSeqRef.current;
+      chaptersHydratePromiseRef.current = null;
       const [
         loadedRuleDocs,
         loadedCodex,
         loadedKnowledge,
         loadedRpg,
         loadedArcs,
-        loadedChapters,
+        loadedChaptersRaw,
       ] = await Promise.all([
         activeAdapter.getRuleDocs(activeProject.id),
         activeAdapter.getCodexEntries(activeProject.id),
         activeAdapter.getKnowledgeMatrix(activeProject.id),
         activeAdapter.getRpgStates(activeProject.id),
         activeAdapter.getArcOutlines(activeProject.id),
-        activeAdapter.getChapters(activeProject.id),
+        activeAdapter.getChapterMetas
+          ? activeAdapter.getChapterMetas(activeProject.id)
+          : activeAdapter.getChapters(activeProject.id),
       ]);
 
       if (projectLoadSeqRef.current !== seq) return;
+
+      const defaultChapter =
+        loadedChaptersRaw.find((c) => c.chapter_num === activeProject.current_chapter) ??
+        loadedChaptersRaw[loadedChaptersRaw.length - 1];
+
+      // Hydrate active chapter body + any chapters belonging to this project that have pending draft rescue entries
+      let loadedChapters = loadedChaptersRaw;
+      if (activeAdapter.getChapterById) {
+        const rescueMap = readDraftRescueMap();
+        const idsToHydrate = new Set<string>();
+        if (defaultChapter?.body_deferred) {
+          idsToHydrate.add(defaultChapter.id);
+        }
+        for (const ch of loadedChaptersRaw) {
+          if (ch.body_deferred && rescueMap[ch.id]) {
+            idsToHydrate.add(ch.id);
+          }
+        }
+        if (idsToHydrate.size > 0) {
+          const fullRecords = await Promise.all(
+            Array.from(idsToHydrate).map((id) => activeAdapter.getChapterById!(id)),
+          );
+          if (projectLoadSeqRef.current !== seq) return;
+          const fullMap = new Map<string, ChapterRecord>();
+          for (const rec of fullRecords) {
+            if (rec) fullMap.set(rec.id, rec);
+          }
+          loadedChapters = loadedChaptersRaw.map((ch) => fullMap.get(ch.id) ?? ch);
+        }
+      }
 
       const hydratedChapters = recoverChapters(loadedChapters, activeAdapter);
 
@@ -429,10 +469,6 @@ export default function App() {
       setRpgStates(loadedRpg);
       setArcs(loadedArcs);
       setChapters(hydratedChapters);
-
-      const defaultChapter =
-        hydratedChapters.find((c) => c.chapter_num === activeProject.current_chapter) ??
-        hydratedChapters[hydratedChapters.length - 1];
       setActiveChapterId(defaultChapter?.id ?? '');
 
       try {
@@ -450,14 +486,16 @@ export default function App() {
       Promise.all([
         activeAdapter.getCodexHistory(activeProject.id),
         activeAdapter.getHumanEditDiffs(activeProject.id),
-        activeAdapter.getBackupSnapshots(activeProject.id),
+        activeAdapter.getBackupSnapshotMetas
+          ? activeAdapter.getBackupSnapshotMetas(activeProject.id)
+          : activeAdapter.getBackupSnapshots(activeProject.id),
         activeAdapter.getPipelineRuns(activeProject.id),
       ])
         .then(([loadedHistory, loadedDiffs, loadedBackups, loadedRuns]) => {
           if (projectLoadSeqRef.current !== seq) return;
           setCodexHistory(loadedHistory);
           setHumanEditDiffs(loadedDiffs);
-          setBackupSnapshots(loadedBackups.slice(0, 20));
+          setBackupSnapshots(loadedBackups.slice(0, 20).map(toDeferredBackupSnapshot));
           setPipelineRuns(loadedRuns);
         })
         .catch((bgErr) => {
@@ -467,6 +505,64 @@ export default function App() {
     },
     [recoverChapters],
   );
+
+  const selectAndHydrateChapter = useCallback(
+    (chapterId: string) => {
+      void flushPendingChapterSaves();
+      setActiveChapterId(chapterId);
+      const target = chaptersRef.current.find((c) => c.id === chapterId);
+      const adapter = adapterRef.current;
+      if (!target || !target.body_deferred || !adapter?.getChapterById) return;
+      const seq = ++chapterHydrateSeqRef.current;
+      const projectSeq = projectLoadSeqRef.current;
+      void adapter
+        .getChapterById(chapterId)
+        .then((full) => {
+          if (!full) return;
+          if (projectLoadSeqRef.current !== projectSeq) return;
+          if (chapterHydrateSeqRef.current !== seq) return;
+          setChapters((prev) =>
+            prev.map((c) => (c.id === full.id && c.body_deferred ? full : c)),
+          );
+        })
+        .catch((err) => {
+          console.warn('Failed to hydrate chapter body:', err);
+        });
+    },
+    [flushPendingChapterSaves],
+  );
+
+  const ensureAllChaptersHydrated = useCallback(async (): Promise<ChapterRecord[]> => {
+    const adapter = adapterRef.current;
+    const currentProject = project;
+    if (!adapter || !currentProject) return chaptersRef.current;
+    const hasDeferred = chaptersRef.current.some((c) => c.body_deferred);
+    if (!hasDeferred) return chaptersRef.current;
+    if (chaptersHydratePromiseRef.current) return chaptersHydratePromiseRef.current;
+
+    const projectSeq = projectLoadSeqRef.current;
+    const promise = adapter
+      .getChapters(currentProject.id)
+      .then((allFull) => {
+        if (projectLoadSeqRef.current !== projectSeq) return chaptersRef.current;
+        const fullMap = new Map(allFull.map((c) => [c.id, c]));
+        const merged = chaptersRef.current.map((existing) =>
+          existing.body_deferred ? (fullMap.get(existing.id) ?? existing) : existing,
+        );
+        setChapters((prev) =>
+          prev.map((existing) =>
+            existing.body_deferred ? (fullMap.get(existing.id) ?? existing) : existing,
+          ),
+        );
+        return merged;
+      })
+      .finally(() => {
+        chaptersHydratePromiseRef.current = null;
+      });
+
+    chaptersHydratePromiseRef.current = promise;
+    return promise;
+  }, [project]);
 
   const hydrateWorkspace = useCallback(
     async (targetSettings: StudioSettings) => {
@@ -643,6 +739,56 @@ export default function App() {
     showToast,
   });
 
+  const quickCharacters = useMemo<Array<{ code: string; name: string }>>(() => {
+    const out: Array<{ code: string; name: string }> = [];
+    const seen = new Set<string>();
+    const byCode = new Map<string, CodexEntry>();
+    for (const entry of codexEntries) {
+      byCode.set(entry.code.trim().toUpperCase(), entry);
+    }
+
+    const pushCode = (rawCode?: string) => {
+      if (!rawCode || out.length >= 6) return;
+      const key = rawCode.trim().toUpperCase();
+      if (!key || seen.has(key)) return;
+      const entry = byCode.get(key);
+      if (!entry || entry.category !== 'character' || !entry.name?.trim()) return;
+      seen.add(key);
+      out.push({ code: entry.code, name: entry.name.trim() });
+    };
+
+    if (povCharacter?.name?.trim()) {
+      const key = povCharacter.code.trim().toUpperCase();
+      seen.add(key);
+      out.push({ code: povCharacter.code, name: povCharacter.name.trim() });
+    }
+
+    for (const card of activeChapter?.outline_json?.scene_cards ?? []) {
+      for (const code of card.codex_codes ?? []) {
+        pushCode(code);
+      }
+    }
+
+    for (const code of activeRun?.checkpoint_data?.pinned_codex_codes ?? []) {
+      pushCode(code);
+    }
+
+    if (out.length < 4) {
+      for (const entry of codexEntries) {
+        if (out.length >= 6) break;
+        if (entry.category === 'character' && entry.status === 'active' && entry.name?.trim()) {
+          const key = entry.code.trim().toUpperCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push({ code: entry.code, name: entry.name.trim() });
+          }
+        }
+      }
+    }
+
+    return out.slice(0, 6);
+  }, [codexEntries, povCharacter, activeChapter?.outline_json?.scene_cards, activeRun?.checkpoint_data?.pinned_codex_codes]);
+
   const freeChat = useFreeChat({
     project,
     chapter: activeChapter,
@@ -724,14 +870,22 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [activeChapter?.id, activeChapter?.human_final_draft]);
 
-  const lintReport = useMemo(
-    () =>
-      runTier1Lint(debouncedLintText, ruleDocs, activeToneKey, {
-        enableSystemBracketLint,
-        ignoredTerms: ignoredLintTerms,
-        disabledTerms: disabledLintTerms,
-      }),
-    [debouncedLintText, ruleDocs, activeToneKey, enableSystemBracketLint, ignoredLintTerms, disabledLintTerms],
+  useEffect(() => {
+    if (activeSheet === 'skills' || importHubOpen || Boolean(driveBatchConfig)) {
+      void ensureAllChaptersHydrated();
+    }
+  }, [activeSheet, importHubOpen, driveBatchConfig, ensureAllChaptersHydrated]);
+
+  const lintReport = useTier1LintWorker(
+    debouncedLintText,
+    ruleDocs,
+    activeToneKey,
+    {
+      enableSystemBracketLint,
+      ignoredTerms: ignoredLintTerms,
+      disabledTerms: disabledLintTerms,
+    },
+    activeChapter?.id,
   );
 
   const handleApplySingleFix = useCallback(
@@ -782,7 +936,7 @@ export default function App() {
       activeArcOutline: activeArc,
       chapter: activeChapter,
     });
-    setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+    setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
 
     const res = applyDeterministicPatches(
       activeChapter.human_final_draft || '',
@@ -1025,7 +1179,7 @@ export default function App() {
         allChapters: chapters,
       });
 
-      setBackupSnapshots((prev) => [result.snapshot, ...prev].slice(0, 20));
+      setBackupSnapshots((prev) => [toDeferredBackupSnapshot(result.snapshot), ...prev].slice(0, 20));
       setCodexEntries(result.updatedCodex);
       setKnowledgeMatrix(result.updatedKnowledge);
       if (result.updatedRpg) {
@@ -1105,7 +1259,7 @@ export default function App() {
       activeArcOutline: activeArc,
       chapter: activeChapter,
     });
-    setBackupSnapshots((prev) => [snap, ...prev].slice(0, 20));
+    setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
 
     const humanText = activeChapter.human_final_draft || '';
     const aiText = activeChapter.ai_clean_draft || humanText;
@@ -1272,8 +1426,9 @@ export default function App() {
 
   const handleOpenGlobalSearch = useCallback(async () => {
     await flushPendingChapterSaves();
+    await ensureAllChaptersHydrated();
     setGlobalSearchOpen(true);
-  }, [flushPendingChapterSaves]);
+  }, [flushPendingChapterSaves, ensureAllChaptersHydrated]);
 
   const handleJumpToSearchHit = useCallback(
     async (hit: GlobalSearchHitGroup) => {
@@ -1283,7 +1438,7 @@ export default function App() {
         await handleSelectProject(hit.projectId);
       }
       if (hit.targetType === 'chapter') {
-        setActiveChapterId(hit.recordId);
+        selectAndHydrateChapter(hit.recordId);
         setActiveSheet('write');
       } else if (hit.targetType === 'arc') {
         setVaultSubTab('arcs');
@@ -1294,7 +1449,7 @@ export default function App() {
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
     },
-    [flushPendingChapterSaves, project, handleSelectProject],
+    [flushPendingChapterSaves, project, handleSelectProject, selectAndHydrateChapter],
   );
 
   const handleExecuteGlobalReplace = useCallback(
@@ -1303,10 +1458,12 @@ export default function App() {
       query: string;
       replacement: string;
       caseSensitive: boolean;
+      accentInsensitive?: boolean;
       selectedHits: GlobalSearchHitGroup[];
     }) => {
       if (!adapterRef.current || !project) return;
       await flushPendingChapterSaves();
+      const hydratedCurrentChapters = await ensureAllChaptersHydrated();
       const adapter = adapterRef.current;
 
       const keysByProject = new Map<string, Set<string>>();
@@ -1327,8 +1484,9 @@ export default function App() {
             query: payload.query,
             replacement: payload.replacement,
             caseSensitive: payload.caseSensitive,
+            accentInsensitive: payload.accentInsensitive,
             selectedKeys: keySet,
-            chapters,
+            chapters: hydratedCurrentChapters,
             arcs,
             codexEntries,
             knowledgeMatrix,
@@ -1342,7 +1500,9 @@ export default function App() {
             setArcs(res.updatedArcs);
             setCodexEntries(res.updatedCodex);
             if (res.snapshot) {
-              setBackupSnapshots((prev) => [res.snapshot!, ...prev].slice(0, 20));
+              setBackupSnapshots((prev) =>
+                [toDeferredBackupSnapshot(res.snapshot!), ...prev].slice(0, 20),
+              );
             }
             totalUpdatedItems += res.updatedCount;
             totalReplacements += res.totalReplacements;
@@ -1365,6 +1525,7 @@ export default function App() {
             query: payload.query,
             replacement: payload.replacement,
             caseSensitive: payload.caseSensitive,
+            accentInsensitive: payload.accentInsensitive,
             selectedKeys: keySet,
             chapters: pChapters,
             arcs: pArcs,
@@ -1390,7 +1551,7 @@ export default function App() {
       project,
       projects,
       flushPendingChapterSaves,
-      chapters,
+      ensureAllChaptersHydrated,
       arcs,
       codexEntries,
       knowledgeMatrix,
@@ -1608,12 +1769,12 @@ export default function App() {
               prevChapter={adjacentChapters.prevChapter}
               nextChapter={adjacentChapters.nextChapter}
               onSelectChapter={(chapterId) => {
-                void flushPendingChapterSaves();
-                setActiveChapterId(chapterId);
+                selectAndHydrateChapter(chapterId);
               }}
               focusMode={isFocusMode}
               onFocusModeChange={setIsFocusMode}
               hasBottomNav={showBottomNav}
+              quickCharacters={quickCharacters}
             />
           </main>
         </>
@@ -1730,8 +1891,7 @@ export default function App() {
                   chapters={chapters}
                   activeChapterId={activeChapter.id}
                   onSelectChapter={(id) => {
-                    void flushPendingChapterSaves();
-                    setActiveChapterId(id);
+                    selectAndHydrateChapter(id);
                     setActiveSheet('write');
                   }}
                   onCreateChapter={handleCreateChapter}
@@ -1768,9 +1928,9 @@ export default function App() {
                   rpgState={activeRpgState}
                   codexHistory={codexHistory}
                   chapters={chapters}
+                  onExpandCodexEntry={() => void ensureAllChaptersHydrated()}
                   onJumpToChapter={(chapterId) => {
-                    void flushPendingChapterSaves();
-                    setActiveChapterId(chapterId);
+                    selectAndHydrateChapter(chapterId);
                     setActiveSheet('write');
                   }}
                   backupSnapshots={backupSnapshots}
@@ -1856,8 +2016,7 @@ export default function App() {
             statsMap={projectStatsMap}
             recentChapters={recentChapters}
             onOpenChapter={(chapterId) => {
-              void flushPendingChapterSaves();
-              setActiveChapterId(chapterId);
+              selectAndHydrateChapter(chapterId);
               setActiveSheet('write');
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
@@ -1963,8 +2122,7 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'auto' });
         }}
         onSelectChapter={(chapterId) => {
-          void flushPendingChapterSaves();
-          setActiveChapterId(chapterId);
+          selectAndHydrateChapter(chapterId);
           setActiveSheet('write');
           window.scrollTo({ top: 0, behavior: 'auto' });
         }}

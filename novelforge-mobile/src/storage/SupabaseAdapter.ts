@@ -202,10 +202,55 @@ export class SupabaseAdapter implements StorageAdapter {
     return (data || []) as ChapterRecord[];
   }
 
+  async getChapterMetas(projectId: string): Promise<ChapterRecord[]> {
+    const { data, error } = await this.client
+      .from('chapters')
+      .select('id,project_id,arc_code,chapter_num,title,status,outline_json,summary_short,no_repeat_checklist,bridge_excerpt,delta_log,word_count,locked_at')
+      .eq('project_id', ensureUuid(projectId))
+      .order('chapter_num', { ascending: false });
+    if (error) throw new Error(error.message);
+    return ((data || []) as Array<Partial<ChapterRecord>>).map((row) => ({
+      ...(row as ChapterRecord),
+      scenes_json: [],
+      ai_clean_draft: '',
+      human_final_draft: '',
+      body_deferred: true,
+    }));
+  }
+
+  async getChapterById(chapterId: string): Promise<ChapterRecord | null> {
+    const { data, error } = await this.client
+      .from('chapters')
+      .select('*')
+      .eq('id', ensureUuid(chapterId))
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data as ChapterRecord | null) ?? null;
+  }
+
   async saveChapter(chapter: ChapterRecord): Promise<void> {
     const user_id = await this.uid();
+    const { body_deferred, ...cleanChapter } = chapter;
+    if (body_deferred) {
+      const existing = await this.getChapterById(cleanChapter.id);
+      if (!existing) return;
+      const { error } = await this.client.from('chapters').upsert(
+        {
+          ...cleanChapter,
+          human_final_draft: existing.human_final_draft,
+          ai_clean_draft: existing.ai_clean_draft,
+          scenes_json: existing.scenes_json,
+          id: ensureUuid(cleanChapter.id),
+          project_id: ensureUuid(cleanChapter.project_id),
+          user_id,
+        },
+        { onConflict: 'project_id,chapter_num' },
+      );
+      if (error) throw new Error(error.message);
+      return;
+    }
     const { error } = await this.client.from('chapters').upsert(
-      { ...chapter, id: ensureUuid(chapter.id), project_id: ensureUuid(chapter.project_id), user_id },
+      { ...cleanChapter, id: ensureUuid(cleanChapter.id), project_id: ensureUuid(cleanChapter.project_id), user_id },
       { onConflict: 'project_id,chapter_num' },
     );
     if (error) throw new Error(error.message);
@@ -257,12 +302,54 @@ export class SupabaseAdapter implements StorageAdapter {
     return (data || []) as BackupSnapshotRecord[];
   }
 
+  async getBackupSnapshotMetas(projectId: string): Promise<BackupSnapshotRecord[]> {
+    const { data, error } = await this.client
+      .from('backup_snapshots')
+      .select('id,project_id,trigger_reason,chapter_num,created_at,payload')
+      .eq('project_id', ensureUuid(projectId))
+      .order('created_at', { ascending: false });
+    if (error) throw new Error(error.message);
+    return ((data || []) as BackupSnapshotRecord[]).map((val) => ({
+      id: val.id,
+      project_id: val.project_id,
+      trigger_reason: val.trigger_reason,
+      chapter_num: val.chapter_num,
+      created_at: val.created_at,
+      payload: {
+        codex_entries: [],
+        knowledge_matrix: [],
+        rpg_state: [],
+        active_arc_outline: null,
+      },
+      payload_deferred: true,
+      payload_counts: {
+        codex: val.payload?.codex_entries?.length ?? 0,
+        knowledge: val.payload?.knowledge_matrix?.length ?? 0,
+        rpg: val.payload?.rpg_state?.length ?? 0,
+      },
+    }));
+  }
+
+  async getBackupSnapshotById(snapshotId: string): Promise<BackupSnapshotRecord | null> {
+    const { data, error } = await this.client
+      .from('backup_snapshots')
+      .select('*')
+      .eq('id', ensureUuid(snapshotId))
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data as BackupSnapshotRecord | null) ?? null;
+  }
+
   async saveBackupSnapshot(snapshot: BackupSnapshotRecord): Promise<void> {
+    const { payload_deferred, payload_counts: _counts, ...cleanSnapshot } = snapshot;
+    if (payload_deferred) {
+      return;
+    }
     const user_id = await this.uid();
     const { error } = await this.client.from('backup_snapshots').upsert({
-      ...snapshot,
-      id: ensureUuid(snapshot.id),
-      project_id: ensureUuid(snapshot.project_id),
+      ...cleanSnapshot,
+      id: ensureUuid(cleanSnapshot.id),
+      project_id: ensureUuid(cleanSnapshot.project_id),
       user_id,
     });
     if (error) throw new Error(error.message);

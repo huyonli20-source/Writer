@@ -126,7 +126,7 @@ export const FreeChatThread: React.FC<FreeChatThreadProps> = ({
         return (
           <div
             key={msg.id}
-            className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+            className={`nf-cv-bubble flex ${isUser ? 'justify-end' : 'justify-start'}`}
           >
             <div
               className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-[14px] leading-[1.7] space-y-2.5 ${

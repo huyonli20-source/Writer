@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ArcOutlineRecord, ChapterRecord } from '../../../types/database';
+import { includesVietnamese } from '../../../utils/vietnameseSearch';
 import { HorizontalChipBar } from '../../ui/MobilePrimitives';
 
 type ChapterStatusFilter = 'all' | 'writing' | 'reviewing' | 'locked' | 'unassigned';
@@ -119,16 +120,14 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
       if (statusFilter === 'unassigned' && arcCodeSet.has(ch.arc_code)) return false;
 
       if (!q) return true;
-      const title = (ch.title || '').toLowerCase();
-      const summary = (ch.summary_short || '').toLowerCase();
       const numStr = String(ch.chapter_num);
       const chLabel = `ch.${numStr}`;
       return (
         numStr.includes(qDigits || q) ||
-        chLabel.includes(q) ||
-        title.includes(q) ||
-        summary.includes(q) ||
-        (ch.arc_code || '').toLowerCase().includes(q)
+        includesVietnamese(chLabel, q) ||
+        includesVietnamese(ch.title || '', searchQuery) ||
+        includesVietnamese(ch.summary_short || '', searchQuery) ||
+        includesVietnamese(ch.arc_code || '', searchQuery)
       );
     });
 
@@ -404,7 +403,7 @@ export const ChaptersBinderTab: React.FC<ChaptersBinderTabProps> = ({
             return (
               <div
                 key={ch.id}
-                className={`px-3.5 py-3 transition-colors ${
+                className={`nf-cv-row px-3.5 py-3 transition-colors ${
                   isActive
                     ? 'sepia:bg-[#C89B54]/14 dark:bg-[#2A2A2A]/75 oled:bg-[#1A1A1A]'
                     : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.02]'
