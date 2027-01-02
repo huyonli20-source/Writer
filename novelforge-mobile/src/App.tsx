@@ -289,6 +289,9 @@ function loadSettings(): StudioSettings {
 
 export default function App() {
   const [settings, setSettings] = useState<StudioSettings>(loadSettings);
+  const [effectiveStorageMode, setEffectiveStorageMode] = useState<'local' | 'cloud'>(
+    settings.storageMode,
+  );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -327,6 +330,13 @@ export default function App() {
   }>({ open: false, mode: 'file_01' });
   const [driveBatchConfig, setDriveBatchConfig] = useState<DriveBridgeConfig | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [focusArcRequest, setFocusArcRequest] = useState<{ arcId: string; nonce: number } | null>(
+    null,
+  );
+  const [focusEntryRequest, setFocusEntryRequest] = useState<{
+    entryId: string;
+    nonce: number;
+  } | null>(null);
   const [focusedLintMatchId, setFocusedLintMatchId] = useState<string | null>(null);
   const [hideTopBar, setHideTopBar] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
@@ -404,7 +414,7 @@ export default function App() {
     adapterRef,
     activeChapter,
     chapters,
-    storageMode: settings.storageMode,
+    storageMode: effectiveStorageMode,
     setChapters,
   });
 
@@ -648,6 +658,7 @@ export default function App() {
         localAdapterRef.current = localAdapter;
 
         let activeAdapter: StorageAdapter = localAdapter;
+        let fellBackToLocal = false;
         if (
           targetSettings.storageMode === 'cloud' &&
           targetSettings.supabase.url &&
@@ -661,9 +672,14 @@ export default function App() {
           } catch (cloudErr) {
             console.warn('Cloud init fallback to IndexedDB:', cloudErr);
             activeAdapter = localAdapter;
+            fellBackToLocal = true;
           }
         }
         adapterRef.current = activeAdapter;
+        setEffectiveStorageMode(activeAdapter.mode);
+        if (fellBackToLocal) {
+          showToast('Không kết nối được Đám mây — đang dùng bộ nhớ trên máy.');
+        }
 
         const loadedProjects = await activeAdapter.getProjects();
         setProjects(loadedProjects);
@@ -690,7 +706,7 @@ export default function App() {
         setLoading(false);
       }
     },
-    [loadProjectData],
+    [loadProjectData, showToast],
   );
 
   useEffect(() => {
@@ -869,6 +885,7 @@ export default function App() {
     ruleDocs,
     codexEntries,
     settings,
+    onTelemetryLog: handleInlineEditTelemetryLog,
   });
 
   const [agentStudioMode, setAgentStudioMode] = useState<'pipeline' | 'free_chat'>('pipeline');
@@ -1325,71 +1342,83 @@ export default function App() {
     ],
   );
 
-  const handleLockChapter = useCallback(async () => {
-    if (!activeChapter || !project || !adapterRef.current) return;
-    const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
-    const snap = await createAtomicBackupSnapshot(adapterRef.current, {
-      projectId: project.id,
-      triggerReason: `pre_lockin_ch${activeChapter.chapter_num}`,
-      chapterNum: activeChapter.chapter_num,
+  const handleLockChapter = useCallback(
+    async (
+      metaOverride?: Partial<Pick<ChapterRecord, 'summary_short' | 'no_repeat_checklist'>>,
+    ) => {
+      if (!activeChapter || !project || !adapterRef.current) return;
+      const { createAtomicBackupSnapshot } = await import('./engines/backupVault');
+      const snap = await createAtomicBackupSnapshot(adapterRef.current, {
+        projectId: project.id,
+        triggerReason: `pre_lockin_ch${activeChapter.chapter_num}`,
+        chapterNum: activeChapter.chapter_num,
+        codexEntries,
+        knowledgeMatrix,
+        rpgStates,
+        activeArcOutline: activeArc,
+        chapter: activeChapter,
+      });
+      setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
+
+      const humanText = activeChapter.human_final_draft || '';
+      const aiText = activeChapter.ai_clean_draft || humanText;
+      const bridge = computeBridgeExcerpt(humanText);
+      const retention = computeRetentionRate(aiText, humanText);
+
+      const diffRecord: HumanEditDiffRecord = {
+        id: createUuid(),
+        project_id: project.id,
+        chapter_num: activeChapter.chapter_num,
+        ai_text: aiText.slice(0, 4000),
+        human_text: humanText.slice(0, 4000),
+        retention_rate: retention,
+        analyzed_in_batch_id: null,
+        created_at: new Date().toISOString(),
+      };
+      await adapterRef.current.saveHumanEditDiff(diffRecord);
+      setHumanEditDiffs((prev) => [
+        diffRecord,
+        ...prev.filter((d) => d.chapter_num !== activeChapter.chapter_num),
+      ]);
+
+      const lockedChapter: ChapterRecord = {
+        ...activeChapter,
+        ...(metaOverride?.summary_short !== undefined
+          ? { summary_short: metaOverride.summary_short }
+          : {}),
+        ...(metaOverride?.no_repeat_checklist !== undefined
+          ? { no_repeat_checklist: metaOverride.no_repeat_checklist }
+          : {}),
+        status: 'locked',
+        word_count: countWords(humanText),
+        bridge_excerpt: bridge,
+        locked_at: new Date().toISOString(),
+      };
+      await persistChapter(lockedChapter);
+
+      if (activeChapter.chapter_num >= project.current_chapter) {
+        const nextProject: ProjectRecord = {
+          ...project,
+          current_chapter: activeChapter.chapter_num + 1,
+        };
+        await adapterRef.current.saveProject(nextProject);
+        setProject(nextProject);
+        setProjects((prev) => prev.map((p) => (p.id === nextProject.id ? nextProject : p)));
+      }
+
+      showToast(`Đã chốt Ch.${activeChapter.chapter_num} · Đã lưu sao lưu & so sánh (${retention}%).`);
+    },
+    [
+      activeChapter,
+      project,
       codexEntries,
       knowledgeMatrix,
       rpgStates,
-      activeArcOutline: activeArc,
-      chapter: activeChapter,
-    });
-    setBackupSnapshots((prev) => [toDeferredBackupSnapshot(snap), ...prev].slice(0, 20));
-
-    const humanText = activeChapter.human_final_draft || '';
-    const aiText = activeChapter.ai_clean_draft || humanText;
-    const bridge = computeBridgeExcerpt(humanText);
-    const retention = computeRetentionRate(aiText, humanText);
-
-    const diffRecord: HumanEditDiffRecord = {
-      id: createUuid(),
-      project_id: project.id,
-      chapter_num: activeChapter.chapter_num,
-      ai_text: aiText.slice(0, 4000),
-      human_text: humanText.slice(0, 4000),
-      retention_rate: retention,
-      analyzed_in_batch_id: null,
-      created_at: new Date().toISOString(),
-    };
-    await adapterRef.current.saveHumanEditDiff(diffRecord);
-    setHumanEditDiffs((prev) => [
-      diffRecord,
-      ...prev.filter((d) => d.chapter_num !== activeChapter.chapter_num),
-    ]);
-
-    const lockedChapter: ChapterRecord = {
-      ...activeChapter,
-      status: 'locked',
-      word_count: countWords(humanText),
-      bridge_excerpt: bridge,
-      locked_at: new Date().toISOString(),
-    };
-    await persistChapter(lockedChapter);
-
-    if (activeChapter.chapter_num >= project.current_chapter) {
-      const nextProject: ProjectRecord = {
-        ...project,
-        current_chapter: activeChapter.chapter_num + 1,
-      };
-      await adapterRef.current.saveProject(nextProject);
-      setProject(nextProject);
-    }
-
-    showToast(`Đã chốt Ch.${activeChapter.chapter_num} · Đã lưu sao lưu & so sánh (${retention}%).`);
-  }, [
-    activeChapter,
-    project,
-    codexEntries,
-    knowledgeMatrix,
-    rpgStates,
-    activeArc,
-    persistChapter,
-    showToast,
-  ]);
+      activeArc,
+      persistChapter,
+      showToast,
+    ],
+  );
 
   const handleCommitProseToCanvas = useCallback(
     async (text: string) => {
@@ -1513,22 +1542,40 @@ export default function App() {
     async (hit: GlobalSearchHitGroup) => {
       await flushPendingChapterSaves();
       setGlobalSearchOpen(false);
+      let switchedProject = false;
       if (project && hit.projectId !== project.id) {
         await handleSelectProject(hit.projectId);
+        switchedProject = true;
       }
       if (hit.targetType === 'chapter') {
         selectAndHydrateChapter(hit.recordId);
         setActiveSheet('write');
       } else if (hit.targetType === 'arc') {
+        setFocusArcRequest((prev) => ({ arcId: hit.recordId, nonce: (prev?.nonce ?? 0) + 1 }));
         setVaultSubTab('arcs');
         setActiveSheet('vault');
       } else {
-        setVaultSubTab('active');
+        const lookupEntries =
+          switchedProject && adapterRef.current
+            ? await adapterRef.current.getCodexEntries(hit.projectId)
+            : codexEntries;
+        const targetEntry = lookupEntries.find((e) => e.id === hit.recordId);
+        if (targetEntry?.status === 'archived' || hit.subtitle === '02. Kho lưu') {
+          setVaultSubTab('archive');
+        } else if (
+          targetEntry?.category === 'mechanic_law' ||
+          (targetEntry && /^LAW_/i.test(targetEntry.code.trim()))
+        ) {
+          setVaultSubTab('laws');
+        } else {
+          setVaultSubTab('active');
+        }
+        setFocusEntryRequest((prev) => ({ entryId: hit.recordId, nonce: (prev?.nonce ?? 0) + 1 }));
         setActiveSheet('vault');
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
     },
-    [flushPendingChapterSaves, project, handleSelectProject, selectAndHydrateChapter],
+    [flushPendingChapterSaves, project, handleSelectProject, selectAndHydrateChapter, codexEntries],
   );
 
   const handleExecuteGlobalReplace = useCallback(
@@ -1778,7 +1825,7 @@ export default function App() {
             wordGoalProgressPct={activeWordGoal.progressPct}
             wordGoalState={activeWordGoal.state}
             saveState={saveState}
-            storageMode={settings.storageMode}
+            storageMode={effectiveStorageMode}
             isPipelineRunning={isAnyAgentBusy}
             hidden={hideTopBar}
             theme={settings.theme}
@@ -2016,6 +2063,7 @@ export default function App() {
                   hideInternalTabBar
                   onOpenImportHub={() => setImportHubOpen(true)}
                   onOpenGlobalFindReplace={() => void handleOpenGlobalSearch()}
+                  focusArcRequest={focusArcRequest}
                   onUpdateArcStatus={async (arc, status) => {
                     if (!adapterRef.current) return;
                     const updated: ArcOutlineRecord = {
@@ -2058,6 +2106,7 @@ export default function App() {
                   onPushBackupToDrive={() => handlePushBackupToDrive(effectiveDriveBridge)}
                   doc00bContent={ruleDocs.find((d) => d.doc_key === '00b')?.content_md ?? ''}
                   onImportLawCodexItems={handleImportLawCodexItems}
+                  focusEntryRequest={focusEntryRequest}
                 />
               )}
             </Suspense>
@@ -2185,6 +2234,7 @@ export default function App() {
             onSaveRuleDoc={handleSaveRuleDoc}
             onSeedDefaultSkills={handleSeedDefaultSkills}
             onImportRuleDocFromDrive={handleImportRuleDocFromDrive}
+            onTelemetryLog={handleInlineEditTelemetryLog}
           />
         </Suspense>
       )}
@@ -2331,6 +2381,9 @@ export default function App() {
             onOpenDriveBatchDrawer={(cfg) => setDriveBatchConfig(cfg)}
             onPushBackupToDrive={handlePushBackupToDrive}
             onSyncLocalToCloud={handleSyncLocalToCloud}
+            onCloudAuthChange={async () => {
+              await hydrateWorkspace(settings);
+            }}
             onExportLocalJson={async () => {
               const targetAdapter = localAdapterRef.current ?? adapterRef.current;
               if (!targetAdapter) {

@@ -19,6 +19,8 @@ export interface CreateSnapshotParams {
   rpgStates: RpgStateRecord[];
   activeArcOutline: ArcOutlineRecord | null;
   chapter?: ChapterRecord | null;
+  chapters?: ChapterRecord[];
+  arcOutlines?: ArcOutlineRecord[];
   ruleDocs?: RuleDocRecord[];
 }
 
@@ -41,6 +43,12 @@ export async function createAtomicBackupSnapshot(
         ? structuredClone(params.activeArcOutline)
         : null,
       chapter: params.chapter ? structuredClone(params.chapter) : null,
+      ...(params.chapters && params.chapters.length > 0
+        ? { chapters: structuredClone(params.chapters) }
+        : {}),
+      ...(params.arcOutlines && params.arcOutlines.length > 0
+        ? { arc_outlines: structuredClone(params.arcOutlines) }
+        : {}),
       ...(params.ruleDocs ? { rule_docs: structuredClone(params.ruleDocs) } : {}),
     },
     created_at: new Date().toISOString(),
@@ -73,6 +81,8 @@ export interface RestoreSnapshotResult {
   rpgStates: RpgStateRecord[];
   activeArcOutline: ArcOutlineRecord | null;
   chapter: ChapterRecord | null;
+  chapters: ChapterRecord[] | null;
+  arcOutlines: ArcOutlineRecord[] | null;
   ruleDocs: RuleDocRecord[] | null;
 }
 
@@ -80,8 +90,16 @@ export async function restoreBackupSnapshot(
   adapter: StorageAdapter,
   snapshot: BackupSnapshotRecord,
 ): Promise<RestoreSnapshotResult> {
-  const { codex_entries, knowledge_matrix, rpg_state, active_arc_outline, chapter, rule_docs } =
-    snapshot.payload;
+  const {
+    codex_entries,
+    knowledge_matrix,
+    rpg_state,
+    active_arc_outline,
+    chapter,
+    chapters,
+    arc_outlines,
+    rule_docs,
+  } = snapshot.payload;
 
   // Delete post-snapshot records in codex_entries & knowledge_matrix for true rollback semantics
   const [existingCodex, existingKnowledge] = await Promise.all([
@@ -105,7 +123,13 @@ export async function restoreBackupSnapshot(
     ...knowledge_matrix.map((km) => adapter.saveKnowledgeEntry(km)),
     ...rpg_state.map((rpg) => adapter.saveRpgState(rpg)),
     ...(active_arc_outline ? [adapter.saveArcOutline(active_arc_outline)] : []),
+    ...(arc_outlines && arc_outlines.length > 0
+      ? arc_outlines.map((arc) => adapter.saveArcOutline(arc))
+      : []),
     ...(chapter ? [adapter.saveChapter(chapter)] : []),
+    ...(chapters && chapters.length > 0
+      ? chapters.map((ch) => adapter.saveChapter(ch))
+      : []),
     ...(rule_docs && rule_docs.length > 0
       ? rule_docs.map((doc) => adapter.saveRuleDoc(doc))
       : []),
@@ -117,6 +141,8 @@ export async function restoreBackupSnapshot(
     rpgStates: rpg_state,
     activeArcOutline: active_arc_outline,
     chapter: chapter ?? null,
+    chapters: chapters && chapters.length > 0 ? chapters : null,
+    arcOutlines: arc_outlines && arc_outlines.length > 0 ? arc_outlines : null,
     ruleDocs: rule_docs ?? null,
   };
 }

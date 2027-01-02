@@ -76,7 +76,9 @@ interface ReviewLockSheetProps {
   onUpdateChapterMeta: (patch: Partial<ChapterRecord>) => Promise<void>;
   onRunStep7ExtractDelta: () => Promise<void>;
   onCommitLockinDelta: (delta: LockinDelta) => Promise<void>;
-  onLockChapter: () => Promise<void>;
+  onLockChapter: (
+    metaOverride?: Partial<Pick<ChapterRecord, 'summary_short' | 'no_repeat_checklist'>>,
+  ) => Promise<void>;
   onSaveRuleDoc: (doc: RuleDocRecord) => Promise<void>;
   onSaveBannedRule?: (input: SaveBannedRulePayload) => Promise<void>;
   onDeleteBannedRule?: (rule: StructuredRuleItem) => Promise<void>;
@@ -338,7 +340,15 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
   }, [ruleDocs, disabledLintTerms]);
 
   const handleLock = async () => {
-    flushPendingMetaSave(chapter.id);
+    if (metaSaveTimerRef.current) {
+      window.clearTimeout(metaSaveTimerRef.current);
+      metaSaveTimerRef.current = null;
+    }
+    pendingMetaPatchRef.current = null;
+    const metaOverride = {
+      summary_short: summaryDraft,
+      no_repeat_checklist: noRepeatDraft,
+    };
     setLocking(true);
     try {
       if (lockinDelta) {
@@ -349,7 +359,7 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
           bridge_excerpt: liveBridge,
         });
       } else {
-        await onLockChapter();
+        await onLockChapter(metaOverride);
       }
     } finally {
       setLocking(false);
@@ -704,14 +714,16 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                             <span>Gắn từ thay</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => void onApplySingleFix(m, '')}
-                          className="inline-flex items-center gap-1 min-h-[38px] px-2.5 rounded-xl border border-red-500/30 bg-red-500/8 text-[11px] font-semibold text-red-700 dark:text-red-300 whitespace-nowrap nf-tap cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3 shrink-0" />
-                          <span>Xóa cụm này</span>
-                        </button>
+                        {!m.ruleId.startsWith('tone_') && (
+                          <button
+                            type="button"
+                            onClick={() => void onApplySingleFix(m, '')}
+                            className="inline-flex items-center gap-1 min-h-[38px] px-2.5 rounded-xl border border-red-500/30 bg-red-500/8 text-[11px] font-semibold text-red-700 dark:text-red-300 whitespace-nowrap nf-tap cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3 shrink-0" />
+                            <span>Xóa cụm này</span>
+                          </button>
+                        )}
                         {onIgnoreLintTermForChapter && (
                           <button
                             type="button"
@@ -944,15 +956,35 @@ export const ReviewLockSheet: React.FC<ReviewLockSheetProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        let needle = issue.matchedText || issue.targetRule;
+                        if (issue.targetRule) {
+                          const doc00d = ruleDocs.find((d) => d.doc_key === '00d');
+                          if (doc00d) {
+                            const rules00d = Array.isArray(doc00d.structured_json)
+                              ? doc00d.structured_json
+                              : (compileStructuredRulesForDoc('00d', doc00d.content_md) ?? []);
+                            const matchedRule = rules00d.find(
+                              (r) =>
+                                r.code.trim().toLowerCase() ===
+                                issue.targetRule!.trim().toLowerCase(),
+                            );
+                            if (matchedRule) {
+                              const lit = matchedRule.pattern
+                                ? extractRawLiteralFromPattern(matchedRule.pattern)
+                                : '';
+                              needle = (lit || matchedRule.label || needle).trim();
+                            }
+                          }
+                        }
                         setFocusEditorState({
                           open: true,
                           docKey: '00d',
-                          focusNeedle: issue.matchedText || issue.targetRule,
+                          focusNeedle: needle,
                           focusLine: issue.targetLine,
                           issueSummary: issue.summary,
-                        })
-                      }
+                        });
+                      }}
                       className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border sepia:border-[#DFD2B6] dark:border-[#333333] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#242424] text-[#2A2117] dark:text-[#D4D4D8] text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer"
                     >
                       <span>Xem luật {issue.targetRule}</span>

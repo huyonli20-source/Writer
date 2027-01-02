@@ -218,7 +218,7 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
   const [findQuery, setFindQuery] = useState('');
   const [findReplacement, setFindReplacement] = useState('');
   const [findCaseSensitive, setFindCaseSensitive] = useState(false);
-  const [findAccentInsensitive, setFindAccentInsensitive] = useState(true);
+  const [findAccentInsensitive, setFindAccentInsensitive] = useState(false);
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pendingScrollRestoreRef = useRef<number | null>(null);
@@ -608,6 +608,19 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
     }
     setSelectionRange((prev) => (prev === null ? prev : null));
   };
+
+  useEffect(() => {
+    if (canvasMode !== 'write' || !isTextareaFocused) return;
+    const handleSelectionChange = () => {
+      const el = textareaRef.current;
+      if (!el || document.activeElement !== el) return;
+      syncTextareaSelection(el);
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange);
+    };
+  }, [canvasMode, isTextareaFocused]);
 
   const handleAcceptInlineSuggestion = (
     range: EditorSelectionRange,
@@ -1336,6 +1349,14 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   onClose={() => setFindOpen(false)}
                 />
               )}
+              {findOpen && findAccentInsensitive && findReplacement.length > 0 && (
+                <div
+                  role="note"
+                  className="rounded-xl border px-3 py-1.5 text-[11px] leading-snug sepia:border-amber-600/35 sepia:bg-amber-500/12 sepia:text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/12 dark:text-amber-200 oled:border-amber-400/30 oled:bg-amber-500/12 oled:text-amber-200"
+                >
+                  Cảnh báo: Chế độ bỏ dấu (Đ/D) có thể khớp nhầm từ khác dấu (VD: “An” khớp “Ăn”, “Ẩn”).
+                </div>
+              )}
 
               {/* Horizontally scrollable keyboard accessory bar (zero backdrop-blur) */}
               <WritingAccessoryBar
@@ -1354,10 +1375,27 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                 onInsertCharacter={handleInsertSmartText}
               />
 
+              {chapter.body_deferred && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] dark:text-[#A1A1AA] oled:border-[#2A2A2A] oled:bg-[#141414] oled:text-[#A1A1AA]"
+                >
+                  <span
+                    className="inline-block w-2 h-2 rounded-full animate-pulse sepia:bg-[#8C5E1A] dark:bg-[#60A5FA] oled:bg-[#60A5FA] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Đang tải nội dung chương {chapter.chapter_num}...</span>
+                </div>
+              )}
+
               <textarea
                 ref={textareaRef}
                 value={manuscriptText}
+                disabled={Boolean(chapter.body_deferred)}
+                readOnly={Boolean(chapter.body_deferred)}
                 onChange={(e) => {
+                  if (chapter.body_deferred) return;
                   handleEditorChange(e.target.value);
                   syncTextareaSelection(e.currentTarget);
                 }}
@@ -1374,8 +1412,12 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   flushPendingDraft();
                 }}
                 aria-label="Khung viết bản thảo chương"
-                placeholder="Viết trực tiếp trên khung viết hoặc chạm mục Trợ lý ở thanh dưới để chạy quy trình 7 bước..."
-                className={`w-full min-h-[72vh] overflow-hidden bg-transparent border-0 p-0 text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9] placeholder:text-[#96836B] dark:placeholder:text-[#5C6370] focus:outline-none resize-none ${proseTypographyClass}`}
+                placeholder={
+                  chapter.body_deferred
+                    ? 'Đang tải nội dung chương...'
+                    : 'Viết trực tiếp trên khung viết hoặc chạm mục Trợ lý ở thanh dưới để chạy quy trình 7 bước...'
+                }
+                className={`w-full min-h-[72vh] overflow-hidden bg-transparent border-0 p-0 text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9] placeholder:text-[#96836B] dark:placeholder:text-[#5C6370] focus:outline-none resize-none disabled:opacity-60 ${proseTypographyClass}`}
               />
 
               {settings && (
@@ -1396,6 +1438,22 @@ export const ManuscriptEditor: React.FC<ManuscriptEditorProps> = ({
                   />
                 </Suspense>
               )}
+            </div>
+          ) : chapter.body_deferred ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="min-h-[50vh] flex items-center justify-center py-12"
+            >
+              <div className="w-full max-w-sm px-4 text-center space-y-3 rounded-2xl border p-6 sepia:border-[#DFD2B6] sepia:bg-[#FAF5E8] sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#1A1A1A] dark:text-[#A1A1AA] oled:border-[#2A2A2A] oled:bg-[#141414] oled:text-[#A1A1AA]">
+                <div className="mx-auto w-2.5 h-2.5 rounded-full animate-pulse sepia:bg-[#8C5E1A] dark:bg-[#60A5FA] oled:bg-[#60A5FA]" />
+                <p className="font-display text-sm font-semibold text-[#231B12] dark:text-[#F3F3F3] oled:text-[#F0EEE9]">
+                  Đang tải nội dung chương {chapter.chapter_num}...
+                </p>
+                <p className="text-xs leading-relaxed">
+                  Vui lòng chờ giây lát để tránh ghi đè bản thảo trên máy.
+                </p>
+              </div>
             </div>
           ) : !manuscriptText.trim() ? (
             <div className="min-h-[50vh] flex items-center justify-center py-12">

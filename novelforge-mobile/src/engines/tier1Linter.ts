@@ -424,17 +424,21 @@ function collectStructuralToneAlerts(text: string, toneKey?: string): LintMatch[
           .map((s) => s.trim())
           .filter((s) => s.length >= 6).length;
         if (sentenceCount >= 4) {
+          const leadingWs = para.length - para.trimStart().length;
+          const start = Math.max(0, pos + leadingWs);
+          const matchedText = trimmed.slice(0, 48);
           out.push({
-            id: `tone_wall_${pos}`,
+            id: `tone_wall_${start}`,
             ruleId: 'tone_wall_of_text',
             ruleCode: `TONE.${toneKey.toUpperCase()}.PARA`,
             label: `Đoạn dài ≥4 câu (${toneKey})`,
-            matchedText: trimmed.slice(0, 48),
-            start: Math.max(0, pos),
-            end: Math.max(0, pos) + Math.min(48, para.length),
+            matchedText,
+            start,
+            end: start + matchedText.length,
             severity: 'style',
             note: `Tông ${toneKey === 'tone_2' ? '2 (Chế tạo/Suy luận)' : '3 (Chiến đấu)'} nên ngắt đoạn ngắn ≤3 câu để giữ nhịp.`,
             suggestions: [],
+            manualOnly: true,
           });
         }
       }
@@ -447,20 +451,34 @@ function collectStructuralToneAlerts(text: string, toneKey?: string): LintMatch[
     scenes.forEach((scene, sIdx) => {
       const scenePos = Math.max(0, text.indexOf(scene, searchFrom));
       searchFrom = scenePos + scene.length;
-      SFX_LINE_OR_TOKEN_RX.lastIndex = 0;
-      const hits = scene.match(SFX_LINE_OR_TOKEN_RX) ?? [];
-      if (hits.length > 4) {
+      const rx = new RegExp(SFX_LINE_OR_TOKEN_RX.source, SFX_LINE_OR_TOKEN_RX.flags);
+      const hitEntries: Array<{ text: string; index: number }> = [];
+      let m: RegExpExecArray | null;
+      while ((m = rx.exec(scene)) !== null) {
+        if (m[0].length === 0) {
+          rx.lastIndex += 1;
+          continue;
+        }
+        hitEntries.push({ text: m[0], index: m.index });
+      }
+      if (hitEntries.length > 4) {
+        const fifth = hitEntries[4];
+        const leadingWs = fifth.text.length - fifth.text.trimStart().length;
+        const cleanText = fifth.text.trim();
+        const start = scenePos + fifth.index + leadingWs;
+        const end = start + cleanText.length;
         out.push({
-          id: `tone_sfx_s${sIdx + 1}_${scenePos}`,
+          id: `tone_sfx_s${sIdx + 1}_${start}`,
           ruleId: 'tone_sfx_cap',
           ruleCode: 'TONE.3.SFX',
-          label: `Lạm dụng từ tượng thanh (${hits.length}/4)`,
-          matchedText: hits[4].trim() || scene.slice(0, 24),
-          start: scenePos,
-          end: scenePos + Math.min(24, scene.length),
+          label: `Lạm dụng từ tượng thanh (${hitEntries.length}/4)`,
+          matchedText: cleanText,
+          start,
+          end,
           severity: 'style',
-          note: `Cảnh ${sIdx + 1} có ${hits.length} tiếng SFX in hoa (Tông 3 khuyến nghị ≤4/cảnh).`,
+          note: `Cảnh ${sIdx + 1} có ${hitEntries.length} tiếng SFX in hoa (Tông 3 khuyến nghị ≤4/cảnh).`,
           suggestions: [],
+          manualOnly: true,
         });
       }
     });
@@ -512,7 +530,8 @@ export function runTier1Lint(
       }
       // Whitelist narrator "hắn" (3rd-person MC narration) — only flag inside dialogue quotes
       if (match[0].trim().toLowerCase() === 'hắn') {
-        const before = text.slice(Math.max(0, match.index - 220), match.index);
+        const paraStart = text.lastIndexOf('\n', Math.max(0, match.index - 1)) + 1;
+        const before = text.slice(paraStart, match.index);
         const lastOpenCurly = before.lastIndexOf('“');
         const lastCloseCurly = before.lastIndexOf('”');
         const straightQuotes = (before.match(/"/g) ?? []).length;
@@ -549,22 +568,31 @@ export function runTier1Lint(
     }
   }
 
+  rawMatches.push(...collectStructuralToneAlerts(text, toneKey));
+
   const severityWeight = { error: 3, warning: 2, style: 1 };
   rawMatches.sort((a, b) => {
+    if (severityWeight[b.severity] !== severityWeight[a.severity]) {
+      return severityWeight[b.severity] - severityWeight[a.severity];
+    }
+    return a.start - b.start;
+  });
+
+  const nonOverlapping: LintMatch[] = [];
+  for (const m of rawMatches) {
+    const overlapsExisting = nonOverlapping.some(
+      (kept) => kept.start < m.end && m.start < kept.end,
+    );
+    if (!overlapsExisting) {
+      nonOverlapping.push(m);
+    }
+  }
+  nonOverlapping.sort((a, b) => {
     if (a.start !== b.start) return a.start - b.start;
     return severityWeight[b.severity] - severityWeight[a.severity];
   });
 
-  const nonOverlapping: LintMatch[] = [];
-  let lastEnd = -1;
-  for (const m of rawMatches) {
-    if (m.start >= lastEnd) {
-      nonOverlapping.push(m);
-      lastEnd = m.end;
-    }
-  }
-
-  const allMatches = [...nonOverlapping, ...collectStructuralToneAlerts(text, toneKey)];
+  const allMatches = nonOverlapping;
 
   let errorCount = 0;
   let warningCount = 0;

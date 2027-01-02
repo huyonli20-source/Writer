@@ -8107,6 +8107,653 @@ describe('stripGemWorkflowMeta & 00b intro guard', () => {
   });
 });
 
+describe('Step 1 data-loss guards (lazy hydration, cloud fallback, lock-in meta, scripts)', () => {
+  it('package.json runs all tests and starts server with tsx', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const pkg = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'),
+    ) as { scripts: Record<string, string> };
+    assert.equal(pkg.scripts.test, 'tsx --test tests/*.test.ts');
+    assert.equal(pkg.scripts.start, 'tsx server.ts');
+  });
+
+  it('stripping body_deferred before saveChapter lets overwrite persist new draft content', async () => {
+    const seed = cloneSeed();
+    const original = seed.chapters[0];
+    const deferred: ChapterRecord = {
+      ...original,
+      human_final_draft: '',
+      body_deferred: true,
+    };
+
+    const stored = new Map<string, ChapterRecord>([
+      [original.id, { ...original, human_final_draft: 'Nội dung cũ trên đĩa.' }],
+    ]);
+
+    const guardedAdapter = {
+      async saveChapter(ch: ChapterRecord) {
+        const { body_deferred, ...clean } = ch;
+        if (body_deferred) {
+          const existing = stored.get(clean.id);
+          if (!existing) return;
+          stored.set(clean.id, {
+            ...clean,
+            human_final_draft: existing.human_final_draft,
+            ai_clean_draft: existing.ai_clean_draft,
+            scenes_json: existing.scenes_json,
+          });
+          return;
+        }
+        stored.set(clean.id, clean);
+      },
+    };
+
+    // Without stripping body_deferred, StorageAdapter silently discards new draft
+    await guardedAdapter.saveChapter({
+      ...deferred,
+      human_final_draft: 'Nội dung mới (bị bỏ qua)',
+    });
+    assert.equal(stored.get(original.id)?.human_final_draft, 'Nội dung cũ trên đĩa.');
+
+    // Stripping body_deferred (as in handleImportChapters) persists the new draft
+    const { body_deferred: _removed, ...base } = deferred;
+    const updatedCh: ChapterRecord = {
+      ...base,
+      human_final_draft: 'Nội dung mới đã nhập',
+      word_count: countWords('Nội dung mới đã nhập'),
+      bridge_excerpt: computeBridgeExcerpt('Nội dung mới đã nhập'),
+    };
+    assert.equal('body_deferred' in updatedCh, false);
+    await guardedAdapter.saveChapter(updatedCh);
+    assert.equal(stored.get(original.id)?.human_final_draft, 'Nội dung mới đã nhập');
+  });
+
+  it('guards useChapterAutoSave, ManuscriptEditor, useWorkspaceImportHandlers, App, and ReviewLockSheet', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+
+    const autoSaveSrc = read('src/hooks/useChapterAutoSave.ts');
+    assert.match(autoSaveSrc, /if\s*\(\s*!targetChapter\s*\|\|\s*targetChapter\.body_deferred\s*\)\s*return;/);
+
+    const importSrc = read('src/hooks/useWorkspaceImportHandlers.ts');
+    assert.match(importSrc, /const\s*\{\s*body_deferred:\s*_bodyDeferred,\s*\.\.\.existingBase\s*\}\s*=\s*existing;/);
+    assert.match(importSrc, /setProjects\?\.\(\(prev\)\s*=>\s*prev\.map\(\(p\)\s*=>\s*\(p\.id\s*===\s*nextProject\.id\s*\?\s*nextProject\s*:\s*p\)\)\);/);
+
+    const editorSrc = read('src/components/canvas/ManuscriptEditor.tsx');
+    assert.match(editorSrc, /disabled=\{Boolean\(chapter\.body_deferred\)\}/);
+    assert.match(editorSrc, /readOnly=\{Boolean\(chapter\.body_deferred\)\}/);
+
+    const appSrc = read('src/App.tsx');
+    assert.match(appSrc, /const\s*\[effectiveStorageMode,\s*setEffectiveStorageMode\]\s*=\s*useState/);
+    assert.match(appSrc, /setEffectiveStorageMode\(activeAdapter\.mode\);/);
+    assert.match(appSrc, /storageMode:\s*effectiveStorageMode,/);
+    assert.match(appSrc, /storageMode=\{effectiveStorageMode\}/);
+    assert.match(appSrc, /metaOverride\?:\s*Partial<Pick<ChapterRecord,\s*'summary_short'\s*\|\s*'no_repeat_checklist'>>/);
+
+    const reviewSrc = read('src/components/sheets/ReviewLockSheet.tsx');
+    assert.match(reviewSrc, /await onLockChapter\(metaOverride\);/);
+  });
+});
+
+describe('Step 2 Backup Vault multi-chapter/arc rollback & accent-insensitive defaults', () => {
+  it('applyReplaceOnProjectData modifies 3 chapters and restoreBackupSnapshot restores all 3 verbatim', async () => {
+    const { restoreBackupSnapshot } = await import('../src/engines/backupVault');
+    const seed = cloneSeed();
+    const project = seed.projects[0];
+    const baseCh = seed.chapters[0];
+
+    const ch1: ChapterRecord = {
+      ...baseCh,
+      id: 'ch-multi-1',
+      chapter_num: 1,
+      title: 'Chương 1',
+      human_final_draft: 'Lâm Phong bước vào đại sảnh đá.',
+    };
+    const ch2: ChapterRecord = {
+      ...baseCh,
+      id: 'ch-multi-2',
+      chapter_num: 2,
+      title: 'Chương 2',
+      human_final_draft: 'Lâm Phong rút thanh kiếm cũ ra.',
+    };
+    const ch3: ChapterRecord = {
+      ...baseCh,
+      id: 'ch-multi-3',
+      chapter_num: 3,
+      title: 'Chương 3',
+      human_final_draft: 'Lâm Phong nhìn về phía chân trời.',
+    };
+
+    const chaptersMap = new Map<string, ChapterRecord>([
+      [ch1.id, ch1],
+      [ch2.id, ch2],
+      [ch3.id, ch3],
+    ]);
+    const arcsMap = new Map<string, ArcOutlineRecord>();
+    const codexMap = new Map<string, typeof seed.codex_entries[number]>(
+      seed.codex_entries.map((c) => [c.id, c]),
+    );
+    const kmMap = new Map<string, typeof seed.knowledge_matrix[number]>(
+      seed.knowledge_matrix.map((k) => [k.id, k]),
+    );
+    const rpgMap = new Map<string, typeof seed.rpg_state[number]>(
+      seed.rpg_state.map((r) => [r.id, r]),
+    );
+    const snapshotsMap = new Map<string, import('../src/types/database').BackupSnapshotRecord>();
+
+    const adapter = {
+      mode: 'local' as const,
+      async init() {},
+      async getProjects() { return [project]; },
+      async saveProject() {},
+      async deleteProject() {},
+      async getRuleDocs() { return seed.rule_docs; },
+      async saveRuleDoc() {},
+      async getCodexEntries() { return Array.from(codexMap.values()); },
+      async saveCodexEntry(e: typeof seed.codex_entries[number]) { codexMap.set(e.id, e); },
+      async deleteCodexEntry(id: string) { codexMap.delete(id); },
+      async getKnowledgeMatrix() { return Array.from(kmMap.values()); },
+      async saveKnowledgeEntry(k: typeof seed.knowledge_matrix[number]) { kmMap.set(k.id, k); },
+      async deleteKnowledgeEntry(id: string) { kmMap.delete(id); },
+      async getRpgStates() { return Array.from(rpgMap.values()); },
+      async saveRpgState(r: typeof seed.rpg_state[number]) { rpgMap.set(r.id, r); },
+      async getArcOutlines() { return Array.from(arcsMap.values()); },
+      async saveArcOutline(a: ArcOutlineRecord) { arcsMap.set(a.id, a); },
+      async getChapters() { return Array.from(chaptersMap.values()); },
+      async saveChapter(c: ChapterRecord) { chaptersMap.set(c.id, c); },
+      async deleteChapter(id: string) { chaptersMap.delete(id); },
+      async getCodexHistory() { return []; },
+      async saveCodexHistory() {},
+      async getHumanEditDiffs() { return []; },
+      async saveHumanEditDiff() {},
+      async getBackupSnapshots() { return Array.from(snapshotsMap.values()); },
+      async saveBackupSnapshot(s: import('../src/types/database').BackupSnapshotRecord) { snapshotsMap.set(s.id, s); },
+      async deleteBackupSnapshot(id: string) { snapshotsMap.delete(id); },
+      async getPipelineRuns() { return []; },
+      async savePipelineRun() {},
+      async deletePipelineRun() {},
+      async exportAll() { throw new Error('unused'); },
+      async importAll() {},
+    } satisfies StorageAdapter;
+
+    const selectedKeys = new Set([
+      `${project.id}:chapter:${ch1.id}`,
+      `${project.id}:chapter:${ch2.id}`,
+      `${project.id}:chapter:${ch3.id}`,
+    ]);
+
+    const replaceRes = await applyReplaceOnProjectData({
+      adapter,
+      project,
+      query: 'Lâm Phong',
+      replacement: 'Trần Hạo',
+      caseSensitive: false,
+      accentInsensitive: false,
+      selectedKeys,
+      chapters: [ch1, ch2, ch3],
+      arcs: [],
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgStates: seed.rpg_state,
+      activeArc: null,
+      activeChapter: ch1,
+      ruleDocs: seed.rule_docs,
+    });
+
+    assert.equal(replaceRes.updatedCount, 3);
+    assert.equal(replaceRes.totalReplacements, 3);
+    assert.ok(replaceRes.snapshot);
+    assert.equal(replaceRes.snapshot.payload.chapters?.length, 3);
+
+    // All 3 chapters in storage now contain the replacement
+    assert.ok(chaptersMap.get(ch1.id)?.human_final_draft.includes('Trần Hạo'));
+    assert.ok(chaptersMap.get(ch2.id)?.human_final_draft.includes('Trần Hạo'));
+    assert.ok(chaptersMap.get(ch3.id)?.human_final_draft.includes('Trần Hạo'));
+
+    // Restore snapshot -> all 3 chapters revert verbatim
+    const restored = await restoreBackupSnapshot(adapter, replaceRes.snapshot);
+    assert.equal(restored.chapters?.length, 3);
+    assert.equal(chaptersMap.get(ch1.id)?.human_final_draft, ch1.human_final_draft);
+    assert.equal(chaptersMap.get(ch2.id)?.human_final_draft, ch2.human_final_draft);
+    assert.equal(chaptersMap.get(ch3.id)?.human_final_draft, ch3.human_final_draft);
+  });
+
+  it('defaults accent-insensitive search to false in ManuscriptEditor and GlobalFindReplaceModal', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+
+    const editorSrc = read('src/components/canvas/ManuscriptEditor.tsx');
+    assert.match(editorSrc, /const\s+\[findAccentInsensitive,\s*setFindAccentInsensitive\]\s*=\s*useState\(false\);/);
+
+    const modalSrc = read('src/components/sheets/GlobalFindReplaceModal.tsx');
+    assert.match(modalSrc, /const\s+\[accentInsensitive,\s*setAccentInsensitive\]\s*=\s*useState\(false\);/);
+    assert.match(modalSrc, /setSearchNonce\(\(n\)\s*=>\s*n\s*\+\s*1\);/);
+  });
+});
+
+describe('Step 3 AI Pipeline, Fog-of-War, Context Compiler & SSE guards', () => {
+  it('groupContiguousScenesByTone splits groups when same tone_key has different pov_code', () => {
+    const groups = groupContiguousScenesByTone([
+      {
+        scene_no: 1,
+        tone_key: 'tone_1',
+        pov_code: 'CHAR_RYAN',
+        codex_codes: [],
+        law_codes: [],
+        beats: [{ speed: 'Vừa', text: 'Beat 1' }],
+        scene_end_hook: 'Hook 1',
+      },
+      {
+        scene_no: 2,
+        tone_key: 'tone_1',
+        pov_code: 'char_ryan',
+        codex_codes: [],
+        law_codes: [],
+        beats: [{ speed: 'Vừa', text: 'Beat 2' }],
+        scene_end_hook: 'Hook 2',
+      },
+      {
+        scene_no: 3,
+        tone_key: 'tone_1',
+        pov_code: 'CHAR_ELENA',
+        codex_codes: [],
+        law_codes: [],
+        beats: [{ speed: 'Vừa', text: 'Beat 3' }],
+        scene_end_hook: 'Hook 3',
+      },
+    ]);
+    assert.equal(groups.length, 2);
+    assert.deepEqual(groups[0].map((s) => s.scene_no), [1, 2]);
+    assert.deepEqual(groups[1].map((s) => s.scene_no), [3]);
+  });
+
+  it('invokeAIProxy throws a clear Vietnamese error when SSE stream ends without done event', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode('data: {"type":"text","delta":"Nội dung bị cắt..."}\n\n'),
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }) as typeof fetch;
+
+    try {
+      await assert.rejects(
+        () =>
+          invokeAIProxy({
+            provider: 'deepseek',
+            model: 'deepseek-flash',
+            thinkingLevel: 'off',
+            executionMode: 'client',
+            layer1FrozenPrefix: 'prefix',
+            layer2RoleTone: '',
+            layer3DynamicPayload: 'prompt',
+            stepKey: 'step3_draft',
+            onChunk: () => {},
+          }),
+        /Kết nối AI bị ngắt giữa chừng/,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('commitAtomicLockinDelta creates a new foreshadowing CodexEntry when F-xxx is not in Codex', async () => {
+    const seed = cloneSeed();
+    const savedCodex: typeof seed.codex_entries = [];
+    const savedHistory: typeof seed.codex_history = [];
+    const adapter = {
+      mode: 'local' as const,
+      async init() {},
+      async getProjects() { return seed.projects; },
+      async saveProject() {},
+      async deleteProject() {},
+      async getRuleDocs() { return seed.rule_docs; },
+      async saveRuleDoc() {},
+      async getCodexEntries() { return seed.codex_entries; },
+      async saveCodexEntry(e: typeof seed.codex_entries[number]) { savedCodex.push(e); },
+      async deleteCodexEntry() {},
+      async getKnowledgeMatrix() { return seed.knowledge_matrix; },
+      async saveKnowledgeEntry() {},
+      async deleteKnowledgeEntry() {},
+      async getRpgStates() { return seed.rpg_state; },
+      async saveRpgState() {},
+      async getArcOutlines() { return seed.arc_outlines; },
+      async saveArcOutline() {},
+      async getChapters() { return seed.chapters; },
+      async saveChapter() {},
+      async deleteChapter() {},
+      async getCodexHistory() { return []; },
+      async saveCodexHistory(h: typeof seed.codex_history[number]) { savedHistory.push(h); },
+      async getHumanEditDiffs() { return []; },
+      async saveHumanEditDiff() {},
+      async getBackupSnapshots() { return []; },
+      async saveBackupSnapshot() {},
+      async deleteBackupSnapshot() {},
+      async getPipelineRuns() { return []; },
+      async savePipelineRun() {},
+      async deletePipelineRun() {},
+      async exportAll() { throw new Error('unused'); },
+      async importAll() {},
+    } satisfies StorageAdapter;
+
+    const delta: LockinDelta = {
+      summary_short: 'Tóm tắt chương',
+      no_repeat_checklist: '',
+      bridge_excerpt: '',
+      rpg_delta: {},
+      codex_updates: [],
+      knowledge_updates: [],
+      foreshadowing_updates: [
+        { code: 'F-999', status: 'open', note: 'Chiếc nhẫn nứt phát sáng ở hành lang.' },
+      ],
+      arc_03_marks: [],
+      milestone_alerts: [],
+    };
+
+    const res = await commitAtomicLockinDelta(delta, {
+      adapter,
+      project: seed.projects[0],
+      settings: {
+        storageMode: 'local',
+        routingMode: 'per_stage',
+        aiProvider: 'gemini',
+        geminiModel: 'gemini-helium',
+        deepseekModel: 'deepseek-flash',
+        thinkingLevel: 'medium',
+        executionMode: 'client',
+        pipelineMode: 'scene_by_scene',
+        checkpoint1PauseEnabled: true,
+        fogOfWarEnabled: true,
+        explicitGeminiCacheEnabled: false,
+        explicitCacheTtlMinutes: 45,
+        stepModelMatrix: {},
+        supabase: { url: '', anonKey: '' },
+        driveBridge: { bridgeUrl: '', bridgeSecret: '', folderId: '' },
+        theme: 'dark',
+        readerFont: 'serif',
+        readerFontSize: 18,
+      },
+      ruleDocs: seed.rule_docs,
+      codexEntries: seed.codex_entries,
+      knowledgeMatrix: seed.knowledge_matrix,
+      rpgState: seed.rpg_state[0] ?? null,
+      activeArc: seed.arc_outlines[0] ?? null,
+      chapter: seed.chapters[0],
+      allChapters: seed.chapters,
+    });
+
+    const created = res.updatedCodex.find((c) => c.code === 'F-999');
+    assert.ok(created, 'F-999 should be created in updatedCodex');
+    assert.equal(created.category, 'foreshadowing');
+    assert.equal(created.status, 'active');
+    assert.ok(savedCodex.some((c) => c.code === 'F-999'));
+    assert.ok(savedHistory.some((h) => h.entity_code === 'F-999' && h.change_type === 'created'));
+  });
+
+  it('clusterMatchesChapterNum matches repeated-prefix range Ch.140–Ch.142 for chapter 141', async () => {
+    const { clusterMatchesChapterNum } = await import('../src/engines/contextCompiler');
+    assert.equal(clusterMatchesChapterNum('Cụm 3 (Ch.140–Ch.142)', 141), true);
+    assert.equal(clusterMatchesChapterNum('Chương 140 - Chương 142', 141), true);
+    assert.equal(clusterMatchesChapterNum('Cụm 3 (Ch.140–Ch.142)', 143), false);
+  });
+});
+
+describe('Step 4 Tier-1 Linter, Tone Alerts & 00d rule lifecycle', () => {
+  it('runTier1Lint returns sorted matches with exact slice alignment for tone_wall_of_text and tone_sfx_cap', () => {
+    const longPara =
+      '   Đoạn văn thứ nhất rất dài để kiểm tra. Câu thứ hai tiếp tục diễn biến căng thẳng. Câu thứ ba đẩy nhịp truyện lên cao hơn. Câu thứ tư khép lại chuỗi mô tả.';
+    const sfxScene = 'BÙM! RẦM! XOẸT! KENG! PHẬP!';
+    const text = `${longPara}\n\n${sfxScene}`;
+    const report = runTier1Lint(text, [], 'tone_3');
+
+    const wall = report.matches.find((m) => m.ruleId === 'tone_wall_of_text');
+    const sfx = report.matches.find((m) => m.ruleId === 'tone_sfx_cap');
+    assert.ok(wall, 'expected tone_wall_of_text alert');
+    assert.ok(sfx, 'expected tone_sfx_cap alert');
+    assert.equal(wall.manualOnly, true);
+    assert.equal(sfx.manualOnly, true);
+    assert.equal(text.slice(wall.start, wall.end), wall.matchedText);
+    assert.equal(text.slice(sfx.start, sfx.end), sfx.matchedText);
+    assert.ok(sfx.matchedText.includes('PHẬP'));
+
+    for (let i = 1; i < report.matches.length; i += 1) {
+      assert.ok(
+        report.matches[i].start >= report.matches[i - 1].start,
+        'matches must be sorted by start ascending',
+      );
+    }
+  });
+
+  it('does not falsely flag narrator "hắn" after a closed dialogue longer than 250 chars', () => {
+    const longDialogue = `"${'Đây là một câu thoại rất dài để kiểm tra ranh giới dấu ngoặc kép. '.repeat(6)}"`;
+    assert.ok(longDialogue.length > 250);
+    const text = `${longDialogue} Rồi hắn quay lưng bước đi trong im lặng.`;
+    const rules: RuleDocRecord[] = [
+      {
+        id: 'r-00d-han',
+        project_id: 'p1',
+        doc_key: '00d',
+        title: '00d',
+        content_md: '',
+        structured_json: [
+          {
+            id: 'ban_han',
+            code: '00d.H',
+            label: 'hắn',
+            pattern: '(?<![\\p{L}\\p{N}_])hắn(?![\\p{L}\\p{N}_])',
+            flags: 'giu',
+            severity: 'error',
+            replacements: ['anh ta'],
+            note: 'Cấm hắn trong thoại',
+          },
+        ],
+        updated_at: '',
+      },
+    ];
+    const report = runTier1Lint(text, rules);
+    assert.equal(
+      report.matches.filter((m) => m.matchedText.toLowerCase() === 'hắn').length,
+      0,
+    );
+  });
+
+  it('parse00dMarkdownToRules keeps slash-separated replacements and custom warn_only rule after Part II', () => {
+    const md = `# 00d. Danh sách từ cấm
+
+## PHẦN II. NGUYÊN TẮC PHÊ BÌNH NGỮ NGHĨA
+- Không viết dài dòng lê thê.
+
+### Cụm từ cấm & thay thế tùy chỉnh
+- "hít một hơi thật sâu" → "hãm nhịp / thở nhẹ"
+- "cười lạnh như băng"
+`;
+    const rules = parse00dMarkdownToRules(md);
+    const r1 = rules.find((r) => r.pattern.toLowerCase().includes('hít một hơi thật sâu'));
+    const r2 = rules.find((r) => r.pattern.toLowerCase().includes('cười lạnh như băng'));
+    assert.ok(r1, 'expected replace rule to be parsed');
+    assert.deepEqual(r1.replacements, ['hãm nhịp', 'thở nhẹ']);
+    assert.ok(r2, 'expected warn_only rule after Part II to be preserved');
+  });
+});
+
+describe('Step 5 AI Proxy, Pipeline Worker & 4-provider parity', () => {
+  it('DeepSeek non-streaming returns thinking from message.reasoning_content', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: 'Nội dung trả lời chính.',
+                reasoning_content: 'Đang suy luận từng bước...',
+              },
+            },
+          ],
+          usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    try {
+      const res = await executeAIProxy(
+        {
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          thinkingLevel: 'medium',
+          layer1FrozenPrefix: 'Luật cứng',
+          layer3DynamicPayload: 'Hãy phân tích cảnh 1.',
+          stream: false,
+        },
+        { DEEPSEEK_API_KEY: 'sk-test-key' },
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { text: string; thinking?: string };
+      assert.equal(body.text, 'Nội dung trả lời chính.');
+      assert.equal(body.thinking, 'Đang suy luận từng bước...');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('Gemini explicit cache returning 200 with empty text does not double-bill with a second fetch', async () => {
+    const originalFetch = globalThis.fetch;
+    let fetchCount = 0;
+    globalThis.fetch = (async () => {
+      fetchCount += 1;
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [] } }],
+          usageMetadata: {
+            promptTokenCount: 2500,
+            candidatesTokenCount: 0,
+            cachedContentTokenCount: 2200,
+            totalTokenCount: 2500,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const longLayer1 = 'Luật thế giới rất dài. '.repeat(450);
+      const res = await executeAIProxy(
+        {
+          provider: 'gemini',
+          model: 'gemini-helium',
+          thinkingLevel: 'off',
+          layer1FrozenPrefix: longLayer1,
+          layer3DynamicPayload: 'Viết cảnh ngắn.',
+          explicitCacheEnabled: true,
+          cachedContentName: 'cachedContents/test-handle-123',
+          stream: false,
+        },
+        { GEMINI_API_KEY: 'AIza-test-key' },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(fetchCount, 1, 'must NOT call implicit generateContent after explicit cache 200');
+      const body = (await res.json()) as { text: string; telemetry: { cacheMode?: string } };
+      assert.equal(body.text, '');
+      assert.equal(body.telemetry.cacheMode, 'explicit');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('pipeline-worker forwards thinking field when returned by executeAIProxy', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: '{"scenes":[]}',
+                reasoning_content: 'Kiểm tra logic trước khi trả JSON.',
+              },
+            },
+          ],
+          usage: { prompt_tokens: 50, completion_tokens: 20, total_tokens: 70 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    try {
+      const req = new Request('https://example.com/api/pipeline-worker', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          runId: 'run-test-1',
+          stepNumber: 1,
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          thinkingLevel: 'high',
+          layer1FrozenPrefix: '00a',
+          layer3DynamicPayload: 'Lập dàn ý.',
+        }),
+      });
+      const res = await workerPost({
+        request: req,
+        env: { DEEPSEEK_API_KEY: 'sk-test-key' },
+      });
+      assert.equal(res.status, 200);
+      const json = (await res.json()) as { text: string; thinking?: string };
+      assert.equal(json.text, '{"scenes":[]}');
+      assert.equal(json.thinking, 'Kiểm tra logic trước khi trả JSON.');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('Step 7 parser (01.), Drive sync & publishFormat', () => {
+  it('parseHotProfile01Markdown parses Vietnamese thousand-separated currency and keeps colliding 24-char slug entities', () => {
+    const md = `# 01. HỒ SƠ NÓNG (Tính đến hết Ch.147)
+
+## II. TRẠNG THÁI HIỆN TẠI CỦA RYAN (Hết Chương 147)
+- Tài sản hiện hành: 1.050 kim tệ 12 ngân tệ 35 đồng tệ, 1.200 Điểm Cống Hiến.
+
+## III. DANH SÁCH NHÂN VẬT
+- **Kỹ Thuật Viên Phòng Thí Nghiệm Số Một**: Kỹ sư trưởng tầng một.
+- **Kỹ Thuật Viên Phòng Thí Nghiệm Số Hai**: Kỹ sư phó tầng hai.
+`;
+    const parsed = parseHotProfile01Markdown(md);
+    assert.equal(parsed.rpgProfile?.currency?.gold, 1050);
+    assert.equal(parsed.rpgProfile?.currency?.silver, 12);
+    assert.equal(parsed.rpgProfile?.currency?.copper, 35);
+    assert.equal(parsed.rpgProfile?.currency?.contribution, 1200);
+
+    const eng1 = parsed.items.find((i) => i.name.includes('Số Một'));
+    const eng2 = parsed.items.find((i) => i.name.includes('Số Hai'));
+    assert.ok(eng1, 'first colliding entity must exist');
+    assert.ok(eng2, 'second colliding entity must not be silently dropped');
+    assert.notEqual(eng1.code, eng2.code);
+  });
+
+  it('formatForPublish strips duplicate leading Chương X prefix from title', () => {
+    assert.equal(
+      formatForPublish(1, 'Chương 1', 'Nội dung'),
+      'Chương 1\n\nNội dung',
+    );
+    assert.equal(
+      formatForPublish(2, 'Chương 2: Bình minh mới', 'Nội dung'),
+      'Chương 2: Bình minh mới\n\nNội dung',
+    );
+  });
+});
+
 
 
 

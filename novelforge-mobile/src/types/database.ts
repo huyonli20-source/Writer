@@ -102,6 +102,7 @@ export interface StudioSettings {
   anthropicModel?: string;
   thinkingLevel: ThinkingLevel;
   executionMode: ExecutionMode;
+  pipelineWebhookSecret?: string;
   pipelineMode: 'scene_by_scene' | 'full_chapter';
   fastOutlineMode?: boolean;
   mergedAuditMode?: boolean;
@@ -395,6 +396,8 @@ export interface BackupSnapshotPayload {
   rpg_state: RpgStateRecord[];
   active_arc_outline: ArcOutlineRecord | null;
   chapter?: ChapterRecord | null;
+  chapters?: ChapterRecord[];
+  arc_outlines?: ArcOutlineRecord[];
   rule_docs?: RuleDocRecord[];
 }
 

@@ -25,6 +25,7 @@ export function utf8Bytes(str: string): Uint8Array {
 
 export function escapeXml(raw: string): string {
   return raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

@@ -10,6 +10,7 @@ import type {
   RuleDocRecord,
   StudioSettings,
 } from '../types/database';
+import type { PipelineStepLog } from '../types/pipeline';
 import { createUuid } from '../utils/uuid';
 
 export const FREE_CHAT_STORAGE_KEY = 'novelforge_free_chat_v1';
@@ -213,6 +214,7 @@ export interface UseFreeChatParams {
   codexEntries: CodexEntry[];
   settings: StudioSettings;
   onStreamTick?: () => void;
+  onTelemetryLog?: (log: PipelineStepLog) => void;
 }
 
 export function useFreeChat({
@@ -223,6 +225,7 @@ export function useFreeChat({
   codexEntries,
   settings,
   onStreamTick,
+  onTelemetryLog,
 }: UseFreeChatParams) {
   const projectId = project?.id ?? '';
   const initialRef = useRef<StoredProjectFreeChat | null>(null);
@@ -246,6 +249,8 @@ export function useFreeChat({
   const hydratedProjectIdRef = useRef<string>(projectId);
   const onStreamTickRef = useRef(onStreamTick);
   onStreamTickRef.current = onStreamTick;
+  const onTelemetryLogRef = useRef(onTelemetryLog);
+  onTelemetryLogRef.current = onTelemetryLog;
 
   // Switch project: abort active SSE stream and hydrate the target project's chat history
   useEffect(() => {
@@ -436,6 +441,7 @@ export function useFreeChat({
               : m,
           ),
         );
+        onTelemetryLogRef.current?.(res.log);
       } catch (err) {
         const aborted = controller.signal.aborted;
         const errMsg = aborted

@@ -292,7 +292,12 @@ export function groupContiguousScenesByTone(
   const groups: OutlineSpec['scenes'][] = [];
   for (const sc of scenes) {
     const lastGroup = groups[groups.length - 1];
-    if (lastGroup && lastGroup[0]?.tone_key === sc.tone_key) {
+    const sameTone = lastGroup && lastGroup[0]?.tone_key === sc.tone_key;
+    const samePov =
+      lastGroup &&
+      (lastGroup[0]?.pov_code || '').trim().toUpperCase() ===
+        (sc.pov_code || '').trim().toUpperCase();
+    if (sameTone && samePov) {
       lastGroup.push(sc);
     } else {
       groups.push([sc]);
@@ -433,6 +438,10 @@ function applyParsedArtifactsToCheckpoint(
         if (codes.size > 0) {
           cp.selected_codex_codes = Array.from(codes);
         }
+      } else {
+        throw new Error(
+          'AI trả về JSON không hợp lệ hoặc bị cắt cụt ở Bước 2 (Duyệt dàn ý). Kết quả thô vẫn được giữ để kiểm tra — vui lòng chạy lại.',
+        );
       }
     } else {
       const parsed = extractJsonFromOutput<OutlineSpec>(outputText);
@@ -447,6 +456,10 @@ function applyParsedArtifactsToCheckpoint(
         if (codes.size > 0) {
           cp.selected_codex_codes = Array.from(codes);
         }
+      } else {
+        throw new Error(
+          'AI trả về JSON không hợp lệ hoặc bị cắt cụt ở Bước 1 (Lập dàn ý). Kết quả thô vẫn được giữ để kiểm tra — vui lòng chạy lại.',
+        );
       }
     }
     const isAllTone1 =
@@ -486,6 +499,11 @@ function applyParsedArtifactsToCheckpoint(
     if (Array.isArray(parsed)) {
       cp.logic_cards = parsed;
     } else if (parsed && typeof parsed === 'object') {
+      if (!Array.isArray(parsed.logic_cards) && !Array.isArray(parsed.style_cards)) {
+        throw new Error(
+          'AI trả về JSON không hợp lệ hoặc thiếu danh sách lỗi ở Bước 4 (Soi logic). Kết quả thô vẫn được giữ để kiểm tra — vui lòng chạy lại.',
+        );
+      }
       if (Array.isArray(parsed.logic_cards)) {
         cp.logic_cards = parsed.logic_cards;
       }
@@ -495,6 +513,10 @@ function applyParsedArtifactsToCheckpoint(
         cp.step_outputs.step5_style_audit =
           'Đã gộp vào Bước 4 (Soi gộp B4+B5 — có thể chạy lại riêng Bước 5 nếu muốn).';
       }
+    } else {
+      throw new Error(
+        'AI trả về JSON không hợp lệ hoặc bị cắt cụt ở Bước 4 (Soi logic). Kết quả thô vẫn được giữ để kiểm tra — vui lòng chạy lại.',
+      );
     }
   } else if (stepKey === 'step5_style_audit') {
     const parsed = extractJsonFromOutput<StyleErrorCard[] | { style_cards?: StyleErrorCard[] }>(
@@ -510,9 +532,18 @@ function applyParsedArtifactsToCheckpoint(
         ...c,
         type: c?.type === 'GU' || c?.type === 'GỌN' ? c.type : 'T2',
       }));
+    } else {
+      throw new Error(
+        'AI trả về JSON không hợp lệ hoặc bị cắt cụt ở Bước 5 (Soi văn phong). Kết quả thô vẫn được giữ để kiểm tra — vui lòng chạy lại.',
+      );
     }
   } else if (stepKey === 'step7_lockin') {
     const parsed = extractJsonFromOutput<LockinDelta>(outputText);
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error(
+        'AI trả về JSON không hợp lệ hoặc bị cắt cụt ở Bước 7 (Bóc tách khóa sổ). Kết quả thô vẫn được giữ để kiểm tra — vui lòng chạy lại.',
+      );
+    }
     const humanText = ctx.chapter.human_final_draft?.trim()
       ? ctx.chapter.human_final_draft
       : ctx.chapter.ai_clean_draft?.trim()
@@ -650,6 +681,7 @@ export async function executePipelineStep(
   };
   await ctx.adapter.savePipelineRun(runningRun);
 
+  let lastRawOutput = '';
   try {
     let outputText = '';
     let stepLog: PipelineStepLog;
@@ -660,10 +692,14 @@ export async function executePipelineStep(
     // -----------------------------------------------------------------------
     if (stepKey === 'step6_patch') {
       const t0 = performance.now();
-      const sourceText =
-        runningRun.checkpoint_data.step_outputs.step3_draft ||
-        ctx.chapter.human_final_draft ||
-        ctx.chapter.ai_clean_draft;
+      const prevHuman = (ctx.chapter.human_final_draft || '').trim();
+      const prevAi = (ctx.chapter.ai_clean_draft || '').trim();
+      const humanEdited = Boolean(prevHuman) && prevHuman !== prevAi;
+      const sourceText = humanEdited
+        ? ctx.chapter.human_final_draft
+        : runningRun.checkpoint_data.step_outputs.step3_draft ||
+          ctx.chapter.human_final_draft ||
+          ctx.chapter.ai_clean_draft;
 
       const lintReport = runTier1Lint(sourceText, ctx.ruleDocs, undefined, {
         enableSystemBracketLint: ctx.project.settings?.enableSystemBracketLint ?? true,
@@ -672,16 +708,11 @@ export async function executePipelineStep(
       const styleCards = runningRun.checkpoint_data.style_cards ?? [];
 
       const hardResult = applyHardFixesWithTracking(sourceText, lintReport.matches, logicCards);
-      const mergedHardSpans = [
-        ...(runningRun.checkpoint_data.pre_patch_spans ?? []),
-        ...hardResult.appliedSpans,
-      ];
+      const mergedHardSpans = hardResult.appliedSpans;
       const softCards = buildSoftFixCards(logicCards, styleCards);
       outputText = hardResult.patchedText;
 
       // Save patched text to chapters.ai_clean_draft (and refresh human_final_draft if empty or untouched from prior AI draft)
-      const prevHuman = (ctx.chapter.human_final_draft || '').trim();
-      const prevAi = (ctx.chapter.ai_clean_draft || '').trim();
       const nextHumanDraft =
         !prevHuman || prevHuman === prevAi ? hardResult.patchedText : ctx.chapter.human_final_draft;
 
@@ -820,6 +851,7 @@ export async function executePipelineStep(
           runId: runningRun.id,
           stepNumber: stepIndex,
           stepKey,
+          pipelineSecret: ctx.settings.pipelineWebhookSecret,
           signal,
           onChunk: ctx.onChunk
             ? (chunk) => {
@@ -1005,6 +1037,7 @@ export async function executePipelineStep(
       runId: runningRun.id,
       stepNumber: stepIndex,
       stepKey,
+      pipelineSecret: ctx.settings.pipelineWebhookSecret,
       signal,
       onChunk: ctx.onChunk
         ? (chunk) => {
@@ -1057,6 +1090,7 @@ export async function executePipelineStep(
       }
     }
 
+    lastRawOutput = outputText;
     const parsedRes = applyParsedArtifactsToCheckpoint(nextRunBase, stepKey, outputText, ctx);
     if (stepThinking) {
       parsedRes.checkpoint.step_thinking = {
@@ -1122,6 +1156,14 @@ export async function executePipelineStep(
       current_step: stepKey,
       checkpoint_data: {
         ...runningRun.checkpoint_data,
+        ...(lastRawOutput
+          ? {
+              step_outputs: {
+                ...runningRun.checkpoint_data.step_outputs,
+                [stepKey]: lastRawOutput,
+              },
+            }
+          : {}),
         step_statuses: {
           ...runningRun.checkpoint_data.step_statuses,
           [stepKey]: 'failed',
@@ -1373,6 +1415,38 @@ export async function commitAtomicLockinDelta(
         await adapter.saveCodexHistory(hist);
         newHistory.push(hist);
       }
+    } else if (fu.status !== 'closed') {
+      const created: CodexEntry = {
+        id: createUuid(),
+        project_id: project.id,
+        code: fu.code.trim().toUpperCase(),
+        category: 'foreshadowing',
+        name: fu.code.trim().toUpperCase(),
+        aliases: [],
+        status: 'active',
+        one_line_index: (fu.note || fu.code).slice(0, 115),
+        public_layer: fu.note || '',
+        secret_layer: '',
+        voice_speech: '',
+        current_state: fu.note || '',
+        metadata: { foreshadow_status: fu.status },
+        updated_at: now,
+      };
+      nextCodex.push(created);
+      await adapter.saveCodexEntry(created);
+
+      const hist: CodexHistoryRecord = {
+        id: createUuid(),
+        project_id: project.id,
+        chapter_num: chapter.chapter_num,
+        entity_code: created.code,
+        change_type: 'created',
+        before_snapshot: null,
+        after_snapshot: { current_state: created.current_state, status: fu.status },
+        created_at: now,
+      };
+      await adapter.saveCodexHistory(hist);
+      newHistory.push(hist);
     }
   }
 

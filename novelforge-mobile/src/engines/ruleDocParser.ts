@@ -350,6 +350,15 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
     if (headingMatch) {
       tableRepColIsNoteOnly = false;
       const heading = headingMatch[1].replace(/[*`]/g, '').trim();
+      const isCustomUserHeading =
+        /cụm từ cấm\s*&\s*thay thế tùy chỉnh|cụm từ cấm thêm nhanh/i.test(heading);
+      if (isCustomUserHeading) {
+        inSemanticPart = false;
+        isSemanticSection = false;
+        currentSubsectionCode = '';
+        currentSectionLabel = heading.slice(0, 48);
+        continue;
+      }
       const numMatch = heading.match(/(?:m[ụu]c|ph[ầa]n)\s*(\d+)/i) || heading.match(/^(\d+)[.)\s-]/);
       if (numMatch) {
         currentSectionNum = Number(numMatch[1]);
@@ -663,7 +672,12 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
         /cắt bỏ|xóa|bỏ thẳng/i.test(right) ||
         /^["“”']{2}(?:\s*\(|$)/.test(right);
       const rightWithoutNotes = right.replace(/\([^)]*\)/g, ' ').trim();
-      const rightQuoted = extractQuotedTerms(rightWithoutNotes);
+      const rightQuoted = extractQuotedTerms(rightWithoutNotes).flatMap((q) =>
+        q
+          .split(/\s*\/\s*/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      );
       const reps = isDeleteOnly
         ? ['']
         : (rightQuoted.length > 0 ? rightQuoted : splitCandidateTerms(rightWithoutNotes)).slice(0, 4);
@@ -688,7 +702,11 @@ export function parse00dMarkdownToRules(markdown: string): StructuredRuleItem[] 
     if (!isSemanticSection && /^[-*•●○]/.test(line)) {
       const cleanedLine = stripWhitelistParentheticals(line);
       // Skip bullets that explicitly prescribe required positive terms ("bắt buộc dùng", "dùng ...") unless paired with "cấm"
-      if (/\bcấm\b/i.test(cleanedLine) || currentSectionNum >= 2) {
+      if (
+        /\bcấm\b/i.test(cleanedLine) ||
+        currentSectionNum >= 2 ||
+        /cụm từ cấm/i.test(currentSectionLabel)
+      ) {
         const quoted = extractQuotedTerms(cleanedLine);
         for (const t of quoted) {
           const wordCount = t.split(/\s+/).filter(Boolean).length;

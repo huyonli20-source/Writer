@@ -101,7 +101,7 @@ export function useWorkspaceImportHandlers({
     mdLine: string | null,
   ): { nextMd: string; removedCustomLine: boolean } => {
     const escapedPhrase = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const lineRx = new RegExp(`^[-*•●]\\s*["“]${escapedPhrase}["”]\\s*(?:->|=>|→).*$`, 'i');
+    const lineRx = new RegExp(`^[-*•●]\\s*["“]${escapedPhrase}["”](?:\\s*(?:->|=>|→).*)?$`, 'i');
     const lines = prevMd.split(/\r?\n/);
     const existingIdx = lines.findIndex((line) => lineRx.test(line.trim()));
 
@@ -211,7 +211,7 @@ export function useWorkspaceImportHandlers({
           ? `- "${phrase}" → "" (tự động xóa bỏ)`
           : input.mode === 'warn_only'
             ? `- "${phrase}"`
-            : `- "${phrase}" → "${cleanedReps.join(' / ')}"`;
+            : `- "${phrase}" → ${cleanedReps.map((r) => `"${r}"`).join(' / ')}`;
 
       const prevMd = existing00d?.content_md ?? '# 00d. Danh sách từ cấm';
       const { nextMd } = upsertCustomArrowLine(prevMd, phrase, mdLine);
@@ -404,12 +404,13 @@ export function useWorkspaceImportHandlers({
         throw new Error('Workspace chưa sẵn sàng để sao lưu.');
       }
       const dump = await adapterRef.current.exportAll();
+      const cleanDump = { ...dump, backup_snapshots: [] };
       const { saveDriveBackup } = await import('../engines/driveSyncClient');
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const filename = `novelforge-backup-ch${activeChapter.chapter_num}-${stamp}.json`;
       const res = await saveDriveBackup(config, {
         filename,
-        content: JSON.stringify(dump, null, 2),
+        content: JSON.stringify(cleanDump),
         mimeType: 'application/json',
       });
       showToast(`Đã lưu backup "${res.name}" lên Google Drive.`);
@@ -533,7 +534,7 @@ export function useWorkspaceImportHandlers({
               ? {
                   ...nextArcs[existingIdx],
                   title: parsed.title,
-                  arc_code: parsed.arc_code,
+                  arc_code: nextArcs[existingIdx].arc_code,
                   era: parsed.era,
                   map_mode: parsed.map_mode,
                   raw_md: doc.markdown,
@@ -634,9 +635,25 @@ export function useWorkspaceImportHandlers({
             aliases: it.aliases?.length
               ? Array.from(new Set([...prev.aliases, ...it.aliases]))
               : prev.aliases,
-            metadata: it.metadata
-              ? { ...prev.metadata, ...it.metadata, source: sourceName }
-              : { ...prev.metadata, source: sourceName },
+            metadata: (() => {
+              const prevMeta = (prev.metadata ?? {}) as Record<string, unknown>;
+              const nextMeta = (it.metadata ?? {}) as Record<string, unknown>;
+              const mergeStrArr = (a: unknown, b: unknown): string[] | undefined => {
+                const listA = Array.isArray(a) ? a.map((x) => String(x).trim()).filter(Boolean) : [];
+                const listB = Array.isArray(b) ? b.map((x) => String(x).trim()).filter(Boolean) : [];
+                const merged = Array.from(new Set([...listA, ...listB]));
+                return merged.length > 0 ? merged : undefined;
+              };
+              const mergedLinked = mergeStrArr(prevMeta.linked_codes, nextMeta.linked_codes);
+              const mergedRelations = mergeStrArr(prevMeta.relations, nextMeta.relations);
+              return {
+                ...prevMeta,
+                ...nextMeta,
+                ...(mergedLinked ? { linked_codes: mergedLinked } : {}),
+                ...(mergedRelations ? { relations: mergedRelations } : {}),
+                source: sourceName,
+              };
+            })(),
             updated_at: now,
           };
           await adapterRef.current.saveCodexEntry(updated);
@@ -1142,8 +1159,9 @@ export function useWorkspaceImportHandlers({
             skipped += 1;
             continue;
           }
+          const { body_deferred: _bodyDeferred, ...existingBase } = existing;
           const updatedCh: ChapterRecord = {
-            ...existing,
+            ...existingBase,
             title: it.title || existing.title,
             human_final_draft: it.content,
             word_count: it.word_count || countWords(it.content),
@@ -1207,6 +1225,7 @@ export function useWorkspaceImportHandlers({
         };
         await adapterRef.current.saveProject(nextProject);
         setProject?.(nextProject);
+        setProjects?.((prev) => prev.map((p) => (p.id === nextProject.id ? nextProject : p)));
       }
 
       showToast(
@@ -1227,6 +1246,7 @@ export function useWorkspaceImportHandlers({
       setBackupSnapshots,
       setChapters,
       setProject,
+      setProjects,
       showToast,
     ],
   );

@@ -89,7 +89,7 @@ async function pipeWebResponseToExpress(webRes: Response, res: express.Response)
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '15mb' }));
   // Return structured JSON 400 on malformed JSON bodies instead of Express default HTML stack traces
   app.use(
     (
@@ -164,6 +164,21 @@ async function startServer() {
     }
   });
 
+  app.get('/api/pipeline-worker', (req, res) => {
+    const env = getProcessEnv();
+    res.json({
+      ok: true,
+      runtime: 'local-express',
+      worker: 'pipeline-worker',
+      pinRequired: isPinConfigured(env),
+      pinValid: verifyPinValue(req.header('X-App-Pin') ?? undefined, env),
+      supabaseConfigured: Boolean(
+        process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY,
+      ),
+      webhookProtected: Boolean(process.env.PIPELINE_WEBHOOK_SECRET?.trim()),
+    });
+  });
+
   app.post('/api/pipeline-worker', async (req, res) => {
     const expectedWebhookSecret = process.env.PIPELINE_WEBHOOK_SECRET?.trim() ?? '';
     if (expectedWebhookSecret) {
@@ -213,6 +228,7 @@ async function startServer() {
 
       const result = (await proxyRes.json()) as {
         text: string;
+        thinking?: string;
         telemetry: unknown;
       };
       const nextStepKey = stepNumber < 7 ? STEP_KEYS[stepNumber] : null;
@@ -225,6 +241,7 @@ async function startServer() {
         nextStep: stepNumber < 7 ? stepNumber + 1 : null,
         nextStepKey,
         text: result.text,
+        ...(result.thinking ? { thinking: result.thinking } : {}),
         telemetry: result.telemetry,
         processedBy: 'pipeline-worker',
         completedAt: new Date().toISOString(),

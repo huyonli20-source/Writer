@@ -299,3 +299,38 @@ test('exportStudio builds valid TXT, MD, EPUB 3 (uncompressed mimetype first), a
   assert.ok(docxText.includes('<w:t xml:space="preserve">Dòng đầu &lt;an toàn&gt; &amp; bình yên.</w:t>'));
   assert.ok(docxText.includes('<w:br w:type="page"/>'));
 });
+
+test('exportStudio strips invalid XML 1.0 control chars in escapeXml, EPUB, and DOCX', async () => {
+  const { escapeXml } = await import('../src/utils/exportStudio');
+  assert.equal(escapeXml('A\u0000B\u000BC\u000CD & <E>'), 'ABCD &amp; &lt;E&gt;');
+
+  const input = {
+    bookTitle: 'Sách\u0000 Sạch',
+    authorLabel: 'Tác\u000B giả',
+    chapters: [
+      {
+        chapter_num: 1,
+        title: 'Khởi\u000C đầu',
+        content: 'Dòng\u0000 một\u000B hai\u000C ba.',
+      },
+      {
+        chapter_num: 2,
+        title: 'Tiếp nối',
+        content: 'Nội dung chương hai.',
+      },
+    ],
+  };
+
+  const epubText = new TextDecoder().decode(buildEpubBytes(input));
+  const docxText = new TextDecoder().decode(buildDocxBytes(input));
+  assert.ok(epubText.includes('Sách Sạch'));
+  assert.ok(epubText.includes('Tác giả'));
+  assert.ok(epubText.includes('Khởi đầu'));
+  assert.ok(epubText.includes('Dòng một hai ba.'));
+  assert.ok(docxText.includes('Sách Sạch'));
+  assert.ok(docxText.includes('Tác giả'));
+  assert.ok(docxText.includes('Khởi đầu'));
+  assert.ok(docxText.includes('Dòng một hai ba.'));
+  assert.ok(!epubText.includes('Dòng\u0000') && !epubText.includes('một\u000B') && !epubText.includes('hai\u000C'));
+  assert.ok(!docxText.includes('Dòng\u0000') && !docxText.includes('một\u000B') && !docxText.includes('hai\u000C'));
+});

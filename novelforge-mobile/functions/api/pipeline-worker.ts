@@ -155,6 +155,7 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
 
   const aiResult = (await proxyRes.json()) as {
     text: string;
+    thinking?: string;
     telemetry: {
       provider: 'gemini' | 'deepseek' | 'openai' | 'anthropic';
       model: string;
@@ -278,6 +279,7 @@ export async function onRequestPost(context: WorkerContext): Promise<Response> {
     nextStep: payload.stepNumber < 7 ? payload.stepNumber + 1 : null,
     nextStepKey: payload.stepNumber < 7 ? nextStepKey : null,
     text: aiResult.text,
+    ...(aiResult.thinking ? { thinking: aiResult.thinking } : {}),
     telemetry: aiResult.telemetry,
     processedBy: 'cloudflare-pipeline-worker',
     completedAt,

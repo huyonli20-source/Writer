@@ -445,12 +445,38 @@ export function classifyDriveFileName(name: string): {
   return { docType: 'other', suggestedKey: null };
 }
 
-export function isDriveBridgeConfigured(config?: DriveBridgeConfig): boolean {
+export interface DriveSyncHealthStatus {
+  ok: boolean;
+  configured: boolean;
+  hasServerSecret: boolean;
+}
+
+export async function fetchDriveSyncHealth(): Promise<DriveSyncHealthStatus> {
+  try {
+    const res = await fetch('/api/drive-sync', { method: 'GET' });
+    if (!res.ok) return { ok: false, configured: false, hasServerSecret: false };
+    const data = (await res.json()) as Partial<DriveSyncHealthStatus>;
+    return {
+      ok: Boolean(data.ok),
+      configured: Boolean(data.configured),
+      hasServerSecret: Boolean(data.hasServerSecret),
+    };
+  } catch {
+    return { ok: false, configured: false, hasServerSecret: false };
+  }
+}
+
+export function isDriveBridgeConfigured(
+  config?: DriveBridgeConfig,
+  serverReady?: boolean,
+): boolean {
   const mode = resolveDriveSyncMode(config);
   if (mode === 'oauth') {
     return hasValidDriveOAuthToken();
   }
-  return Boolean(config?.bridgeUrl?.trim() && config?.bridgeSecret?.trim());
+  return Boolean(
+    serverReady || (config?.bridgeUrl?.trim() && config?.bridgeSecret?.trim()),
+  );
 }
 
 function requireOAuthToken(): string {

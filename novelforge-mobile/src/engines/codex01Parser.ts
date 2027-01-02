@@ -528,7 +528,8 @@ function parseRpgFromMcSections(
   const spiMatch = plain.match(/Tinh\s*Thần\s*:\s*(\d+)/i);
 
   const hasInventoryLine = /(?:Mang\s+theo|Vòng\s+Tay\s+Không\s+Gian|Nhẫn\s+Không\s+Gian|Tại\s+(?:tiểu viện|ký túc|nhà|căn cứ|phòng))\s*[:(]/i.test(plain);
-  const hasCoreRpg = Boolean(ageMatch || realmMatch || strMatch || conMatch || agiMatch || spiMatch || hasInventoryLine);
+  const hasAssetLine = /(?:^|\n)\s*(?:[-*•●]\s*)?Tài\s*sản(?:\s+hiện\s+hành)?\s*:/i.test(plain);
+  const hasCoreRpg = Boolean(ageMatch || realmMatch || strMatch || conMatch || agiMatch || spiMatch || hasInventoryLine || hasAssetLine);
   if (!hasCoreRpg) return null;
 
   const profile: ParsedRpgProfile01 = {
@@ -606,25 +607,33 @@ function parseRpgFromMcSections(
     /(?:^|\n)\s*(?:[-*•●]\s*)?Tài\s*sản(?:\s+hiện\s+hành)?\s*:\s*([^\n]+)/i,
   );
   const assetLine = assetLineMatch ? assetLineMatch[1] : '';
+  const parseCurrencyNumber = (raw?: string): number => {
+    if (!raw) return 0;
+    const digits = raw.replace(/[.,]/g, '');
+    const n = Number(digits);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const numTok = '(\\d{1,3}(?:[.,]\\d{3})+|\\d+)';
+  const goldCashRx = new RegExp(
+    `~?${numTok}(?:\\s*[–\\-~]\\s*(?:\\d{1,3}(?:[.,]\\d{3})+|\\d+))?\\+?\\s*kim(?:\\s*tệ)?\\s*tiền\\s*mặt`,
+    'i',
+  );
+  const goldFullRx = new RegExp(
+    `~?${numTok}(?:\\s*[–\\-~]\\s*(?:\\d{1,3}(?:[.,]\\d{3})+|\\d+))?\\+?\\s*kim(?:\\s*tệ)?(?:\\s*${numTok}\\s*ngân(?:\\s*tệ)?)?(?:\\s*${numTok}\\s*đồng(?:\\s*tệ)?)?`,
+    'i',
+  );
+  const contribRx = new RegExp(`${numTok}\\s*Điểm\\s*Cống\\s*Hiến`, 'i');
   const goldSilverMatch = assetLine
-    ? assetLine.match(
-        /~?(\d+)(?:\s*[–\-~]\s*(\d+))?\+?\s*kim(?:\s*tệ)?\s*tiền\s*mặt/i,
-      ) ||
-      assetLine.match(
-        /~?(\d+)(?:\s*[–\-~]\s*(\d+))?\+?\s*kim(?:\s*tệ)?(?:\s*(\d+)\s*ngân(?:\s*tệ)?)?(?:\s*(\d+)\s*đồng(?:\s*tệ)?)?/i,
-      )
-    : plain.match(
-        /~?(\d+)(?:\s*[–\-~]\s*(\d+))?\+?\s*kim(?:\s*tệ)?(?:\s*(\d+)\s*ngân(?:\s*tệ)?)?(?:\s*(\d+)\s*đồng(?:\s*tệ)?)?/i,
-      );
+    ? assetLine.match(goldCashRx) || assetLine.match(goldFullRx)
+    : plain.match(goldFullRx);
   const contribMatch =
-    (assetLine ? assetLine.match(/(\d+)\s*Điểm\s*Cống\s*Hiến/i) : null) ||
-    plain.match(/(\d+)\s*Điểm\s*Cống\s*Hiến/i);
+    (assetLine ? assetLine.match(contribRx) : null) || plain.match(contribRx);
   if (goldSilverMatch || contribMatch) {
     profile.currency = {
-      gold: goldSilverMatch ? Number(goldSilverMatch[1]) : 0,
-      silver: goldSilverMatch && goldSilverMatch[3] ? Number(goldSilverMatch[3]) : 0,
-      copper: goldSilverMatch && goldSilverMatch[4] ? Number(goldSilverMatch[4]) : 0,
-      contribution: contribMatch ? Number(contribMatch[1]) : 0,
+      gold: goldSilverMatch ? parseCurrencyNumber(goldSilverMatch[1]) : 0,
+      silver: goldSilverMatch && goldSilverMatch[2] ? parseCurrencyNumber(goldSilverMatch[2]) : 0,
+      copper: goldSilverMatch && goldSilverMatch[3] ? parseCurrencyNumber(goldSilverMatch[3]) : 0,
+      contribution: contribMatch ? parseCurrencyNumber(contribMatch[1]) : 0,
     };
   }
 
@@ -779,17 +788,31 @@ export function parseHotProfile01Markdown(markdown: string): ParsedHotProfile01 
   const guardrails: ParsedGuardrail01Item[] = [];
   const relationships: ParsedRelationshipRow[] = [];
   const chapterSummaries: Array<{ chapterNum: number; summary: string }> = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
   let rpgProfile: ParsedRpgProfile01 | null = null;
   let noRepeatChecklist = '';
   let bridgeExcerpt = '';
   let latestChapterSummary = '';
 
   const addItem = (item: ParsedCodex01Item) => {
-    const code = item.code.toUpperCase();
-    if (seen.has(code)) return;
-    seen.add(code);
-    items.push({ ...item, code });
+    const baseCode = item.code.toUpperCase();
+    const normName = item.name.trim().toLowerCase();
+    const existingName = seen.get(baseCode);
+    if (existingName !== undefined) {
+      if (existingName === normName) return;
+      let suffix = 2;
+      let candidate = `${baseCode}_${suffix}`;
+      while (seen.has(candidate)) {
+        if (seen.get(candidate) === normName) return;
+        suffix += 1;
+        candidate = `${baseCode}_${suffix}`;
+      }
+      seen.set(candidate, normName);
+      items.push({ ...item, code: candidate });
+      return;
+    }
+    seen.set(baseCode, normName);
+    items.push({ ...item, code: baseCode });
   };
 
   // Pass 1: Legacy explicit-code rows/bullets (CHAR_*, LOC_*, ITEM_*, LAW_*, FAC_*, F-xxx, Wx)

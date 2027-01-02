@@ -317,7 +317,7 @@ export function useChapterAutoSave({
       const targetChapter =
         chaptersRef.current.find((c) => c.id === targetId) ??
         (activeChapter?.id === targetId ? activeChapter : null);
-      if (!targetChapter) return;
+      if (!targetChapter || targetChapter.body_deferred) return;
       const updatedBase: ChapterRecord = {
         ...targetChapter,
         human_final_draft: nextContent,

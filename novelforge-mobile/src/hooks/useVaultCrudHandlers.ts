@@ -432,13 +432,55 @@ Mô tả không gian tổng quát (4–6 dòng) của ${input.title}.
       setCodexEntries(restored.codexEntries);
       setKnowledgeMatrix(restored.knowledgeMatrix);
       setRpgStates(restored.rpgStates);
-      if (restored.activeArcOutline) {
+      if (restored.arcOutlines && restored.arcOutlines.length > 0) {
+        const byId = new Map(restored.arcOutlines.map((a) => [a.id, a]));
+        setArcs((prev) => {
+          const seen = new Set<string>();
+          const merged = prev.map((a) => {
+            const replacement = byId.get(a.id);
+            if (replacement) {
+              seen.add(a.id);
+              return replacement;
+            }
+            return a;
+          });
+          for (const arc of restored.arcOutlines!) {
+            if (!seen.has(arc.id)) merged.push(arc);
+          }
+          return merged;
+        });
+      } else if (restored.activeArcOutline) {
         const arc = restored.activeArcOutline;
-        setArcs((prev) => prev.map((a) => (a.id === arc.id ? arc : a)));
+        setArcs((prev) => {
+          const exists = prev.some((a) => a.id === arc.id);
+          return exists ? prev.map((a) => (a.id === arc.id ? arc : a)) : [...prev, arc];
+        });
       }
-      if (restored.chapter) {
+      if (restored.chapters && restored.chapters.length > 0) {
+        const byId = new Map(restored.chapters.map((c) => [c.id, c]));
+        setChapters((prev) => {
+          const seen = new Set<string>();
+          const merged = prev.map((c) => {
+            const replacement = byId.get(c.id);
+            if (replacement) {
+              seen.add(c.id);
+              return replacement;
+            }
+            return c;
+          });
+          for (const ch of restored.chapters!) {
+            if (!seen.has(ch.id)) merged.push(ch);
+          }
+          return merged.sort((a, b) => a.chapter_num - b.chapter_num);
+        });
+      } else if (restored.chapter) {
         const ch = restored.chapter;
-        setChapters((prev) => prev.map((c) => (c.id === ch.id ? ch : c)));
+        setChapters((prev) => {
+          const exists = prev.some((c) => c.id === ch.id);
+          return exists
+            ? prev.map((c) => (c.id === ch.id ? ch : c))
+            : [...prev, ch].sort((a, b) => a.chapter_num - b.chapter_num);
+        });
       }
       if (restored.ruleDocs && restored.ruleDocs.length > 0) {
         setRuleDocs(restored.ruleDocs);

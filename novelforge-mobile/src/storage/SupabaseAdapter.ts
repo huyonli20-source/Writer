@@ -35,11 +35,11 @@ export class SupabaseAdapter implements StorageAdapter {
 
   async getCurrentUser(): Promise<User | null> {
     const { data, error } = await this.client.auth.getUser();
-    if (error) {
-      this.cachedUserId = null;
+    if (error || !data.user?.id) {
+      this.cachedUserId = undefined;
       return null;
     }
-    this.cachedUserId = data.user?.id ?? null;
+    this.cachedUserId = data.user.id;
     return data.user;
   }
 
@@ -53,17 +53,17 @@ export class SupabaseAdapter implements StorageAdapter {
   async signUpWithPassword(email: string, password: string): Promise<User | null> {
     const { data, error } = await this.client.auth.signUp({ email, password });
     if (error) throw new Error(error.message);
-    this.cachedUserId = data.user?.id ?? null;
+    this.cachedUserId = data.user?.id ? data.user.id : undefined;
     return data.user;
   }
 
   async signOut(): Promise<void> {
-    this.cachedUserId = null;
+    this.cachedUserId = undefined;
     await this.client.auth.signOut();
   }
 
   private async uid(): Promise<string | null> {
-    if (this.cachedUserId !== undefined) {
+    if (typeof this.cachedUserId === 'string' && this.cachedUserId.length > 0) {
       return this.cachedUserId;
     }
     const { data } = await this.client.auth.getSession();
@@ -305,11 +305,11 @@ export class SupabaseAdapter implements StorageAdapter {
   async getBackupSnapshotMetas(projectId: string): Promise<BackupSnapshotRecord[]> {
     const { data, error } = await this.client
       .from('backup_snapshots')
-      .select('id,project_id,trigger_reason,chapter_num,created_at,payload')
+      .select('id,project_id,trigger_reason,chapter_num,created_at')
       .eq('project_id', ensureUuid(projectId))
       .order('created_at', { ascending: false });
     if (error) throw new Error(error.message);
-    return ((data || []) as BackupSnapshotRecord[]).map((val) => ({
+    return ((data || []) as Array<Omit<BackupSnapshotRecord, 'payload'>>).map((val) => ({
       id: val.id,
       project_id: val.project_id,
       trigger_reason: val.trigger_reason,
@@ -323,9 +323,9 @@ export class SupabaseAdapter implements StorageAdapter {
       },
       payload_deferred: true,
       payload_counts: {
-        codex: val.payload?.codex_entries?.length ?? 0,
-        knowledge: val.payload?.knowledge_matrix?.length ?? 0,
-        rpg: val.payload?.rpg_state?.length ?? 0,
+        codex: 0,
+        knowledge: 0,
+        rpg: 0,
       },
     }));
   }

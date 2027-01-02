@@ -342,7 +342,9 @@ export async function applyReplaceOnProjectData(
 
   const now = new Date().toISOString();
   const changedChapters: ChapterRecord[] = [];
+  const originalChapters: ChapterRecord[] = [];
   const changedArcs: ArcOutlineRecord[] = [];
+  const originalArcs: ArcOutlineRecord[] = [];
   const changedCodex: CodexEntry[] = [];
   let totalReplacements = 0;
 
@@ -370,6 +372,7 @@ export async function applyReplaceOnProjectData(
       word_count: countWords(nextDraft),
       bridge_excerpt: computeBridgeExcerpt(nextDraft),
     };
+    originalChapters.push(ch);
     changedChapters.push(nextChapter);
     return nextChapter;
   });
@@ -407,6 +410,7 @@ export async function applyReplaceOnProjectData(
       parsed_sections: parsed.parsed_sections,
       updated_at: now,
     };
+    originalArcs.push(arc);
     changedArcs.push(nextArc);
     return nextArc;
   });
@@ -480,6 +484,8 @@ export async function applyReplaceOnProjectData(
     rpgStates: params.rpgStates,
     activeArcOutline: params.activeArc,
     chapter: params.activeChapter,
+    chapters: originalChapters.length > 0 ? originalChapters : undefined,
+    arcOutlines: originalArcs.length > 0 ? originalArcs : undefined,
     ruleDocs: params.ruleDocs,
   });
 

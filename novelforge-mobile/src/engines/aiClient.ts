@@ -412,10 +412,16 @@ export async function invokeAIProxy(params: AICallParams): Promise<AICallResult>
       reader.releaseLock();
     }
 
+    if (!doneEvent) {
+      throw new Error(
+        'Kết nối AI bị ngắt giữa chừng trước khi hoàn tất phản hồi. Vui lòng thử chạy lại bước này.',
+      );
+    }
+
     data = {
-      text: (doneEvent?.text ?? accumulatedText).trim(),
-      thinking: (doneEvent?.thinking ?? accumulatedThinking).trim() || undefined,
-      telemetry: doneEvent?.telemetry,
+      text: (doneEvent.text ?? accumulatedText).trim(),
+      thinking: (doneEvent.thinking ?? accumulatedThinking).trim() || undefined,
+      telemetry: doneEvent.telemetry,
     };
   } else {
     try {

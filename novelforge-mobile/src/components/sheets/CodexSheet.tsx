@@ -49,6 +49,7 @@ interface CodexSheetProps {
     toArchiveCodes: string[],
     sourceName: string,
   ) => Promise<number>;
+  focusEntryRequest?: { entryId: string; nonce: number } | null;
 }
 
 const INTERNAL_TABS: Array<{ id: CodexSubTab; label: string }> = [
@@ -86,6 +87,7 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
   onClearOldBackups,
   onPushBackupToDrive,
   onImportLawCodexItems,
+  focusEntryRequest,
 }) => {
   const [internalSubTab, setInternalSubTab] = useState<CodexSubTab>(initialSubTab);
   const subTab = externalSubTab ?? internalSubTab;
@@ -102,6 +104,14 @@ export const CodexSheet: React.FC<CodexSheetProps> = ({
     setExpandedCodexIds(new Set());
     setJumpRequest(null);
   }, [projectId]);
+
+  useEffect(() => {
+    if (!focusEntryRequest) return;
+    const target = codexEntries.find((e) => e.id === focusEntryRequest.entryId);
+    if (!target) return;
+    handleJumpToEntry(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusEntryRequest]);
 
   const changeSubTab = (nextTab: CodexSubTab) => {
     setInternalSubTab(nextTab);

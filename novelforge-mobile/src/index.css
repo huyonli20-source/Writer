@@ -82,7 +82,7 @@
 
 /* Section 7.1 Theme Tokens: Dark | OLED Black | Warm Sepia */
 :root {
-  --safe-area-max-inset-bottom: env(safe-area-max-inset-bottom, 36px);
+  --safe-area-max-inset-bottom: max(env(safe-area-max-inset-bottom, 48px), env(safe-area-inset-bottom, 0px));
   --nf-canvas: #f4ecd8;
   --nf-surface: #faf5e8;
   --nf-surface-subtle: #ede3cb;

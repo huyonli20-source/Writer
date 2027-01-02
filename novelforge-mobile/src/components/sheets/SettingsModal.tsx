@@ -24,6 +24,8 @@ import {
 } from 'lucide-react';
 import { fetchProxyHealth, type ProxyHealthStatus } from '../../engines/aiClient';
 import {
+  DRIVE_OAUTH_EXPIRED_EVENT,
+  fetchDriveSyncHealth,
   getEffectiveOAuthClientId,
   getGoogleDriveAuthState,
   isDriveBridgeConfigured,
@@ -85,6 +87,7 @@ interface SettingsModalProps {
     config: DriveBridgeConfig,
   ) => Promise<{ name: string; url?: string }>;
   onSyncLocalToCloud: (url: string, anonKey: string) => Promise<void>;
+  onCloudAuthChange?: () => Promise<void> | void;
   onExportLocalJson?: () => Promise<void>;
 }
 
@@ -199,6 +202,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenDriveBatchDrawer,
   onPushBackupToDrive,
   onSyncLocalToCloud,
+  onCloudAuthChange,
   onExportLocalJson,
 }) => {
   const [tab, setTab] = useState<'models' | 'storage'>('models');
@@ -221,7 +225,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [driveBackupBusy, setDriveBackupBusy] = useState(false);
   const [driveAuth, setDriveAuth] = useState<GoogleDriveAuthState>(() => getGoogleDriveAuthState());
   const [driveAuthBusy, setDriveAuthBusy] = useState(false);
+  const [driveServerReady, setDriveServerReady] = useState(false);
   const [copiedOrigin, setCopiedOrigin] = useState(false);
+
+  useEffect(() => {
+    const onDriveExpired = () => {
+      setDriveAuth(getGoogleDriveAuthState());
+      setDriveTestState({
+        busy: false,
+        ok: false,
+        message: 'Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại.',
+      });
+    };
+    window.addEventListener(DRIVE_OAUTH_EXPIRED_EVENT, onDriveExpired);
+    return () => window.removeEventListener(DRIVE_OAUTH_EXPIRED_EVENT, onDriveExpired);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void fetchDriveSyncHealth().then((status) => {
+      if (!active) return;
+      setDriveServerReady(Boolean(status.ok && status.configured && status.hasServerSecret));
+    });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  // Supabase Auth state (RLS unlock)
+  const [sbAuthUser, setSbAuthUser] = useState<{ id: string; email?: string | null } | null>(null);
+  const [sbAuthLoading, setSbAuthLoading] = useState(false);
+  const [sbAuthBusy, setSbAuthBusy] = useState(false);
+  const [sbEmail, setSbEmail] = useState('');
+  const [sbPassword, setSbPassword] = useState('');
+  const [sbShowPassword, setSbShowPassword] = useState(false);
+  const [sbAuthMsg, setSbAuthMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   // Progressive disclosure states
   const [matrixOpen, setMatrixOpen] = useState(false);
@@ -238,6 +277,139 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [persistBusy, setPersistBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [customModelMode, setCustomModelMode] = useState<Partial<Record<'openai' | 'anthropic', boolean>>>({});
+
+  useEffect(() => {
+    const url = draft.supabase.url.trim();
+    const anonKey = draft.supabase.anonKey.trim();
+    if (!open || !supabaseOpen || !url || !anonKey) {
+      return;
+    }
+    let cancelled = false;
+    setSbAuthLoading(true);
+    void (async () => {
+      try {
+        const { SupabaseAdapter } = await import('../../storage/SupabaseAdapter');
+        const adapter = new SupabaseAdapter({ url, anonKey });
+        const user = await adapter.getCurrentUser();
+        if (!cancelled) {
+          setSbAuthUser(user ? { id: user.id, email: user.email } : null);
+        }
+      } catch {
+        if (!cancelled) setSbAuthUser(null);
+      } finally {
+        if (!cancelled) setSbAuthLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, supabaseOpen, draft.supabase.url, draft.supabase.anonKey]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  const handleSupabaseSignIn = async () => {
+    const url = draft.supabase.url.trim();
+    const anonKey = draft.supabase.anonKey.trim();
+    const email = sbEmail.trim();
+    if (!url || !anonKey) return;
+    if (!email || !sbPassword) {
+      setSbAuthMsg({ kind: 'error', text: 'Vui lòng nhập đầy đủ Email và Mật khẩu.' });
+      return;
+    }
+    setSbAuthBusy(true);
+    setSbAuthMsg(null);
+    try {
+      const { SupabaseAdapter } = await import('../../storage/SupabaseAdapter');
+      const adapter = new SupabaseAdapter({ url, anonKey });
+      const user = await adapter.signInWithPassword(email, sbPassword);
+      setSbAuthUser({ id: user.id, email: user.email });
+      setSbPassword('');
+      setSbAuthMsg({ kind: 'ok', text: `Đã đăng nhập: ${user.email || email}.` });
+      await onCloudAuthChange?.();
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Đăng nhập thất bại.';
+      setSbAuthMsg({
+        kind: 'error',
+        text: /invalid login/i.test(raw)
+          ? 'Email hoặc mật khẩu chưa đúng.'
+          : /email not confirmed/i.test(raw)
+            ? 'Tài khoản chưa xác nhận email. Vui lòng kiểm tra hộp thư trước khi đăng nhập.'
+            : `Đăng nhập thất bại: ${raw}`,
+      });
+    } finally {
+      setSbAuthBusy(false);
+    }
+  };
+
+  const handleSupabaseSignUp = async () => {
+    const url = draft.supabase.url.trim();
+    const anonKey = draft.supabase.anonKey.trim();
+    const email = sbEmail.trim();
+    if (!url || !anonKey) return;
+    if (!email || sbPassword.length < 6) {
+      setSbAuthMsg({ kind: 'error', text: 'Nhập email hợp lệ và mật khẩu tối thiểu 6 ký tự.' });
+      return;
+    }
+    setSbAuthBusy(true);
+    setSbAuthMsg(null);
+    try {
+      const { SupabaseAdapter } = await import('../../storage/SupabaseAdapter');
+      const adapter = new SupabaseAdapter({ url, anonKey });
+      const user = await adapter.signUpWithPassword(email, sbPassword);
+      const current = await adapter.getCurrentUser();
+      if (current) {
+        setSbAuthUser({ id: current.id, email: current.email });
+        setSbPassword('');
+        setSbAuthMsg({ kind: 'ok', text: `Đã đăng ký & đăng nhập: ${current.email || email}.` });
+        await onCloudAuthChange?.();
+      } else if (user) {
+        setSbAuthMsg({
+          kind: 'ok',
+          text: 'Đã gửi email xác nhận. Vui lòng mở hộp thư xác nhận rồi quay lại đăng nhập.',
+        });
+      } else {
+        setSbAuthMsg({
+          kind: 'ok',
+          text: 'Đăng ký hoàn tất. Nếu Supabase bật xác nhận email, hãy kiểm tra hộp thư.',
+        });
+      }
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Đăng ký thất bại.';
+      setSbAuthMsg({ kind: 'error', text: `Đăng ký thất bại: ${raw}` });
+    } finally {
+      setSbAuthBusy(false);
+    }
+  };
+
+  const handleSupabaseSignOut = async () => {
+    const url = draft.supabase.url.trim();
+    const anonKey = draft.supabase.anonKey.trim();
+    if (!url || !anonKey) return;
+    setSbAuthBusy(true);
+    setSbAuthMsg(null);
+    try {
+      const { SupabaseAdapter } = await import('../../storage/SupabaseAdapter');
+      const adapter = new SupabaseAdapter({ url, anonKey });
+      await adapter.signOut();
+      setSbAuthUser(null);
+      setSbAuthMsg({ kind: 'ok', text: 'Đã đăng xuất khỏi Supabase.' });
+      await onCloudAuthChange?.();
+    } catch (err) {
+      setSbAuthMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không thể đăng xuất.',
+      });
+    } finally {
+      setSbAuthBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -1176,12 +1348,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           executionMode: e.target.value as 'client' | 'worker',
                         })
                       }
-                      className="min-h-[38px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3"
+                      className="min-h-[44px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3"
                     >
                       <option value="client">Chạy từng bước trên thiết bị</option>
                       <option value="worker">Chạy nền trên máy chủ</option>
                     </select>
                   </label>
+                  {draft.executionMode === 'worker' && (
+                    <label className="block pt-2 space-y-1.5">
+                      <span className="block text-[11.5px] text-neutral-600 dark:text-[#A6ADB9] oled:text-[#A1A1AA]">
+                        Khóa bảo mật Worker (X-Pipeline-Secret · tùy chọn)
+                      </span>
+                      <input
+                        type="password"
+                        value={draft.pipelineWebhookSecret ?? ''}
+                        onChange={(e) =>
+                          setDraft({ ...draft, pipelineWebhookSecret: e.target.value })
+                        }
+                        placeholder="Chỉ cần nếu máy chủ bật PIPELINE_WEBHOOK_SECRET"
+                        autoComplete="off"
+                        className="w-full min-h-[44px] rounded-xl border px-3 text-xs sepia:border-[#DFD2B6] sepia:bg-[#FFFCF4] sepia:text-[#2A2117] dark:border-[#303030] dark:bg-[#141414] dark:text-[#F3F3F3] oled:border-[#2F2F2F] oled:bg-black oled:text-[#F0EEE9] placeholder:text-[#8E7D67] dark:placeholder:text-[#6B7280] focus:outline-none focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+                      />
+                    </label>
+                  )}
                 </div>
               </CollapsibleSection>
             </div>
@@ -1326,7 +1515,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {(() => {
                 const driveMode = resolveDriveSyncMode(draft.driveBridge);
                 const effectiveClientId = getEffectiveOAuthClientId(draft.driveBridge);
-                const driveReady = isDriveBridgeConfigured(draft.driveBridge);
+                const driveReady = isDriveBridgeConfigured(draft.driveBridge, driveServerReady);
                 const currentOrigin =
                   typeof window !== 'undefined' ? window.location.origin : '';
                 const driveSummary =
@@ -1736,7 +1925,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       });
                     }}
                     placeholder="https://your-project.supabase.co"
-                    className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                    className="w-full min-h-[44px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] oled:border-[#2F2F2F] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px] text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9]"
                   />
                   <input
                     value={draft.supabase.anonKey}
@@ -1753,18 +1942,137 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       });
                     }}
                     placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
-                    className="w-full min-h-[42px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px]"
+                    className="w-full min-h-[44px] rounded-xl border sepia:border-[#DFD2B6] dark:border-[#303030] oled:border-[#2F2F2F] sepia:bg-[#F1E8D2] oled:bg-[#171717] dark:bg-[#171717] px-3 font-mono text-[11px] text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9]"
                   />
 
                   {supabaseConfigured && (
-                    <button
-                      type="button"
-                      onClick={() => onSyncLocalToCloud(draft.supabase.url, draft.supabase.anonKey)}
-                      className="w-full min-h-[44px] px-3 rounded-xl sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 sepia:text-[#8C5E1A] dark:text-[#60A5FA] font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#C89B54]/25 dark:hover:bg-[#3B82F6]/30 nf-tap cursor-pointer"
-                    >
-                      <CloudUpload className="w-4 h-4 shrink-0" />
-                      <span>Đồng bộ 11 bảng từ máy lên đám mây</span>
-                    </button>
+                    <div className="rounded-xl border sepia:border-[#DDD0B3] sepia:bg-[#FAF5E8] dark:border-[#2E2E2E] dark:bg-[#141414] oled:border-[#262626] oled:bg-[#0D0D0D] p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9]">
+                          Tài khoản Supabase (mở khóa RLS)
+                        </span>
+                        {sbAuthLoading && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#6F5F4B] dark:text-[#A1A1AA]" />
+                        )}
+                      </div>
+
+                      {sbAuthUser ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span className="truncate font-mono text-[11px]">
+                              {sbAuthUser.email || sbAuthUser.id}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={sbAuthBusy}
+                            onClick={() => void handleSupabaseSignOut()}
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border sepia:border-[#D5C6A5] dark:border-[#333333] oled:border-[#2F2F2F] sepia:text-[#2A2117] dark:text-[#F3F3F3] oled:text-[#F0EEE9] text-xs font-semibold nf-tap cursor-pointer disabled:opacity-50"
+                          >
+                            {sbAuthBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <LogOut className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>Đăng xuất</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <input
+                            type="email"
+                            value={sbEmail}
+                            onChange={(e) => setSbEmail(e.target.value)}
+                            placeholder="Email tài khoản Supabase"
+                            autoComplete="email"
+                            className="w-full min-h-[44px] rounded-xl border px-3 text-xs sepia:border-[#DFD2B6] sepia:bg-[#FFFCF4] sepia:text-[#2A2117] dark:border-[#303030] dark:bg-[#1A1A1A] dark:text-[#F3F3F3] oled:border-[#2F2F2F] oled:bg-black oled:text-[#F0EEE9] placeholder:text-[#6F5F4B] dark:placeholder:text-[#8E8E93] focus:outline-none focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+                          />
+                          <div className="relative flex items-center">
+                            <input
+                              type={sbShowPassword ? 'text' : 'password'}
+                              value={sbPassword}
+                              onChange={(e) => setSbPassword(e.target.value)}
+                              placeholder="Mật khẩu (tối thiểu 6 ký tự)"
+                              autoComplete="current-password"
+                              className="w-full min-h-[44px] rounded-xl border pl-3 pr-12 text-xs sepia:border-[#DFD2B6] sepia:bg-[#FFFCF4] sepia:text-[#2A2117] dark:border-[#303030] dark:bg-[#1A1A1A] dark:text-[#F3F3F3] oled:border-[#2F2F2F] oled:bg-black oled:text-[#F0EEE9] placeholder:text-[#6F5F4B] dark:placeholder:text-[#8E8E93] focus:outline-none focus:border-[#C89B54] dark:focus:border-[#3B82F6]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setSbShowPassword((v) => !v)}
+                              aria-label={sbShowPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                              className="absolute right-0 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#6F5F4B] dark:text-[#A1A1AA] nf-tap cursor-pointer"
+                            >
+                              {sbShowPassword ? (
+                                <EyeOff className="w-4 h-4" />
+                              ) : (
+                                <Eye className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              disabled={sbAuthBusy}
+                              onClick={() => void handleSupabaseSignIn()}
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl text-xs font-semibold sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white oled:bg-[#2563EB] oled:hover:bg-[#1D4ED8] oled:text-white nf-tap cursor-pointer disabled:opacity-50"
+                            >
+                              {sbAuthBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <LogIn className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>Đăng nhập</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={sbAuthBusy}
+                              onClick={() => void handleSupabaseSignUp()}
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl border text-xs font-semibold sepia:border-[#C89B54]/60 sepia:text-[#8C5E1A] sepia:bg-[#FAF5E8] dark:border-[#3B82F6]/45 dark:text-[#60A5FA] dark:bg-[#1A1A1A] oled:border-[#3B82F6]/45 oled:text-[#60A5FA] oled:bg-[#111111] nf-tap cursor-pointer disabled:opacity-50"
+                            >
+                              <span>Đăng ký</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {sbAuthMsg && (
+                        <div
+                          role="status"
+                          className={`rounded-lg px-2.5 py-2 text-[11px] leading-snug flex items-start gap-1.5 ${
+                            sbAuthMsg.kind === 'error'
+                              ? 'bg-red-500/12 text-red-700 dark:text-red-300 border border-red-500/30'
+                              : 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30'
+                          }`}
+                        >
+                          {sbAuthMsg.kind === 'error' ? (
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          )}
+                          <span>{sbAuthMsg.text}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {supabaseConfigured && (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        disabled={!sbAuthUser}
+                        onClick={() => onSyncLocalToCloud(draft.supabase.url, draft.supabase.anonKey)}
+                        className="w-full min-h-[44px] px-3 rounded-xl sepia:bg-[#C89B54]/15 dark:bg-[#3B82F6]/18 sepia:text-[#8C5E1A] dark:text-[#60A5FA] font-semibold flex items-center justify-center gap-2 sepia:hover:bg-[#C89B54]/25 dark:hover:bg-[#3B82F6]/30 nf-tap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <CloudUpload className="w-4 h-4 shrink-0" />
+                        <span>Đồng bộ 11 bảng từ máy lên đám mây</span>
+                      </button>
+                      {!sbAuthUser && (
+                        <p className="text-[11px] text-[#6F5F4B] dark:text-[#A1A1AA] oled:text-[#A1A1AA] leading-snug">
+                          Hãy đăng nhập tài khoản Supabase ở trên trước khi đồng bộ để không bị chặn bởi quyền RLS.
+                        </p>
+                      )}
+                    </div>
                   )}
 
                   {syncProgress && (

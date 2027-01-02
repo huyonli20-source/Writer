@@ -146,14 +146,16 @@ export const InlineLintPopup: React.FC<InlineLintPopupProps> = ({
 
       {/* Secondary 1-tap actions: Delete / Ignore for chapter / Disable globally */}
       <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-        <button
-          type="button"
-          onClick={() => onApplyReplacement(match, '')}
-          className="inline-flex items-center justify-center gap-1 min-h-[40px] px-1.5 rounded-xl border border-red-500/30 bg-red-500/8 text-red-700 dark:text-red-300 text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
-        >
-          <Trash2 className="w-3.5 h-3.5 shrink-0" />
-          <span>Xóa cụm này</span>
-        </button>
+        {!match.ruleId.startsWith('tone_') && (
+          <button
+            type="button"
+            onClick={() => onApplyReplacement(match, '')}
+            className="inline-flex items-center justify-center gap-1 min-h-[40px] px-1.5 rounded-xl border border-red-500/30 bg-red-500/8 text-red-700 dark:text-red-300 text-[11px] font-semibold whitespace-nowrap nf-tap cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Xóa cụm này</span>
+          </button>
+        )}
         {onIgnoreForChapter && (
           <button
             type="button"

@@ -77,9 +77,10 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
   const [query, setQuery] = useState('');
   const [replacement, setReplacement] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
-  const [accentInsensitive, setAccentInsensitive] = useState(true);
+  const [accentInsensitive, setAccentInsensitive] = useState(false);
   const [targets, setTargets] = useState<GlobalSearchTarget[]>(['chapters']);
   const [crossReplaceUnlocked, setCrossReplaceUnlocked] = useState(false);
+  const [searchNonce, setSearchNonce] = useState(0);
 
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [visibleLimit, setVisibleLimit] = useState(RESULT_PAGE_SIZE);
@@ -190,6 +191,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
     caseSensitive,
     accentInsensitive,
     targets,
+    searchNonce,
   ]);
 
   const flatHits = useMemo<GlobalSearchHitGroup[]>(() => {
@@ -266,6 +268,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
         selectedHits,
       });
       setConfirmStep(0);
+      setSearchNonce((n) => n + 1);
     } finally {
       setIsReplacing(false);
     }
@@ -286,7 +289,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
               type="button"
               onClick={() => toggleHitSelection(hit.key)}
               aria-label={isChecked ? `Bỏ chọn ${hit.title}` : `Chọn ${hit.title}`}
-              className="mt-0.5 min-h-[28px] min-w-[28px] flex items-center justify-center rounded-lg sepia:text-[#8C5E1A] dark:text-[#60A5FA] nf-tap cursor-pointer shrink-0"
+              className="-ml-1.5 -mt-1 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl sepia:text-[#8C5E1A] dark:text-[#60A5FA] nf-tap cursor-pointer shrink-0"
             >
               {isChecked ? (
                 <CheckSquare className="w-[18px] h-[18px]" />
@@ -319,7 +322,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
           <button
             type="button"
             onClick={() => void onJumpToHit(hit)}
-            className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl border sepia:border-[#C89B54]/45 sepia:bg-[#C89B54]/12 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:bg-[#3B82F6]/16 dark:text-[#93C5FD] text-[11px] font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
+            className="inline-flex items-center gap-1 min-h-[44px] px-3 rounded-xl border sepia:border-[#C89B54]/45 sepia:bg-[#C89B54]/12 sepia:text-[#8C5E1A] dark:border-[#3B82F6]/45 dark:bg-[#3B82F6]/16 dark:text-[#93C5FD] text-[11px] font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer"
           >
             <span>Mở</span>
             <ArrowRight className="w-3 h-3 shrink-0" />
@@ -386,7 +389,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
             disabled={isReplacing}
             onClick={onClose}
             aria-label="Đóng tìm và thay thế"
-            className="min-h-[40px] min-w-[40px] -mr-1.5 rounded-full flex items-center justify-center text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer shrink-0"
+            className="min-h-[44px] min-w-[44px] -mr-1.5 rounded-full flex items-center justify-center text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -398,7 +401,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
             <button
               type="button"
               onClick={() => setScope('current')}
-              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer transition-colors ${
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer transition-colors ${
                 scope === 'current'
                   ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2A2A2A] dark:text-white shadow-xs'
                   : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
@@ -410,7 +413,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
             <button
               type="button"
               onClick={() => setScope('all')}
-              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer transition-colors ${
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap nf-tap cursor-pointer transition-colors ${
                 scope === 'all'
                   ? 'sepia:bg-[#FAF5E8] sepia:text-[#231B12] dark:bg-[#2A2A2A] dark:text-white shadow-xs'
                   : 'text-[#6F5F4B] dark:text-[#A1A1AA]'
@@ -422,8 +425,8 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
           </div>
 
           {/* Search Input + Aa */}
-          <div className="flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FFFCF4] dark:border-[#333333] dark:bg-[#141414] oled:border-[#2E2E2E] oled:bg-black focus-within:border-[#C89B54] dark:focus-within:border-[#3B82F6]">
-            <Search className="w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0" />
+          <div className="flex items-center gap-1 min-h-[46px] pl-3 pr-1 rounded-xl border sepia:border-[#D5C6A5] sepia:bg-[#FFFCF4] dark:border-[#333333] dark:bg-[#141414] oled:border-[#2E2E2E] oled:bg-black focus-within:border-[#C89B54] dark:focus-within:border-[#3B82F6]">
+            <Search className="w-4 h-4 text-[#6F5F4B] dark:text-[#A1A1AA] shrink-0 mr-1" />
             <input
               autoFocus
               type="search"
@@ -438,7 +441,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
                 type="button"
                 onClick={() => setQuery('')}
                 aria-label="Xóa từ khóa tìm kiếm"
-                className="w-7 h-7 rounded-full flex items-center justify-center text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer shrink-0"
+                className="min-w-[36px] min-h-[44px] rounded-lg flex items-center justify-center text-[#6F5F4B] dark:text-[#A1A1AA] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -448,7 +451,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
               onClick={() => setCaseSensitive((v) => !v)}
               title="Phân biệt chữ HOA / thường"
               aria-pressed={caseSensitive}
-              className={`min-h-[30px] px-2 rounded-lg font-mono text-[11px] font-bold border nf-tap cursor-pointer shrink-0 ${
+              className={`min-h-[44px] min-w-[40px] px-2 rounded-lg font-mono text-[11px] font-bold border nf-tap cursor-pointer shrink-0 ${
                 caseSensitive
                   ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD]'
                   : 'sepia:border-[#DDD0B3] sepia:text-[#6F5F4B] dark:border-[#333333] dark:text-[#A1A1AA]'
@@ -462,7 +465,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
               title="Bỏ dấu thông minh (Đ/D): gõ không dấu khớp cả có dấu"
               aria-label="Tìm không dấu (Smart Diacritics)"
               aria-pressed={accentInsensitive}
-              className={`min-h-[30px] px-2 rounded-lg font-mono text-[11px] font-bold border nf-tap cursor-pointer shrink-0 whitespace-nowrap ${
+              className={`min-h-[44px] min-w-[44px] px-2 rounded-lg font-mono text-[11px] font-bold border nf-tap cursor-pointer shrink-0 whitespace-nowrap ${
                 accentInsensitive
                   ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD]'
                   : 'sepia:border-[#DDD0B3] sepia:text-[#6F5F4B] dark:border-[#333333] dark:text-[#A1A1AA]'
@@ -481,7 +484,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => toggleTarget(opt.id)}
-                  className={`min-h-[34px] px-3 rounded-full border text-[11.5px] font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer transition-colors ${
+                  className={`min-h-[44px] px-3.5 rounded-full border text-[11.5px] font-semibold whitespace-nowrap shrink-0 nf-tap cursor-pointer transition-colors ${
                     active
                       ? 'sepia:border-[#C89B54] sepia:bg-[#C89B54]/20 sepia:text-[#8C5E1A] dark:border-[#3B82F6] dark:bg-[#3B82F6]/20 dark:text-[#93C5FD]'
                       : 'sepia:border-[#DFD2B6] sepia:bg-[#F4ECD8]/60 sepia:text-[#6F5F4B] dark:border-[#2E2E2E] dark:bg-[#212121] dark:text-[#A1A1AA]'
@@ -534,12 +537,21 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
                 />
               </div>
 
+              {accentInsensitive && replacement.length > 0 && (
+                <div
+                  role="note"
+                  className="rounded-xl border px-3 py-1.5 text-[11px] leading-snug sepia:border-amber-600/35 sepia:bg-amber-500/12 sepia:text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/12 dark:text-amber-200 oled:border-amber-400/30 oled:bg-amber-500/12 oled:text-amber-200"
+                >
+                  Cảnh báo: Chế độ bỏ dấu (Đ/D) có thể khớp nhầm từ khác dấu (VD: “An” khớp “Ăn”, “Ẩn”).
+                </div>
+              )}
+
               {flatHits.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={handleToggleSelectAll}
-                    className="min-h-[34px] px-2.5 rounded-lg border sepia:border-[#DDD0B3] dark:border-[#333333] text-[11px] font-semibold text-[#5D4E3B] dark:text-[#D4D4D8] nf-tap cursor-pointer"
+                    className="min-h-[44px] px-3 rounded-xl border sepia:border-[#DDD0B3] dark:border-[#333333] text-[11px] font-semibold text-[#5D4E3B] dark:text-[#D4D4D8] nf-tap cursor-pointer"
                   >
                     {selectedKeys.size === flatHits.length ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
                   </button>
@@ -549,7 +561,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
                       type="button"
                       disabled={selectedHits.length === 0 || isReplacing || !query}
                       onClick={() => setConfirmStep(1)}
-                      className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-45 nf-tap cursor-pointer ${
+                      className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-45 nf-tap cursor-pointer ${
                         scope === 'all'
                           ? 'bg-red-600 text-white hover:bg-red-700'
                           : 'sepia:bg-[#C89B54] sepia:text-[#141414] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] dark:text-white'
@@ -581,7 +593,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setConfirmStep(0)}
-                      className="min-h-[38px] px-3 rounded-lg border sepia:border-[#DDD0B3] dark:border-[#3A3A3A] text-xs font-medium nf-tap cursor-pointer"
+                      className="min-h-[44px] px-3 rounded-lg border sepia:border-[#DDD0B3] dark:border-[#3A3A3A] text-xs font-medium nf-tap cursor-pointer"
                     >
                       Hủy
                     </button>
@@ -592,7 +604,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
                         if (scope === 'all') setConfirmStep(2);
                         else void handleConfirmExecute();
                       }}
-                      className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg text-xs font-semibold text-white nf-tap cursor-pointer disabled:opacity-50 ${
+                      className={`inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-lg text-xs font-semibold text-white nf-tap cursor-pointer disabled:opacity-50 ${
                         scope === 'all'
                           ? 'bg-red-600 hover:bg-red-700'
                           : 'sepia:bg-[#8C5E1A] dark:bg-[#2563EB]'
@@ -623,7 +635,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
                       type="button"
                       disabled={isReplacing}
                       onClick={() => setConfirmStep(0)}
-                      className="min-h-[38px] px-3 rounded-lg border border-red-500/40 text-xs font-medium nf-tap cursor-pointer"
+                      className="min-h-[44px] px-3 rounded-lg border border-red-500/40 text-xs font-medium nf-tap cursor-pointer"
                     >
                       Hủy
                     </button>
@@ -631,7 +643,7 @@ export const GlobalFindReplaceModal: React.FC<GlobalFindReplaceModalProps> = ({
                       type="button"
                       disabled={isReplacing}
                       onClick={() => void handleConfirmExecute()}
-                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 nf-tap cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 nf-tap cursor-pointer disabled:opacity-50"
                     >
                       {isReplacing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                       <span>Thay xuyên dự án ngay</span>

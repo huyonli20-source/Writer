@@ -36,7 +36,7 @@
  *   để URL /exec hiện tại áp dụng phiên bản mới.
  */
 
-var MAX_LIST_RESULTS = 100;
+var MAX_LIST_RESULTS = 300;
 var DEFAULT_BACKUP_FOLDER_NAME = 'NovelForge_Backups';
 
 /**
@@ -173,6 +173,10 @@ function classifyDriveDoc_(name) {
   var raw = String(name || '').trim();
   var lower = raw.toLowerCase();
 
+  var chapterMatch = raw.match(/^(?:ch[uư][oơ]ng|ch\.?|chapter)\s*0*(\d+)\b/i);
+  if (chapterMatch) {
+    return { docType: 'chapter', suggestedKey: 'CH_' + chapterMatch[1] };
+  }
   if (/^00a[\s._-]/i.test(raw) || lower.indexOf('00a') === 0) {
     return { docType: 'rule_doc', suggestedKey: '00a' };
   }
@@ -225,8 +229,9 @@ function classifyDriveDoc_(name) {
   var arcMatch = raw.match(/^(\d{2,3}(?:\.\d+[a-z]?)?\.?)[\s._-]/i);
   if (arcMatch) {
     var code = arcMatch[1];
-    if (code === '03' || code === '100') code = code + '.';
-    if (code.indexOf('03') === 0 || code.indexOf('05') === 0 || code.indexOf('100') === 0) {
+    var leadNum = parseInt(code.split('.')[0], 10);
+    if (!isNaN(leadNum) && ((leadNum >= 3 && leadNum <= 99) || leadNum === 100)) {
+      if (/^\d{2,3}$/.test(code)) code = code + '.';
       return { docType: 'arc_outline', suggestedKey: code };
     }
   }

@@ -609,7 +609,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
   if (!orderedUserPrompt) {
     return jsonResponse({ error: 'Prompt payload is required.' }, 400);
   }
-  if (orderedUserPrompt.length > 120_000 || layer1.length > 80_000) {
+  if (orderedUserPrompt.length > 200_000 || layer1.length > 80_000) {
     return jsonResponse({ error: 'Prompt exceeds maximum allowed length.' }, 400);
   }
 
@@ -621,6 +621,15 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
 
     const model = sanitizeCustomModelId(body.model, DEFAULT_OPENAI_MODEL);
     const wantStream = body.stream === true;
+    const isReasoningModel = /^gpt-5/i.test(model);
+    const openAiReasoningEffort =
+      isReasoningModel && requestedThinking !== 'off'
+        ? requestedThinking === 'minimal' || requestedThinking === 'low'
+          ? 'low'
+          : requestedThinking === 'high' || requestedThinking === 'max' || requestedThinking === 'on'
+            ? 'high'
+            : 'medium'
+        : undefined;
     const upstream = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -629,6 +638,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       },
       body: JSON.stringify({
         model,
+        ...(openAiReasoningEffort ? { reasoning_effort: openAiReasoningEffort } : {}),
         ...(body.prefixCacheKey ? { prompt_cache_key: body.prefixCacheKey } : {}),
         ...(wantStream
           ? { stream: true, stream_options: { include_usage: true } }
@@ -709,6 +719,15 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
 
     const model = sanitizeCustomModelId(body.model, DEFAULT_ANTHROPIC_MODEL);
     const wantStream = body.stream === true;
+    const supportsAnthropicThinking =
+      requestedThinking !== 'off' && !/haiku/i.test(model);
+    const anthropicBudgetTokens = supportsAnthropicThinking
+      ? requestedThinking === 'minimal' || requestedThinking === 'low'
+        ? 1024
+        : requestedThinking === 'high' || requestedThinking === 'max' || requestedThinking === 'on'
+          ? 8192
+          : 4096
+      : undefined;
     const upstream = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -718,7 +737,10 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
       },
       body: JSON.stringify({
         model,
-        max_tokens: 8192,
+        max_tokens: anthropicBudgetTokens ? 16384 : 8192,
+        ...(anthropicBudgetTokens
+          ? { thinking: { type: 'enabled', budget_tokens: anthropicBudgetTokens } }
+          : {}),
         ...(layer1
           ? {
               system: [
@@ -861,7 +883,10 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
     }
 
     const json = (await upstream.json()) as {
-      choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+      choices?: Array<{
+        message?: { content?: string; reasoning_content?: string };
+        finish_reason?: string;
+      }>;
       usage?: {
         prompt_tokens?: number;
         completion_tokens?: number;
@@ -872,11 +897,12 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
     };
 
     const text = json.choices?.[0]?.message?.content?.trim() ?? '';
+    const thinking = json.choices?.[0]?.message?.reasoning_content?.trim() ?? '';
     const hasApiUsage = typeof json.usage?.prompt_tokens === 'number';
     const inputTokens =
       json.usage?.prompt_tokens ?? estimateTokensAccurate(layer1 + orderedUserPrompt, 'deepseek');
     const outputTokens =
-      json.usage?.completion_tokens ?? estimateTokensAccurate(text, 'deepseek');
+      json.usage?.completion_tokens ?? estimateTokensAccurate(text + thinking, 'deepseek');
     const cachedTokens =
       json.usage?.prompt_cache_hit_tokens ??
       json.usage?.prompt_tokens_details?.cached_tokens ??
@@ -884,6 +910,7 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
 
     return jsonResponse({
       text,
+      ...(thinking ? { thinking } : {}),
       telemetry: {
         provider: 'deepseek',
         model: dsParams.model,
@@ -991,35 +1018,33 @@ export async function executeAIProxy(body: ProxyPayload, env: CloudflareEnv): Pr
               ?.map((p) => p.text ?? '')
               .join('')
               .trim() ?? '';
-          if (text) {
-            const hasApiUsage = typeof genJson.usageMetadata?.promptTokenCount === 'number';
-            const inputTokens =
-              genJson.usageMetadata?.promptTokenCount ??
-              estimateTokensAccurate(layer1 + orderedUserPrompt, 'gemini');
-            const outputTokens =
-              genJson.usageMetadata?.candidatesTokenCount ??
-              estimateTokensAccurate(text, 'gemini');
-            const cachedTokens =
-              genJson.usageMetadata?.cachedContentTokenCount ?? layer1EstTokens;
-            return jsonResponse({
-              text,
-              telemetry: {
-                provider: 'gemini',
-                model,
-                thinkingLevel: safeThinking,
-                inputTokens,
-                outputTokens,
-                cachedTokens,
-                cacheMode: 'explicit',
-                cacheName: cachedName,
-                totalTokens: genJson.usageMetadata?.totalTokenCount ?? inputTokens + outputTokens,
-                latencyMs: Date.now() - startedAt,
-                cacheHit: cachedTokens > 0,
-                estimatedCostUsd: estimateCostUsd('gemini', model, inputTokens, outputTokens, cachedTokens),
-                tokenSource: hasApiUsage ? 'api' : 'estimated',
-              },
-            });
-          }
+          const hasApiUsage = typeof genJson.usageMetadata?.promptTokenCount === 'number';
+          const inputTokens =
+            genJson.usageMetadata?.promptTokenCount ??
+            estimateTokensAccurate(layer1 + orderedUserPrompt, 'gemini');
+          const outputTokens =
+            genJson.usageMetadata?.candidatesTokenCount ??
+            estimateTokensAccurate(text, 'gemini');
+          const cachedTokens =
+            genJson.usageMetadata?.cachedContentTokenCount ?? layer1EstTokens;
+          return jsonResponse({
+            text,
+            telemetry: {
+              provider: 'gemini',
+              model,
+              thinkingLevel: safeThinking,
+              inputTokens,
+              outputTokens,
+              cachedTokens,
+              cacheMode: 'explicit',
+              cacheName: cachedName,
+              totalTokens: genJson.usageMetadata?.totalTokenCount ?? inputTokens + outputTokens,
+              latencyMs: Date.now() - startedAt,
+              cacheHit: cachedTokens > 0,
+              estimatedCostUsd: estimateCostUsd('gemini', model, inputTokens, outputTokens, cachedTokens),
+              tokenSource: hasApiUsage ? 'api' : 'estimated',
+            },
+          });
         } else if (body.prefixCacheKey) {
           // Drop stale handle if upstream expired/evicted the cached content
           explicitCacheRegistry.delete(`${model}::${body.prefixCacheKey}`);

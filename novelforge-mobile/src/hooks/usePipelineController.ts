@@ -261,10 +261,12 @@ export function usePipelineController({
           );
           return;
         }
+        const aiBase = activeChapter.ai_clean_draft || '';
+        const aiRes = aiBase ? applySoftFixCard(aiBase, card) : null;
         await persistChapter({
           ...activeChapter,
           human_final_draft: res.patchedText,
-          ai_clean_draft: res.patchedText,
+          ai_clean_draft: aiRes?.applied ? aiRes.patchedText : activeChapter.ai_clean_draft,
           word_count: countWords(res.patchedText),
           bridge_excerpt: computeBridgeExcerpt(res.patchedText),
         });
@@ -295,10 +297,12 @@ export function usePipelineController({
     const { applyAllSoftFixCards } = await import('../engines/codePatcher');
     const cards = activeRun.checkpoint_data.soft_fix_cards ?? [];
     const res = applyAllSoftFixCards(activeChapter.human_final_draft || '', cards);
+    const aiBase = activeChapter.ai_clean_draft || '';
+    const aiRes = aiBase ? applyAllSoftFixCards(aiBase, cards) : null;
     await persistChapter({
       ...activeChapter,
       human_final_draft: res.patchedText,
-      ai_clean_draft: res.patchedText,
+      ai_clean_draft: aiRes && aiRes.appliedCount > 0 ? aiRes.patchedText : activeChapter.ai_clean_draft,
       word_count: countWords(res.patchedText),
       bridge_excerpt: computeBridgeExcerpt(res.patchedText),
     });

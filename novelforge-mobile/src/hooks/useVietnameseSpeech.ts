@@ -151,11 +151,21 @@ export function useVietnameseSpeech({ chapterId, onFinalTranscript }: UseVietnam
 
   // --- TTS State ---
   const [ttsSpeaking, setTtsSpeaking] = useState(false);
-  const [ttsRate, setTtsRate] = useState<number>(1.2);
+  const [ttsRate, setTtsRateState] = useState<number>(1.2);
+  const ttsRateRef = useRef<number>(1.2);
   const [activeTtsChunk, setActiveTtsChunk] = useState<ActiveTtsChunk | null>(null);
 
   const ttsCancelledRef = useRef(false);
   const viVoiceRef = useRef<SpeechSynthesisVoice | null>(null);
+
+  useEffect(() => {
+    ttsRateRef.current = ttsRate;
+  }, [ttsRate]);
+
+  const setTtsRate = useCallback((nextRate: number) => {
+    ttsRateRef.current = nextRate;
+    setTtsRateState(nextRate);
+  }, []);
 
   // Keep Vietnamese voice updated asynchronously (Chrome Android loads voices lazily)
   useEffect(() => {
@@ -225,7 +235,7 @@ export function useVietnameseSpeech({ chapterId, onFinalTranscript }: UseVietnam
         });
         const utter = new SpeechSynthesisUtterance(ch.text);
         utter.lang = 'vi-VN';
-        utter.rate = ttsRate;
+        utter.rate = ttsRateRef.current;
         if (viVoiceRef.current) utter.voice = viVoiceRef.current;
         utter.onend = () => {
           if (!ttsCancelledRef.current) speakNext();
@@ -240,7 +250,7 @@ export function useVietnameseSpeech({ chapterId, onFinalTranscript }: UseVietnam
       setTtsSpeaking(true);
       speakNext();
     },
-    [ttsRate],
+    [],
   );
 
   const toggleTts = useCallback(
@@ -255,9 +265,11 @@ export function useVietnameseSpeech({ chapterId, onFinalTranscript }: UseVietnam
   );
 
   const cycleTtsRate = useCallback(() => {
-    setTtsRate((prev) => {
+    setTtsRateState((prev) => {
       const idx = TTS_RATES.indexOf(prev as (typeof TTS_RATES)[number]);
-      return TTS_RATES[(idx + 1) % TTS_RATES.length];
+      const next = TTS_RATES[(idx + 1) % TTS_RATES.length];
+      ttsRateRef.current = next;
+      return next;
     });
   }, []);
 

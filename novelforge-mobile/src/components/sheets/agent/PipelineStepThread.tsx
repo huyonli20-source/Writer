@@ -35,10 +35,19 @@ const SOFT_STATUS_LABELS: Record<InteractiveSoftFixCard['status'], string> = {
   rejected: 'Đã bỏ qua',
 };
 
-function getNextStepFor(stepKey: PipelineStepKey): PipelineStepKey | null {
+function getNextStepFor(
+  stepKey: PipelineStepKey,
+  statuses?: PipelineRunRecord['checkpoint_data']['step_statuses'],
+): PipelineStepKey | null {
   const idx = PIPELINE_STEPS_META.findIndex((s) => s.key === stepKey);
   if (idx < 0 || idx >= PIPELINE_STEPS_META.length - 1) return null;
-  return PIPELINE_STEPS_META[idx + 1].key;
+  for (let i = idx + 1; i < PIPELINE_STEPS_META.length; i += 1) {
+    const candidate = PIPELINE_STEPS_META[i].key;
+    if (!statuses || statuses[candidate] !== 'completed') {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 export interface PipelineStepThreadProps {
@@ -165,7 +174,7 @@ export const PipelineStepThread: React.FC<PipelineStepThreadProps> = ({
           : activeRun?.checkpoint_data.step_outputs?.[step.key] ?? '';
         const isStreamingThinking = isStreamingThis && streamingState.phase === 'thinking';
         const thinkingOpen = isThinkingOpen(step.key, isStreamingThinking);
-        const nextStepKey = getNextStepFor(step.key);
+        const nextStepKey = getNextStepFor(step.key, statuses);
         const isCheckpoint1Here =
           activeRun?.checkpoint_data.awaiting_checkpoint === 'checkpoint1_outline' &&
           (step.key === 'step1_outline' || step.key === 'step2_outline_audit');

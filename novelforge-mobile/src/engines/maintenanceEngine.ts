@@ -234,9 +234,18 @@ export function compileMaintenancePrompt(input: MaintenanceInput): {
       'skill_canon_maint',
       'skill_story_bible',
     ];
+    const MAX_AUDIT_CHARS = 155_000;
+    let totalChars = l3.reduce((sum, part) => sum + part.length + 1, 0);
     for (const key of coreKeys) {
+      if (totalChars >= MAX_AUDIT_CHARS) break;
       const txt = getRuleDoc(ruleDocs, key);
-      if (txt) l3.push(`\n${txt.slice(0, key === '00b' ? 5000 : 8000)}`);
+      if (!txt) continue;
+      const perDocCap = key === '00b' ? 5000 : 8000;
+      const remaining = MAX_AUDIT_CHARS - totalChars - 1;
+      if (remaining <= 0) break;
+      const slice = txt.slice(0, Math.min(perDocCap, remaining));
+      l3.push(`\n${slice}`);
+      totalChars += slice.length + 1;
     }
   } else if (taskKey === 'skill_canon_maint') {
     const doc00aRaw = ruleDocs.find((d) => d.doc_key === '00a');

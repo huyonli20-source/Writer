@@ -282,8 +282,15 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
       (f) => f.target !== 'codex_01' && f.target !== 'chapter_batch',
     );
 
-    // Single 01. file -> jump directly into interactive Diff approval
+    // Single or multiple 01. files only -> keep remaining 01. files and diff-review the first one
     if (batchFiles.length === 0 && chapterFiles.length === 0 && codexFiles.length > 0) {
+      if (codexFiles.length >= 2) {
+        const remainingIds = new Set(codexFiles.slice(1).map((f) => f.id));
+        setQueuedFiles((prev) => prev.filter((f) => remainingIds.has(f.id)));
+        setNoticeMsg(
+          `Mỗi lượt chỉ duyệt Diff 1 tệp 01. — đã mở "${codexFiles[0].name}" và giữ lại ${codexFiles.length - 1} tệp 01. khác trong hàng đợi.`,
+        );
+      }
       handleOpenCodexDiffForFile(codexFiles[0]);
       return;
     }
@@ -365,7 +372,15 @@ export const UnifiedImportHubModal: React.FC<UnifiedImportHubModalProps> = ({
         }
       }
 
-      setQueuedFiles([]);
+      if (codexFiles.length >= 2) {
+        const remainingIds = new Set(codexFiles.slice(1).map((f) => f.id));
+        setQueuedFiles((prev) => prev.filter((f) => remainingIds.has(f.id)));
+        setNoticeMsg(
+          `Mỗi lượt chỉ duyệt Diff 1 tệp 01. — đã mở "${codexFiles[0].name}" và giữ lại ${codexFiles.length - 1} tệp 01. khác trong hàng đợi.`,
+        );
+      } else {
+        setQueuedFiles([]);
+      }
 
       if (codexFiles.length > 0) {
         // Safely open interactive diff review for 01. file after saving rules/arcs/chapters

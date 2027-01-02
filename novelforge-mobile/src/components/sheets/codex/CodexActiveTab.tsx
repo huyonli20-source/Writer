@@ -570,7 +570,13 @@ export const CodexActiveTab: React.FC<CodexActiveTabProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setShowAddKnowledge((v) => !v)}
+              onClick={() => {
+                setEditingKmId(null);
+                setNewSecretCode('');
+                setNewFactSummary('');
+                setNewUnknownTo('');
+                setShowAddKnowledge((v) => !v);
+              }}
               className="whitespace-nowrap shrink-0 text-xs font-medium text-[#9A6B26] dark:text-[#60A5FA] hover:underline cursor-pointer"
             >
               {showAddKnowledge ? 'Đóng' : '+ Thêm bí mật'}

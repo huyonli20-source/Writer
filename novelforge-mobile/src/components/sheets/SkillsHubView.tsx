@@ -39,6 +39,7 @@ import type {
   RuleDocRecord,
   StudioSettings,
 } from '../../types/database';
+import type { PipelineStepLog } from '../../types/pipeline';
 import { includesVietnamese } from '../../utils/vietnameseSearch';
 import { createUuid } from '../../utils/uuid';
 import { CleanMarkdownViewer } from '../ui/CleanMarkdownViewer';
@@ -59,6 +60,7 @@ interface SkillsHubViewProps {
   onSaveRuleDoc: (doc: RuleDocRecord) => Promise<void>;
   onSeedDefaultSkills: (overwrite?: boolean) => Promise<number>;
   onImportRuleDocFromDrive: (doc: RuleDocRecord, sourceName: string) => Promise<void>;
+  onTelemetryLog?: (log: PipelineStepLog) => void;
 }
 
 type SkillFilter = 'all' | 'pipeline' | 'maintenance';
@@ -114,6 +116,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
   onSaveRuleDoc,
   onSeedDefaultSkills,
   onImportRuleDocFromDrive,
+  onTelemetryLog,
 }) => {
   const [filter, setFilter] = useState<SkillFilter>('all');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -352,6 +355,7 @@ export const SkillsHubView: React.FC<SkillsHubViewProps> = ({
         controller.signal,
       );
       setMaintResult(res.text || '(AI không trả về nội dung)');
+      onTelemetryLog?.(res.log);
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
       setMaintError(err instanceof Error ? err.message : 'Không thể chạy kỹ năng bảo trì.');

@@ -21,7 +21,7 @@ import type {
   PipelineStepKey,
 } from '../types/pipeline';
 import { runTier1Lint } from './tier1Linter';
-import { isLawEntry, scanCodexContext } from './codexScanner';
+import { isLawEntry, matchTermWithBoundaries, scanCodexContext } from './codexScanner';
 import { resolveEntryStateAtChapter } from './codexGraph';
 import {
   extractRelevant00bBranches,
@@ -172,10 +172,10 @@ interface ArcClusterRowRaw {
   col3: string;
 }
 
-function clusterMatchesChapterNum(rowText: string, chapterNum: number): boolean {
+export function clusterMatchesChapterNum(rowText: string, chapterNum: number): boolean {
   const unescaped = rowText.replace(/\\([[\]()\-_+~&>#.:!])/g, '$1');
-  // Match ranges like "Ch.140–141", "Ch.140-141", "Chương 140–142"
-  for (const m of unescaped.matchAll(/Ch(?:ương)?\.?\s*(\d+)\s*[–\-~]\s*(\d+)/gi)) {
+  // Match ranges like "Ch.140–141", "Ch.140–Ch.142", "Chương 140–Chương 142"
+  for (const m of unescaped.matchAll(/Ch(?:ương)?\.?\s*(\d+)\s*[–\-~]\s*(?:Ch(?:ương)?\.?\s*)?(\d+)/gi)) {
     const start = Number(m[1]);
     const end = Number(m[2]);
     if (chapterNum >= Math.min(start, end) && chapterNum <= Math.max(start, end)) {
@@ -741,6 +741,11 @@ export function runFogOfWarPreProcessor(params: {
         secretLayerText = entry.secret_layer;
       } else {
         strippedSecretCodes.push(entry.code);
+        strippedSecrets.push({
+          entityCode: entry.code,
+          secretCode: `${entry.code}_SECRET`,
+          factSummary: entry.secret_layer,
+        });
       }
     }
 
@@ -1148,11 +1153,14 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
   const frozen00aPrefix = getDocText(ruleDocs, '00a');
   const hasImportedLawCards = hotCodex.some((c) => c.category === 'mechanic_law');
 
+  const humanDraftTrimmed = (chapter.human_final_draft || '').trim();
+  const aiDraftTrimmed = (chapter.ai_clean_draft || '').trim();
+  const humanEditedDraft = Boolean(humanDraftTrimmed) && humanDraftTrimmed !== aiDraftTrimmed;
   const chapterDraftForShared =
-    stepKey === 'step7_lockin'
-      ? chapter.human_final_draft?.trim()
+    stepKey === 'step7_lockin' || humanEditedDraft
+      ? humanDraftTrimmed
         ? chapter.human_final_draft
-        : chapter.ai_clean_draft?.trim()
+        : aiDraftTrimmed
           ? chapter.ai_clean_draft
           : priorStepOutputs.step3_draft || ''
       : priorStepOutputs.step3_draft || chapter.human_final_draft || chapter.ai_clean_draft || '';
@@ -1662,8 +1670,10 @@ export function compileThreeLayerContext(input: CompileContextInput): CompiledPr
         ),
       );
       const sceneRelLines = relationshipLines.filter((line) => {
-        const pairPart = line.split(/[[:]/)[0]?.toLowerCase() || line.toLowerCase();
-        return presentNameTokens.some((tok) => pairPart.includes(tok));
+        const pairPart = line.split(/[[:]/)[0] || line;
+        return presentNameTokens.some((tok) =>
+          matchTermWithBoundaries(pairPart, tok, { caseSensitive: false }),
+        );
       });
       if (sceneRelLines.length > 0) {
         l3.push(

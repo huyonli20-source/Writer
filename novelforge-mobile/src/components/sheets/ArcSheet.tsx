@@ -40,6 +40,7 @@ interface ArcSheetProps {
   hideInternalTabBar?: boolean;
   onOpenImportHub?: () => void;
   onOpenGlobalFindReplace?: () => void;
+  focusArcRequest?: { arcId: string; nonce: number } | null;
 }
 
 export const ArcSheet: React.FC<ArcSheetProps> = ({
@@ -61,6 +62,7 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
   hideInternalTabBar = false,
   onOpenImportHub,
   onOpenGlobalFindReplace,
+  focusArcRequest,
 }) => {
   const [internalTab, setInternalTab] = useState<ArcBinderTab>('chapters');
   const [selectedArcId, setSelectedArcId] = useState<string>(
@@ -77,6 +79,13 @@ export const ArcSheet: React.FC<ArcSheetProps> = ({
       setInternalTab(next);
     }
   };
+
+  useEffect(() => {
+    if (!focusArcRequest) return;
+    if (arcs.some((a) => a.id === focusArcRequest.arcId)) {
+      setSelectedArcId(focusArcRequest.arcId);
+    }
+  }, [focusArcRequest, arcs]);
 
   useEffect(() => {
     if (arcs.length === 0) {
